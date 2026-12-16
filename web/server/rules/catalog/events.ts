@@ -20,7 +20,7 @@
 //    they booked under. With no cut-off set the event's start is the cut-off (Q43), so the rule compares what the
 //    cut-off IS before and after the edit. An earlier one is refused, with the earliest allowed.
 //  - A price change applies to new bookings only, as before: a place keeps the price it was sold at (its own row).
-//  - A date change is allowed; the dialog reminds staff to tell the attendees (no email is sent).
+//  - A date change is allowed; the dialog says that saving it emails everyone booked (W92p; its words, W105).
 //
 // W52a (Wayne's Q-a and Q-b, 21 Nov 2026; W52 review S1 and S2):
 //  - Q-a: an event with places booked may be brought forward to before its cut-off in force, and then the cut-off

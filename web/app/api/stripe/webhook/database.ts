@@ -1,5 +1,5 @@
 import type { Db, SqlParam } from '@/server/db'
-import { queueBookingsToPay } from '@/server/rules/email/payment-emails'
+import { flaggedCount, queueBookingsOfEnded, queueBookingsToPay } from '@/server/rules/email/payment-emails'
 import type { RpcClient } from './dispatch'
 
 // New in W66 (H-plan 4.2, H8, N1): the Stripe webhook's database steps on the Worker's own connection, in place of
@@ -13,7 +13,8 @@ import type { RpcClient } from './dispatch'
 //   review's F1): through `db.transaction`, so the server's own limits hold (a lock waited for 5 seconds, a statement 8)
 //   and end the call before the client's 10 seconds: a call answered as failed has been undone, and can't land later.
 //   W103: a failed payment that leaves bookings to be paid for owes the member their email in that same transaction
-//   (payment-emails.ts), so the bookings are flagged and the email owed, or neither;
+//   (payment-emails.ts), so the bookings are flagged and the email owed, or neither; W105: so does a subscription Stripe
+//   ended, with its own words (`unpaid`: the caller's word that it ended for want of payment, which has its own email);
 // - `recordOutcome` / `recordError`: the row's outcome when the handler ends. As the client's update, only the
 //   fields given are written: an error leaves `detail` as it was.
 // The role (`paddock_worker`) holds INSERT and UPDATE on `stripe_webhook_events` and EXECUTE on the four functions
@@ -62,7 +63,7 @@ export interface WebhookStore extends RpcClient {
  */
 export function membershipFunctions(db: Db): RpcClient {
   return {
-    async rpc(fn, params = {}) {
+    async rpc(fn, params = {}, { unpaid } = { unpaid: false }) {
       const known = MEMBERSHIP_FUNCTIONS[fn]
       if (!known) return { data: null, error: new Error(`The webhook has no database function ${fn}.`) }
       const given = Object.keys(params).sort().join(', ')
@@ -71,7 +72,9 @@ export function membershipFunctions(db: Db): RpcClient {
         const data = await db.transaction(async (tx) => {
           const answered = (await tx.query<{ data: unknown }>(known.sql, known.params.map((name) => (params[name] ?? null) as SqlParam)))[0]?.data ?? null
           const answer: unknown = typeof answered === 'string' ? JSON.parse(answered) : answered
-          if (fn === 'membership_mark_payment_failed') await queueBookingsToPay(tx, String(params['p_stripe_subscription_id']), answer)
+          const subscriptionId = String(params['p_stripe_subscription_id'])
+          if (fn === 'membership_mark_payment_failed') await queueBookingsToPay(tx, subscriptionId, answer)
+          if (fn === 'membership_mark_cancelled_by_stripe') await queueBookingsOfEnded(tx, { membership: { subscriptionId }, flagged: flaggedCount(answer), unpaid })
           return answer
         })
         return { data, error: null }

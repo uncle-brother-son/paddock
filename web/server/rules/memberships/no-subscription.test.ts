@@ -105,6 +105,7 @@ const booking = async (sessionId: string) => (await db.query<{ status: string; d
 const endedRows = () => db.query<{ actor_type: string; actor_id: string | null; entity_type: string; entity_id: string; request_id: string; details: Record<string, unknown> }>('SELECT actor_type, actor_id, entity_type, entity_id, request_id, details FROM audit_log WHERE action = $1 ORDER BY at, ctid', [MEMBERSHIP_ENDED_ACTION])
 const runRows = () => db.query<{ entity_id: string; details: Record<string, unknown> }>("SELECT entity_id, details FROM audit_log WHERE action = 'order.reconcile' AND entity_type = 'membership_step' ORDER BY at, ctid")
 const memberLevel = async () => (await db.query<{ level: string | null }>('SELECT public.event_member_level($1) AS level', [ID.member]))[0]?.level ?? null
+const toPayEmails = () => db.query<{ subject_id: string; recipient: string; details: unknown }>("SELECT subject_id, recipient, details FROM email_outbox WHERE kind = 'booking_payment_needed' ORDER BY created_at, key")
 const LAST_DAY_PASSED = new Date('2026-12-10T00:05:00.000Z')
 const detailFor = (flagged: number) => `membership ${ID.membership} has no Stripe subscription and its last day (2026-12-09) has passed: marked cancelled${flagged > 0 ? `, ${flagged} credit booking${flagged === 1 ? '' : 's'} after that day now payment needed` : ''}`
 
@@ -134,6 +135,10 @@ describe('W46: a membership with no Stripe subscription is marked cancelled once
       ])
       expect(await runRows()).toEqual([{ entity_id: ID.membership, details: { outcome: 'finalised', detail: detailFor(1) } }])
       expect(await memberLevel()).toBeNull()
+      // W105 (item 4): its member is told of the booking left to pay for, in the transaction that flagged it, once.
+      const flagged = (await db.query<{ id: string }>('SELECT id FROM bookings WHERE session_id = $1', [AFTER_LAST_DAY]))[0]?.id
+      expect(await toPayEmails()).toEqual([{ subject_id: ID.membership, recipient: 'mo@example.com', details: { toPay: { bookings: [flagged], because: 'ended' } } }])
+      expect(await db.query("SELECT DISTINCT xmin::text AS txn FROM email_outbox WHERE kind = 'booking_payment_needed'")).toEqual(await db.query('SELECT xmin::text AS txn FROM audit_log WHERE action = $1', [MEMBERSHIP_ENDED_ACTION]))
       // Nothing was asked of Stripe, and nothing is listed.
       expect(stripe.calls).toEqual([])
       expect((await stuckList(db)).steps).toEqual([])
@@ -141,6 +146,7 @@ describe('W46: a membership with no Stripe subscription is marked cancelled once
       expect(await membershipsToEnd(db)).toEqual([])
       expect((await reconcileNow(stripe)).items).toEqual([])
       expect(await endedRows()).toHaveLength(1)
+      expect(await toPayEmails()).toHaveLength(1)
       // The credit allocation and the hourly job run as for any ended membership.
       await db.query('SELECT public.allocate_membership_credit_periods()')
       await db.query('SELECT public.run_membership_maintenance()')

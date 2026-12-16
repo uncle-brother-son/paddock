@@ -4,7 +4,7 @@
 //
 // Every one is ended with nothing sent when it is no longer so: the account closed, the membership ended, the date moved,
 // the pass or the gift card spent, voided or extended. A member's price still on its way to Stripe waits (`wait`).
-// A guest's waiver reminder is compose.ts's (`guestWaiverReminder`), beside the reminder it is made like; the club's own
+// A guest's waiver reminder is compose.ts's (`waiverStillToSign`), beside the reminder it is made like; the club's own
 // emails are compose-club.ts's.
 import 'server-only'
 import { createElement } from 'react'

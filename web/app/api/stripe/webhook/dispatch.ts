@@ -19,7 +19,8 @@ export interface RpcAnswer {
 // on the Worker's own connection (database.ts, membershipFunctions), where it was Supabase's client; "Try the payment
 // again now" passes the same (retry-payment.ts; its own copy until W66a).
 export interface RpcClient {
-  rpc(fn: string, params?: Record<string, unknown>): PromiseLike<RpcAnswer>
+  /** `told` (W105): what the caller knows that the function doesn't: Stripe ended the subscription for want of payment. */
+  rpc(fn: string, params?: Record<string, unknown>, told?: { unpaid: boolean }): PromiseLike<RpcAnswer>
 }
 
 // invoice.parent.subscription_details.subscription is where the subscription id lives on
@@ -266,8 +267,8 @@ export const SUBSCRIPTION_MISSING = 'subscription_missing'
  */
 const missing = (subscriptionId: string, message: string, livemode: boolean): DispatchResult => ({ outcome: 'ignored', detail: { reason: SUBSCRIPTION_MISSING, subscription: subscriptionId, message, livemode } })
 
-async function call(functions: RpcClient, write: MembershipWrite): Promise<unknown> {
-  const { data, error } = await functions.rpc(write.fn, write.params)
+async function call(functions: RpcClient, write: MembershipWrite, told?: { unpaid: boolean }): Promise<unknown> {
+  const { data, error } = await (told ? functions.rpc(write.fn, write.params, told) : functions.rpc(write.fn, write.params))
   if (error) throw error
   return data
 }
@@ -618,10 +619,12 @@ export async function dispatchStripeEvent(
       // database from the membership's own rows), and a subscription that has ended never comes back, so this event
       // is still true however late it is handled.
       const subscription = event.data.object as Stripe.Subscription
-      const data = await call(functions, { fn: 'membership_mark_cancelled_by_stripe', params: { p_stripe_subscription_id: subscription.id } })
       // W103: Stripe's own reason. `payment_failed`: it gave up on the payment. A cancel anybody asked for, here or in
-      // Stripe, is `cancellation_requested`, and owes nothing here.
-      if (oweEmail && subscription.cancellation_details?.reason === 'payment_failed') await oweEmail({ kind: 'ended', subscriptionId: subscription.id })
+      // Stripe, is `cancellation_requested`, and owes nothing here but (W105) the email for the bookings it left to be
+      // paid for, which database.ts owes as it flags them. One that ended unpaid lists them in its own email instead.
+      const unpaid = subscription.cancellation_details?.reason === 'payment_failed'
+      const data = await call(functions, { fn: 'membership_mark_cancelled_by_stripe', params: { p_stripe_subscription_id: subscription.id } }, unpaid ? { unpaid } : undefined)
+      if (oweEmail && unpaid) await oweEmail({ kind: 'ended', subscriptionId: subscription.id })
       return { outcome: isRecord(data) && data.found === false ? 'ignored' : 'processed', detail: isRecord(data) ? data : null }
     }
 

@@ -11,8 +11,8 @@
 //    a balance left). Never once the day itself has passed;
 //  - by what happened, found on its audit row: `payment_date_changed`, `membership_price_changed`, `refund_confirmation`,
 //    `store_credit_added`, `order_ready`, `order_posted`, `gift_card_extended`;
-//  - by how things now stand: `herd_joined`, `pass_used_up`;
-//  - by a session or an event 24 hours away: `guest_waiver_reminder`, on the booking reminders' own conditions (reminders.ts).
+//  - by how things now stand: `herd_joined`, `pass_used_up`.
+// W105 (WQ317): a guest's waiver still to sign is not one of these: it is the guest's one reminder (reminders.ts).
 // The renewal's receipt (`membership_renewed`) is the webhook's: payment-emails.ts.
 //
 // Nothing that happened before migration 053 was applied is owed one (`email_settings.emails_from`), nor anything more than
@@ -29,7 +29,6 @@ import 'server-only'
 import type { Db } from '@/server/db'
 import { MEMBERSHIP_NOT_UNPAID_SQL, PASS_NOT_UNPAID_SQL } from '@/server/rules/customer/sign-in'
 import { POSTED_ORDER_SQL } from '@/server/rules/orders/ready-to-collect'
-import { guestWaiversDueSql } from './reminders'
 import { EMAIL_GIVEN, KIND_LIVE } from './sql'
 
 /** On a `membership_renewal_soon` row: the day it renews ("2026-12-23"). */
@@ -332,7 +331,6 @@ export const DUE_EMAILS: ReadonlyArray<{ kind: string; sql: string }> = [
   { kind: 'pass_used_up', sql: PASS_USED_UP_SQL },
   { kind: 'gift_card_expiring', sql: GIFT_CARD_EXPIRING_SQL },
   { kind: 'gift_card_extended', sql: GIFT_CARD_EXTENDED_SQL },
-  { kind: 'guest_waiver_reminder', sql: guestWaiversDueSql(INSERT, ONCE) },
 ]
 
 /** What a run wrote, and what it couldn't: a fault is the run's to log, never a stop. */

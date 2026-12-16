@@ -1055,17 +1055,21 @@ describe("the emails a paid change owes (W92lmn, the W92k review's item 3): writ
     })
   })
 
-  it('one given up owes nothing; nor does the desk’s own payment, on the reader or the saved card', async () => {
+  it('one given up owes nothing; the desk’s own payment, on the reader or the saved card, owes the guest’s waiver link alone (W105)', async () => {
     await run('w92l-owed-nothing', async (context) => {
       const { call, db, stripe } = context
       const payment = await started(context, ADD_GUEST)
       stripe.declineCardPayment(payment.paymentIntentId)
       await finish(payment.pendingId, SAM)
+      expect(await outbox(db)).toEqual([])
       const atTheDesk = { bookingId: payment.bookingId, ...bea }
       await finishOnTheReader(context, (await call('addBookingGuest', { ...atTheDesk, payment: { method: 'reader' } })) as Pending, true)
       await call('addBookingGuest', { ...atTheDesk, guestName: 'Cy Guest', guestEmail: 'cy@example.com', payment: { method: 'card' } })
       expect((await db.query<{ n: number }>('SELECT count(*)::int AS n FROM booking_guests WHERE booking_id = $1', [payment.bookingId]))[0]?.n).toBe(4)
-      expect(await outbox(db)).toEqual([])
+      expect((await outbox(db)).map((row) => [row.key.split(':')[0], row.recipient]).sort()).toEqual([
+        ['guest_waiver', bea.guestEmail],
+        ['guest_waiver', 'cy@example.com'],
+      ])
     })
   })
 })
@@ -1273,6 +1277,8 @@ describe("the membership changed while the change waited, and the change was the
       expect(ended?.data).toMatchObject({ action: 'cancelled', bookings_flagged: 0 })
       await givenUp(context, payment)
       expect(await bookingRow(db, bookingId)).toMatchObject({ status: 'payment_needed', redemption_source: 'membership_credit', on_membership: true, due: expect.any(String) as string })
+      // W105 (item 4): the ending couldn't name this booking (it was held then), so its customer is told of it now, once.
+      expect(await db.query("SELECT recipient, details->'toPay' AS pay FROM email_outbox WHERE kind = 'booking_payment_needed'")).toEqual([{ recipient: 'mo@example.com', pay: { bookings: [bookingId], because: 'ended' } }])
     })
   })
 

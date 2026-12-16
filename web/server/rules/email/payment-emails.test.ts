@@ -464,3 +464,84 @@ describe('Stripe ends the membership because no try was paid (WQ315)', () => {
     })
   })
 })
+
+// Brief W105 item 4: the same email from the other ways a membership ends: here, Stripe's notice that it has.
+describe('W105 item 4: a membership ended in Stripe for any other reason leaves bookings to pay for', () => {
+  const endsInStripe = (stripe: FakeStripe) => {
+    at('2026-12-16T14:00:00.000Z')
+    stripe.setSubscription(MO_SUBSCRIPTION, { status: 'canceled' })
+  }
+
+  it.each([
+    ['a manager cancelling it there', 'cancellation_requested'],
+    ['no reason given', null],
+  ] as const)('%s: one email naming the bookings, saying it has ended and nothing of a payment; told twice, still one', async (name, reason) => {
+    await run(`ended-to-pay-${name}`, async (stripe) => {
+      const before = await creditBooking('2026-12-15')
+      const twentieth = await creditBooking('2026-12-20')
+      const later = await creditBooking('2026-12-21', 18)
+      endsInStripe(stripe)
+      expect(await post(ended(reason))).toBe(200)
+      expect(await post(ended(reason))).toBe(200)
+      expect(await owed()).toEqual([NEEDED])
+      const [row] = await rows('booking_payment_needed')
+      expect(row).toMatchObject({ subject_id: ID.membership, details: { toPay: { bookings: [twentieth, later], because: 'ended' } } })
+      expect(row?.details.toPay?.bookings).not.toContain(before)
+      const email = await emailOf('booking_payment_needed')
+      keep('w105-ended-two-bookings', email)
+      expect(email.subject).toBe('Your bookings need paying for')
+      expect(linesOf(email)).toContain('Hi Mo, your Core membership has ended, so these 2 bookings, made with its credits, now need paying for.')
+      expect(email.text).not.toMatch(/couldn’t take|membership payment/)
+      await db.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [later])
+      const one = await emailOf('booking_payment_needed')
+      keep('w105-ended-one-booking', one)
+      expect(linesOf(one)).toContain('Hi Mo, your Core membership has ended, so this booking, made with its credits, now needs paying for.')
+    })
+  })
+
+  it('Stripe ends it early while its last day here is still to come: the email gives that day', async () => {
+    await run('ended-to-pay-last-day-ahead', async (stripe) => {
+      const covered = await creditBooking('2027-01-05')
+      const after = await creditBooking('2027-01-12')
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2027-01-09' WHERE id = $1", [ID.membership])
+      endsInStripe(stripe)
+      await post(ended('cancellation_requested'))
+      expect((await rows('booking_payment_needed')).map((row) => row.details.toPay?.bookings)).toEqual([[after]])
+      expect(covered).not.toBe(after)
+      const email = await emailOf('booking_payment_needed')
+      keep('w105-ends-on-a-day', email)
+      expect(linesOf(email)).toContain('Hi Mo, your Core membership ends on 9 January 2027, so this booking, made with its credits, now needs paying for.')
+    })
+  })
+
+  it('ended for want of payment: its own email lists every booking to pay for, so it is the only one; but with the last day still to come that one isn’t owed, and this is', async () => {
+    await run('ended-unpaid-one-email', async (stripe) => {
+      await creditBooking('2026-12-20')
+      endsInStripe(stripe)
+      await post(ended('payment_failed'))
+      expect(await owed()).toEqual([ENDED])
+      expect(linesOf(await emailOf('membership_ended'))).toContain('10:00 - Sunday 20 December - 60 min')
+    })
+    await run('ended-unpaid-last-day-ahead', async (stripe) => {
+      await creditBooking('2027-01-12')
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2027-01-09' WHERE id = $1", [ID.membership])
+      endsInStripe(stripe)
+      await post(ended('payment_failed'))
+      expect(await owed()).toEqual([NEEDED])
+    })
+  })
+
+  it('the email can’t be written: the membership isn’t ended either, and Stripe’s next notice does both', async () => {
+    await run('ended-to-pay-rolled-back', async (stripe) => {
+      const twentieth = await creditBooking('2026-12-20')
+      const status = async () => (await db.query<{ status: string }>('SELECT status FROM bookings WHERE id = $1', [twentieth]))[0]?.status
+      endsInStripe(stripe)
+      const notice = ended('cancellation_requested')
+      await whileFailing(db, { table: 'email_outbox', event: 'INSERT', when: "NEW.kind = 'booking_payment_needed'" }, async () => expect(await post(notice)).toBe(500))
+      expect(await status()).toBe('confirmed')
+      expect(await post(notice)).toBe(200)
+      expect(await status()).toBe('payment_needed')
+      expect(await owed()).toEqual([NEEDED])
+    })
+  })
+})

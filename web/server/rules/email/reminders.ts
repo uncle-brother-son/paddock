@@ -23,9 +23,13 @@
 //
 // What the email says (the session, its time, length and people, the address, a waiver still to sign, the calendar file)
 // is read when it is sent (compose.ts, bookingReminder), and it goes only while the booking is still at that start.
+//
+// W105 (item 1, WQ317): a guest gets one reminder, never two. While their waiver is unsigned it is the waiver reminder
+// (W104's item 14, which wrote a second row, `guest_waiver_reminder`), and once it is signed the booking's. One row for
+// both, and which it is decided as it is sent, so a guest who signs in between gets the booking's, and one who signs after
+// it has gone gets nothing more.
 import 'server-only'
 import type { Db, Queryable } from '@/server/db'
-import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { EMAIL_GIVEN, EVENT_DETAILS_SET, KIND_LIVE, MOVE_CLAIM_OPEN, NOT_THE_BOOKERS } from './sql'
 
@@ -142,34 +146,6 @@ INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
 SELECT key, kind, order_id, subject_id, recipient, details FROM owed ORDER BY sort, key
 ON CONFLICT (key) DO NOTHING
 RETURNING key`
-
-/**
- * W104 (item 14): a guest's waiver still to sign, 24 hours before: `guest_waiver_reminder:<place>:<start>`, one statement
- * (due-emails.ts runs it). On a reminder's own conditions (the booking or the event still on, reached in time, the address
- * not the booker's, its opt-out and its own account's tick respected), for the places that still have one to sign: an
- * event's while it asks for the club's waiver, or its own. No order is kept on the row: it is the guest's email, and the
- * booker's are found by their orders when they close their account (customer/closed-accounts.ts).
- */
-export const guestWaiversDueSql = (insert: string, once: string): string => `
-${insert}
-SELECT 'guest_waiver_reminder:' || bg.id || ':' || ${START_KEY_SQL('s.start_time')}, 'guest_waiver_reminder', NULL::uuid, bg.id, btrim(bg.guest_email),
-       jsonb_build_object('row', 'guest', 'reminder', jsonb_build_object('kind', 'session', 'start', ${START_KEY_SQL('s.start_time')}))
-  FROM bookings b
-  JOIN sessions s ON s.id = b.session_id
-  JOIN customers c ON c.id = b.customer_id
-  JOIN booking_guests bg ON bg.booking_id = b.id
- WHERE ${SESSION_OWED} AND ${DUE('s.start_time')} AND ${GUEST_OWED('btrim(c.email)', 's.start_time')}
-   AND bg.waiver_accepted IS NOT TRUE AND ${KIND_LIVE('guest_waiver_reminder')}
-UNION ALL
-SELECT 'guest_waiver_reminder:' || ea.id || ':' || ${START_KEY_SQL('e.starts_at')}, 'guest_waiver_reminder', NULL::uuid, ea.id, btrim(ea.email),
-       jsonb_build_object('row', 'attendee', 'reminder', jsonb_build_object('kind', 'event', 'start', ${START_KEY_SQL('e.starts_at')}))
-  FROM event_bookings eb
-  JOIN events e ON e.id = eb.event_id
-  JOIN customers c ON c.id = eb.customer_id
-  JOIN event_attendees ea ON ea.event_booking_id = eb.id
- WHERE ${EVENT_OWED} AND ${DUE('e.starts_at')} AND ${ATTENDEE_OWED('btrim(c.email)', 'e.starts_at')}
-   AND (${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL}) AND ${KIND_LIVE('guest_waiver_reminder')}
-${once}`
 
 export interface DueReminders {
   /** False when `booking_reminders` is off: nothing was read. */

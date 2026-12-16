@@ -194,6 +194,8 @@ describe('M-cal-uid: two people on one booking who share an address', () => {
       expect(cancel).toEqual({ to: 'alex@example.com', method: 'CANCEL', uid: placeUid(alexPlace), sequence: '1', start: '20261201T190000Z' })
       at('2026-11-30T19:00:00Z')
       await queue()
+      // W105: the booking's reminder, with its file, goes to a guest who has signed (the waiver to sign goes to one who hasn't).
+      await db.query('UPDATE event_attendees SET waiver_accepted = true WHERE id = $1', [joPlace])
       expect(await fileFor(`guest_booking_reminder:${joPlace}:2026-12-01T19:00`)).toEqual({ to: 'alex@example.com', method: 'PUBLISH', uid: placeUid(joPlace), sequence: '0', start: '20261201T190000Z' })
       expect(await fileFor(`booking_reminder:${eventBookingId}:2026-12-01T19:00`)).toMatchObject({ to: 'sam@example.com', uid: eventUid(eventBookingId), sequence: '0' })
     })
@@ -271,6 +273,8 @@ describe('M-cal-uid: all of one person’s files are one entry, its SEQUENCE onl
       expect(await pageFacts('attendee', alexPlace)).toMatchObject({ uid: placeUid(alexPlace), sequence: 1 })
       at('2026-12-01T18:30:00Z')
       await queue()
+      // W105: the booking's reminder, with its file, goes to a guest who has signed.
+      await db.query('UPDATE event_attendees SET waiver_accepted = true WHERE id = $1', [alexPlace])
       const reminder = await fileFor(`guest_booking_reminder:${alexPlace}:2026-12-02T18:30`)
       const samsReminder = await fileFor(`booking_reminder:${eventBookingId}:2026-12-02T18:30`)
       at('2026-12-01T19:00:00Z')

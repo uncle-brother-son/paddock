@@ -35,7 +35,7 @@ import { ApiError } from '@/server/http/errors'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
 import { ADDON_COUNT_SQL, bonusPerLine, CLAIM_ADDON_CREDITS_SQL } from '@/server/rules/credits/addon-credits'
-import { queueAddedEmails } from '@/server/rules/email/change-emails'
+import { queueAddedEmails, queueDeskGuestInvite } from '@/server/rules/email/change-emails'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { addonPriceFor, addonPriceGap } from '@/server/rules/orders/catalog-price'
@@ -664,7 +664,9 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
 
   if (cardMoney && pendingId) return { kind: cardMoney, pendingId, remainder, addingGuest, guest, addonLineIds }
   const output = { added: true, limitReached: false, guest, addonLineIds }
-  // W92lmn: made here and now, so a customer's own owes its emails here (a card's, in C2 once it has paid).
+  // W92lmn: made here and now, so a customer's own owes its emails here (a card's, in C2 once it has paid). W105 (item 5):
+  // the desk's owes its guest their waiver invite the same way; the 5-minute schedule sends it.
+  if (!theirs) await queueDeskGuestInvite(tx, { orderId, guestId: guest?.id ?? null })
   return { kind: 'answer', output: theirs ? { ...output, emails: await queueAddedEmails(tx, { orderId, guestId: guest?.id ?? null }) } : output }
 }
 

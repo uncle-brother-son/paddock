@@ -69,6 +69,7 @@ import {
   ORDER_REFUND_NOTES,
   ORDER_REFUND_WORDS as WORDS,
 } from '@/server/rules/refunds/failure-messages'
+import { queueBookingsOfEnded } from '@/server/rules/email/payment-emails'
 import { lockForRefund } from '@/server/rules/refunds/locks'
 import { heldAnswer, ORDER_CLAIMS, sendCardPart, type CardPart, type CardPartLine } from '@/server/rules/refunds/pipeline'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
@@ -998,6 +999,11 @@ export async function finishOrderClaimInTransaction(tx: Tx, claim: OrderClaim, o
   // is asked (refund-subscription.ts). Its row first: recordAll stamps rows a millisecond apart in the order given,
   // and the `cancelled` row that closes it (stamped from a later clock reading, plus one) must never sort before it.
   await audit.recordAll(tx, [...subscriptionsLeftByRefund(claim, { actor: by.actor, requestId: by.requestId }), ...entries])
+  // W105 (item 4): the bookings R1 flagged are the member's to pay for now that the refund stands, and they are told here,
+  // not in R1: a refund Stripe refuses is undone, and they are confirmed again.
+  for (const { membership } of details.kind === 'refund' ? (details.lines ?? []) : []) {
+    if (membership) await queueBookingsOfEnded(tx, { membership: { id: membership.id }, flagged: membership.flaggedBookingIds })
+  }
   return {
     kind: details.kind,
     amount: details.amount,

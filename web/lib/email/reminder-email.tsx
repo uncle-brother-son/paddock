@@ -12,12 +12,15 @@ import { Link, Text } from 'react-email'
 import { BeforeYouArrive, between, Block, EmailButton, EmailFrame, FindUs, HelpLine, NamedLines, SectionTitle, SHARED_WORDS, TEXT, Title, TRIM } from './parts'
 import { WAIVER_EMAIL_WORDS } from './waiver-emails'
 
+/** W105 (item 2): one that goes on the day itself says so. */
+const dayOf = (today: boolean): string => (today ? 'today' : 'tomorrow')
+
 /** The lead's drafts (WQ139's way: Wayne approves them on the preview). */
 export const REMINDER_EMAIL_WORDS = {
-  subject: (kind: 'session' | 'event') => `Your ${kind} at The Paddock is tomorrow`,
-  title: 'See you tomorrow',
-  intro: (name: string, kind: 'session' | 'event') => `Hi ${name}, this is a reminder of your ${kind} at the Paddock tomorrow.`,
-  guestIntro: (guest: string, bookedBy: string, kind: 'session' | 'event') => `Hi ${guest}, this is a reminder of the ${kind} ${bookedBy} booked you into at the Paddock tomorrow.`,
+  subject: (kind: 'session' | 'event', today: boolean) => `Your ${kind} at The Paddock is ${dayOf(today)}`,
+  title: (today: boolean) => `See you ${dayOf(today)}`,
+  intro: (name: string, kind: 'session' | 'event', today: boolean) => `Hi ${name}, this is a reminder of your ${kind} at the Paddock ${dayOf(today)}.`,
+  guestIntro: (guest: string, bookedBy: string, kind: 'session' | 'event', today: boolean) => `Hi ${guest}, this is a reminder of the ${kind} ${bookedBy} booked you into at the Paddock ${dayOf(today)}.`,
   /** Their own waiver isn't signed. */
   waiver: (kind: 'session' | 'event') => `You haven’t signed your waiver yet. Everyone needs to sign one before ${kind === 'session' ? 'their session' : 'the event'}. It only takes a minute.`,
   /** The booker's own is signed and some of their guests' aren't. */
@@ -32,6 +35,8 @@ export const REMINDER_EMAIL_WORDS = {
 export interface ReminderEmailProps {
   site: string
   kind: 'session' | 'event'
+  /** "See you tomorrow", or "See you today". */
+  title: string
   /** The intro, made by the composer (the booker's or a guest's). */
   intro: string
   /** The session's or event's name, then its lines: when (with its length), and how many are coming. */
@@ -51,7 +56,7 @@ export function ReminderEmail(props: ReminderEmailProps) {
   const afterButton = props.button ? 32 - 8 - TRIM.label12.top : between('copy14', 'label12')
   return (
     <EmailFrame site={props.site} preview={props.intro}>
-      <Title>{words.title}</Title>
+      <Title>{props.title}</Title>
       <Block top={between('h1', 'copy14')}>
         <Text style={TEXT.copy14}>{props.intro}</Text>
       </Block>

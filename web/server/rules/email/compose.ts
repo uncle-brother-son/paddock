@@ -32,7 +32,9 @@
 //    with its calendar file at the new revision, only while that change is the latest and the event still to come;
 //    booking_reminder / guest_booking_reminder (item 1, WQ261): 24 hours before, the session (or event), its time, length
 //    and people, a waiver still to sign, Before you arrive and Find us, and its calendar file (the Add to calendar UID and
-//    revision); a guest's with their own "Don't send me reminders" link. Only while it is still at that start.
+//    revision); a guest's with their own "Don't send me reminders" link. Only while it is still at that start. W105: sent on
+//    the day itself, it says today; and a guest whose waiver is still unsigned as it is sent gets, in its place, the waiver
+//    to sign (W104's item 14), with their own link: one email or the other, never both (WQ317).
 //  - W92o: account_close_code: the six digits a customer closes their account with, only while they still work;
 //    account_closed: the account is closed, with the pass sessions lost, to the address the account had (both kept on the
 //    row); data_export (WQ244): the copy of their data, two files made now from the database (customer/data-export.ts).
@@ -47,8 +49,9 @@
 //    paid for, each with its pay-by time, those still to pay when it is sent; membership_payment_failed: what wasn't taken,
 //    which try it was and the next, only while the membership still owes it and no later try has failed; membership_ended:
 //    Stripe gave up, so it has ended: the credits gone, and its bookings still to be paid for.
-//  - W104: guest_waiver_reminder: a guest's waiver still to sign, the day before, with their own link. Every other email
-//    W104 adds is made in compose-due.ts (the customers') and compose-club.ts (the club's own).
+//    W105: booking_payment_needed also when the membership ended another way (a cancel in Stripe, a refund in full, one with
+//    no subscription past its last day): then it says so, and nothing of a payment.
+//  - W104: the emails it adds are made in compose-due.ts (the customers') and compose-club.ts (the club's own).
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -361,6 +364,9 @@ export const GENERIC_WORDS = {
       count === 1
         ? `Hi ${name}, we couldn’t take the payment for your ${plan} membership, so this booking, made with its credits, now needs paying for.`
         : `Hi ${name}, we couldn’t take the payment for your ${plan} membership, so these ${count} bookings, made with its credits, now need paying for.`,
+    /** W105 (item 4): the membership ended some other way. `lastDay` ("9 January 2027") while it is still to come, or null. */
+    introEnded: (name: string, plan: string, count: number, lastDay: string | null) =>
+      `Hi ${name}, your ${plan} membership ${lastDay === null ? 'has ended' : `ends on ${lastDay}`}, so ${count === 1 ? 'this booking, made with its credits, now needs' : `these ${count} bookings, made with its credits, now need`} paying for.`,
     payBy: (when: string) => `Pay by ${when}`,
     whatToDo: 'What to do:',
     payOrLose: (count: number) =>
@@ -392,7 +398,7 @@ export const GENERIC_WORDS = {
     comeBack: 'You can rejoin any time, from your account.',
     button: 'Rejoin',
   },
-  /** W104 (item 14): a guest's waiver still to sign, the day before (or that day, when a run was missed). Drafts for Wayne. */
+  /** W104 (item 14): a guest's waiver still to sign, the day before (or that day, when it goes late). */
   waiverReminder: {
     subject: (kind: 'session' | 'event') => `Please sign your waiver before your ${kind}`,
     title: 'Your waiver still needs signing',
@@ -1748,13 +1754,21 @@ interface ReminderRow extends CancelledCalendarRow {
   booked_by: string | null
 }
 
+/** What a reminder is about: what is read of it, whether it is an event's, its place or booking, and whom it goes to. */
+interface Reminded {
+  found: ReminderRow & { starts_at: string }
+  event: boolean
+  id: string
+  to: string
+}
+
 /**
  * The place (or the booking) a reminder is about, as it is now, or why there is nothing to send. Ended when the booking (or the
  * place, or the event) is cancelled, when it has moved from the start the reminder is for (a reminder for its new start
  * is owed by itself), when the start has passed, when the booker has turned their reminders off or closed their account,
  * or when a guest's address has asked for none since it was owed.
  */
-async function remindedOf(db: Queryable, row: OutboxRow, guest: boolean): Promise<{ found: ReminderRow & { starts_at: string }; event: boolean; id: string; to: string } | Composed> {
+async function remindedOf(db: Queryable, row: OutboxRow, guest: boolean): Promise<Reminded | Composed> {
   const facts = row.details.reminder
   if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
   const event = facts.kind === 'event'
@@ -1772,24 +1786,30 @@ async function remindedOf(db: Queryable, row: OutboxRow, guest: boolean): Promis
   return { found: { ...found, starts_at: found.starts_at }, event, id: row.subject_id, to: row.recipient }
 }
 
-/** A reminder, the booker's (`guest` false) or a guest's. */
+/** W105 (item 2): the start is today in London, as the email is made: one that goes late never says tomorrow. */
+const startsToday = (startsAt: string): boolean => londonDay(new Date().toISOString()) === londonDay(startsAt)
+
+/** A reminder, the booker's (`guest` false) or a guest's: W105 (WQ317), a guest's while they have a waiver to sign is that. */
 async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, guest: boolean): Promise<Composed> {
   const read = await remindedOf(db, row, guest)
   if ('kind' in read) return read
   const { found, event, id, to } = read
   if (!config.linkSecret) return linkMissing
+  if (guest && found.own_unsigned) return waiverStillToSign(read, row, config.site, config.linkSecret)
   const words = REMINDER_EMAIL_WORDS
   const kind = event ? 'event' : 'session'
+  const today = startsToday(found.starts_at)
   const at = Date.parse(row.created_at)
   const placeKind = event ? 'attendee' : 'guest'
   const ownWaiver = found.own_unsigned && found.own_id ? `${config.site}/waiver#${await signWaiverLinkWith(placeKind, found.own_id, config.linkSecret, at)}` : null
   const bookingPage = `${config.site}/account/${event ? 'events' : 'bookings'}/${id}`
   const waiverLine = ownWaiver ? words.waiver(kind) : !guest && found.guests_unsigned > 0 ? words.guestsWaivers(found.guests_unsigned) : null
   const button = ownWaiver ? { label: words.signWaiver, href: ownWaiver } : guest ? null : { label: words.viewBooking, href: bookingPage }
-  const intro = guest ? words.guestIntro(greeting(found.name), found.booked_by?.trim() ?? '', kind) : words.intro(greeting(found.name), kind)
+  const intro = guest ? words.guestIntro(greeting(found.name), found.booked_by?.trim() ?? '', kind, today) : words.intro(greeting(found.name), kind, today)
   const props: ReminderEmailProps = {
     site: config.site,
     kind,
+    title: words.title(today),
     intro,
     what: found.title,
     lines: [momentLine(found.starts_at, found.minutes), ...(found.people ? [CARD_WORDS.people(found.people)] : [])].filter((line) => line !== ''),
@@ -1799,21 +1819,16 @@ async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, gues
   }
   // W92z2 (M-cal-uid): a guest's file is their own place's entry; the booker's, the booking's.
   const file = calendarFile(entryOf(calendarFacts(event ? 'event' : 'booking', found.calendar_id, found.title, found.starts_at, found.ends_at, found.revision), guest ? id : null), row.created_at)
-  return { kind: 'email', email: { to, subject: words.subject(kind), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
+  return { kind: 'email', email: { to, subject: words.subject(kind, today), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
 }
 
-/** W104 (item 14): a guest's waiver still to sign, 24 hours before, with their own link. Not once they have signed it. */
-async function guestWaiverReminder(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
-  const read = await remindedOf(db, row, true)
-  if ('kind' in read) return read
-  const { found, event, id, to } = read
-  if (!found.own_unsigned) return { kind: 'skip', reason: 'already_signed' }
-  if (!config.linkSecret) return linkMissing
+/** W104 (item 14): what a guest's reminder says while their waiver is still to sign, with their own link. */
+async function waiverStillToSign({ found, event, id, to }: Reminded, row: OutboxRow, site: string, linkSecret: string): Promise<Composed> {
   const words = GENERIC_WORDS.waiverReminder
   const kind = event ? 'event' : 'session'
-  const intro = words.intro(greeting(found.name), kind, londonDay(new Date().toISOString()) === londonDay(found.starts_at))
+  const intro = words.intro(greeting(found.name), kind, startsToday(found.starts_at))
   const props: GenericEmailProps = {
-    site: config.site,
+    site,
     preview: intro,
     title: words.title,
     paragraphs: [intro],
@@ -1821,7 +1836,7 @@ async function guestWaiverReminder(db: Queryable, row: OutboxRow, config: EmailC
       { label: event ? GENERIC_WORDS.cancelled.yourEvent : GENERIC_WORDS.cancelled.yourSession, ...sessionName(found.title), lines: [momentLine(found.starts_at, found.minutes)] },
       { label: words.why, lines: [words.everyone(kind)] },
     ],
-    button: { label: WAIVER_EMAIL_WORDS.invite.button, href: `${config.site}/waiver#${await signWaiverLinkWith(event ? 'attendee' : 'guest', id, config.linkSecret, Date.parse(row.created_at))}` },
+    button: { label: WAIVER_EMAIL_WORDS.invite.button, href: `${site}/waiver#${await signWaiverLinkWith(event ? 'attendee' : 'guest', id, linkSecret, Date.parse(row.created_at))}` },
   }
   return { kind: 'email', email: { to, subject: words.subject(kind), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
@@ -1888,7 +1903,7 @@ const toPaySections = (bookings: readonly BookingToPayRow[]): NonNullable<Generi
     lines: [momentLine(booking.starts_at, booking.minutes), GENERIC_WORDS.bookingsToPay.payBy(whenLine(booking.pay_by))],
   }))
 
-/** W103: the bookings a failed renewal left to be paid for. Ended with nothing sent when none of them still has to be. */
+/** W103: the bookings a failed renewal (W105: or a membership that ended) left to be paid for. Ended with nothing sent when none of them still has to be. */
 async function bookingPaymentNeeded(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   const facts = row.details.toPay
   if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
@@ -1899,7 +1914,9 @@ async function bookingPaymentNeeded(db: Queryable, row: OutboxRow, config: Email
   if (!only) return { kind: 'skip', reason: 'nothing_to_pay' }
   const words = GENERIC_WORDS.bookingsToPay
   const count = bookings.length
-  const intro = words.intro(greeting(m.first_name), m.name, count)
+  // W105: a last day still to come (Stripe ended it early) is given, or else it has ended.
+  const lastDay = m.cancel_effective_date !== null && m.cancel_effective_date > (londonDay(new Date().toISOString()) ?? '') ? yearDayLine(m.cancel_effective_date) : null
+  const intro = facts.because === 'ended' ? words.introEnded(greeting(m.first_name), m.name, count, lastDay) : words.intro(greeting(m.first_name), m.name, count)
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
@@ -2151,7 +2168,9 @@ async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Pr
     case 'membership_ended':
       return membershipEnded(db, row, config)
     case 'guest_waiver_reminder':
-      return guestWaiverReminder(db, row, config)
+      // W105 (WQ317): nothing writes these now. One W104 wrote that is still waiting sends nothing: the guest's one reminder
+      // (guest_booking_reminder) is the waiver to sign itself.
+      return { kind: 'skip', reason: 'one_reminder' }
     case 'staff_daily_summary':
     case 'staff_alert':
     case 'staff_new_booking':

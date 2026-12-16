@@ -686,6 +686,31 @@
           "skipped_reason": null,
           "given_up_at": null,
           "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#4",
+          "key": "booking_payment_needed:customer_memberships#1:2026-11-10T09:00:01.250000Z",
+          "kind": "booking_payment_needed",
+          "order_id": "orders#1",
+          "subject_id": "customer_memberships#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "toPay": {
+              "because": "ended",
+              "bookings": [
+                "bookings#1"
+              ]
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
         }
       ],
       "changed": [],

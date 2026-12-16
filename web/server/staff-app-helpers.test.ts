@@ -1577,7 +1577,7 @@ describe('staff app helpers', () => {
         for (const name of ['sessionsError', 'bookingsError', 'needsActionError', 'pendingError', 'prepError', 'waiverError', 'paymentAttentionError', 'moneyOwedError']) expect(page.match(new RegExp(`\\b${name}\\b`, 'g'))).toHaveLength(2)
       })
 
-      it("Q51 (item 3): the edit dialog says how many places are booked, what that means for the price and the cut-off, and reminds staff to tell the attendees when the date changes", async () => {
+      it("Q51 (item 3): the edit dialog says how many places are booked, what that means for the price and the cut-off, and that saving a new date emails everyone booked (W105)", async () => {
         const { eventEditNotices } = await util('eventEdit.ts')
         const event = { places_booked: 2, starts_at: '2026-12-01T19:00:00.000Z', ends_at: '2026-12-01T21:00:00.000Z', refund_cutoff_at: '2026-11-30T19:00:00.000Z' }
         const same = { startsAt: '2026-12-01T19:00', endsAt: '2026-12-01T21:00', refundCutoffAt: '2026-11-30T19:00' }
@@ -1586,11 +1586,11 @@ describe('staff app helpers', () => {
           dateChanged: null,
         })
         // The start an hour earlier, still after the cut-off: the plain reminder.
-        expect(eventEditNotices(event, { ...same, startsAt: '2026-12-01T18:00' }).dateChanged).toBe("The date or time is changing and 2 places are booked. Saving doesn't tell the attendees: let them know yourself (no email is sent).")
+        expect(eventEditNotices(event, { ...same, startsAt: '2026-12-01T18:00' }).dateChanged).toBe("The date or time is changing and 2 places are booked. Saving emails everyone booked who gave an email address.")
         expect(eventEditNotices(event, { ...same, endsAt: '' }).dateChanged).not.toBeNull()
         expect(eventEditNotices({ ...event, places_booked: 1 }, { ...same, endsAt: '2026-12-01T22:00' })).toEqual({
           booked: '1 place is booked on this event. A price change applies to new bookings only. The refund cut-off can be moved later, but not earlier: customers keep the cut-off they booked under.',
-          dateChanged: "The date or time is changing and 1 place is booked. Saving doesn't tell the attendees: let them know yourself (no email is sent).",
+          dateChanged: "The date or time is changing and 1 place is booked. Saving emails everyone booked who gave an email address.",
         })
         // Nobody booked: nothing to tell anyone.
         expect(eventEditNotices({ ...event, places_booked: 0 }, { ...same, startsAt: '2026-12-09T19:00' })).toEqual({ booked: 'No places are booked on this event yet.', dateChanged: null })
@@ -1606,7 +1606,7 @@ describe('staff app helpers', () => {
         const event = { places_booked: 2, starts_at: '2026-12-01T19:00:00.000Z', ends_at: '2026-12-01T21:00:00.000Z', refund_cutoff_at: '2026-11-30T19:00:00.000Z' }
         const same = { startsAt: '2026-12-01T19:00', endsAt: '2026-12-01T21:00', refundCutoffAt: '2026-11-30T19:00' }
         const line = (ev: Record<string, unknown>, form: Record<string, string>) => eventEditNotices(ev, form).dateChanged
-        const reminder = "The date or time is changing and 2 places are booked. Saving doesn't tell the attendees: let them know yourself (no email is sent)."
+        const reminder = "The date or time is changing and 2 places are booked. Saving emails everyone booked who gave an email address."
         const QA = "The event is moving earlier than its refund cut-off, so the cut-off moves to the new start. Tell the attendees, and refund anyone who can't come."
         const QB = "The refund cut-off doesn't move with the date: move it later if attendees should keep the same notice."
         expect([EVENT_MOVING_BEFORE_CUTOFF_NOTICE, CUTOFF_STAYS_NOTICE]).toEqual([QA, QB])
@@ -1626,7 +1626,7 @@ describe('staff app helpers', () => {
 
         // Q-b: postponed, the cut-off box left as it was: the reminder with the added sentence.
         expect(line(event, { ...same, startsAt: '2026-12-15T19:00', endsAt: '2026-12-15T21:00' })).toBe(`${reminder} ${QB}`)
-        expect(line({ ...event, places_booked: 1 }, { ...same, startsAt: '2026-12-01T19:30' })).toBe(`The date or time is changing and 1 place is booked. Saving doesn't tell the attendees: let them know yourself (no email is sent). ${QB}`)
+        expect(line({ ...event, places_booked: 1 }, { ...same, startsAt: '2026-12-01T19:30' })).toBe(`The date or time is changing and 1 place is booked. Saving emails everyone booked who gave an email address. ${QB}`)
         // …not once staff have moved the cut-off box in the same edit, and not when the event has no cut-off of its
         // own (its start is the cut-off, which does move with the date).
         expect(line(event, { ...same, startsAt: '2026-12-15T19:00', refundCutoffAt: '2026-12-14T19:00' })).toBe(reminder)

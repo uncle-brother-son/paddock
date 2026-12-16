@@ -12,7 +12,10 @@
 // The routes then send them at once; any they can't, the 5-minute schedule sends. Never queued by a route: the webhook
 // and the 5-minute check finish a payment the page never came back from, and those customers are owed the same emails.
 //
-// A desk change owes nothing, as before, but for a move: W92p (item 2) a move made at the desk owes `booking_moved` and
+// W105 (item 5): a guest added at the desk is owed their waiver invite as one added online is, in the same two transactions
+// (bookings/add-guest.ts's C1; the flow's C2 for the saved card or the reader), and the booker nothing new.
+//
+// Any other desk change owes nothing, as before, but for a move: W92p (item 2) a move made at the desk owes `booking_moved` and
 // `guest_booking_moved` too, written in the same transactions (move.ts's C1; the flow's C2 for the saved card or the
 // reader; refunds.ts's R2 once a cheaper move's card refund is known), with what went back to the card. The 5-minute
 // schedule sends them: the staff routes send nothing now.
@@ -33,6 +36,13 @@ import 'server-only'
 import type { Tx } from '@/server/db'
 import { bookingMovesSql, EMAIL_GIVEN, eventRevisionSql, KIND_LIVE, NOT_THE_BOOKERS } from './sql'
 
+/** The waiver invite of the guest added (`$2`), naming the order that added them (`$1`), or else the one that made the booking. */
+const INVITE_SELECT = `SELECT 'guest_waiver:' || bg.id, 'guest_waiver',
+         COALESCE($1::uuid, (SELECT l.order_id FROM order_line_items l WHERE l.booking_id = bg.booking_id AND l.item_type = 'booking' ORDER BY l.created_at, l.id LIMIT 1)),
+         bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb
+    FROM booking_guests bg
+   WHERE bg.id = $2::uuid AND bg.guest_type <> 'account_holder' AND ${EMAIL_GIVEN('bg.guest_email')} AND bg.waiver_accepted IS NOT TRUE`
+
 /**
  * Add-ons or a guest added. `$1`: the change's own order, whose confirmation it is (null when nothing was paid: an add-on
  * on a credit, a guest a private hire's price already covers); `$2`: the guest added, or null. The guest's waiver invite
@@ -41,20 +51,30 @@ import { bookingMovesSql, EMAIL_GIVEN, eventRevisionSql, KIND_LIVE, NOT_THE_BOOK
  */
 const QUEUE_ADDED_SQL = `
 WITH owed AS (
-  SELECT 'order_confirmation:' || o.id AS key, 'order_confirmation' AS kind, o.id AS order_id, o.id AS subject_id, btrim(c.email) AS recipient, '{}'::jsonb AS details, 0 AS sort
+  SELECT 'order_confirmation:' || o.id AS key, 'order_confirmation' AS kind, o.id AS order_id, o.id AS subject_id, btrim(c.email) AS recipient, '{}'::jsonb AS details
     FROM orders o JOIN customers c ON c.id = o.customer_id
    WHERE o.id = $1::uuid AND ${EMAIL_GIVEN('c.email')}
   UNION ALL
-  SELECT 'guest_waiver:' || bg.id, 'guest_waiver',
-         COALESCE($1::uuid, (SELECT l.order_id FROM order_line_items l WHERE l.booking_id = bg.booking_id AND l.item_type = 'booking' ORDER BY l.created_at, l.id LIMIT 1)),
-         bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb, 1
-    FROM booking_guests bg
-   WHERE bg.id = $2::uuid AND bg.guest_type <> 'account_holder' AND ${EMAIL_GIVEN('bg.guest_email')} AND bg.waiver_accepted IS NOT TRUE
+  ${INVITE_SELECT}
 )
 INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
-SELECT key, kind, order_id, subject_id, recipient, details FROM owed ORDER BY sort, key
+SELECT key, kind, order_id, subject_id, recipient, details FROM owed ORDER BY kind DESC, key
 ON CONFLICT (key) DO NOTHING
 RETURNING key`
+
+/**
+ * W105 (item 5): the waiver invite of a guest added at the desk, in the caller's transaction: the row a guest added online
+ * gets, and no confirmation to the booker. `orderId`: the order that added them, or null when nothing was paid.
+ */
+const QUEUE_INVITE_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+${INVITE_SELECT}
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+export async function queueDeskGuestInvite(tx: Tx, added: { orderId: string | null; guestId: string | null }): Promise<string | null> {
+  if (added.guestId === null) return null
+  return (await tx.query<{ key: string }>(QUEUE_INVITE_SQL, [added.orderId, added.guestId]))[0]?.key ?? null
+}
 
 /** The emails a customer's add-ons or guest owe, in the caller's transaction. Answers the keys this call wrote. */
 export async function queueAddedEmails(tx: Tx, added: { orderId: string | null; guestId: string | null }): Promise<string[]> {

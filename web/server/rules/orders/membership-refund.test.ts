@@ -146,6 +146,8 @@ const creditBookings = async (membershipId: string) =>
   db.query<{ id: string; session_id: string; status: string; due: boolean }>('SELECT id, session_id, status, payment_due_by IS NOT NULL AS due FROM bookings WHERE redeemed_membership_id = $1 ORDER BY start_time, id', [membershipId])
 const auditRows = async (action: string) => db.query<{ id: string; entity_id: string; details: Record<string, unknown> }>('SELECT id, entity_id, details FROM audit_log WHERE action = $1 ORDER BY at, ctid', [action])
 const storeCredit = async () => Number((await db.query<{ balance: string }>('SELECT store_credit_balance::text AS balance FROM customers WHERE id = $1', [ID.customer]))[0]?.balance)
+/** W105 (item 4): the emails telling of bookings an ended membership left to be paid for. */
+const toPayEmails = () => db.query<{ subject_id: string; recipient: string; details: unknown }>("SELECT subject_id, recipient, details FROM email_outbox WHERE kind = 'booking_payment_needed' ORDER BY created_at, key")
 const refundsSent = (stripe: FakeStripe) => stripe.calls.filter((call) => call.method === 'refunds.create').map((call) => call.params as { payment_intent: string; amount: number })
 const cancelsSent = (stripe: FakeStripe) => stripe.calls.filter((call) => call.method === 'subscriptions.cancel').map((call) => (call.params as { id: string }).id)
 const subscriptionStatus = async (stripe: FakeStripe, id: string) => (await stripe.subscriptions.retrieve(id)).status
@@ -206,6 +208,11 @@ describe('the membership line (brief W29 items 1, 2 and 4)', () => {
       // The figure the dialog showed is what R1 flagged, and what the claim keeps for the undo.
       const claim = (await auditRows('order.refund_claimed'))[0]?.details as { lines: Array<{ membership?: { id: string; subscriptionId: string; flaggedBookingIds: string[]; status: string } }> }
       expect(claim.lines[0]?.membership).toMatchObject({ id: membershipId, subscriptionId: subscription, status: 'active', flaggedBookingIds: [future] })
+      // W105 (item 4): the member is told, once; Stripe's own notice of the cancel then flags nothing, so owes nothing.
+      const toPay = [{ subject_id: membershipId, recipient: 'sam@example.com', details: { toPay: { bookings: [future], because: 'ended' } } }]
+      expect(await toPayEmails()).toEqual(toPay)
+      await db.query('SELECT public.membership_mark_cancelled_by_stripe($1)', [subscription])
+      expect(await toPayEmails()).toEqual(toPay)
       // W92c2a (WQ203): no bonus add-on credits, so none recorded (a claim as before).
       expect(claim.lines[0]?.membership).not.toHaveProperty('bonusAddonCredits')
       // Recorded as left with the money, then closed by the cancel: nothing on the stuck list.
@@ -641,6 +648,8 @@ describe('the subscription is cancelled last, and a cancel that fails is left, l
       expect((await lineRows(orderId))[0]).toMatchObject({ refunded: false, refund_method: null, card: '0.00' })
       expect((await auditRows('order.refund_finished'))[0]?.details).toMatchObject({ outcome: 'put_back' })
       expect(await auditRows('order.subscription_left')).toEqual([])
+      // W105 (item 4): nothing to pay for after all, so nobody was told there was.
+      expect(await toPayEmails()).toEqual([])
       expect(await orderRow(orderId)).toMatchObject({ payment_status: 'paid', owed: '0.00' })
       // Nothing for reconcile to cancel either.
       pastTheWindow()
@@ -649,6 +658,7 @@ describe('the subscription is cancelled last, and a cancel that fails is left, l
       // The same refund then goes through, and only then is the subscription cancelled.
       expect((await refund(orderId, [line], 'card')).body.data).toMatchObject({ cardRefundedAmount: 40 })
       expect(cancelsSent(stripe)).toEqual([subscription])
+      expect(await toPayEmails()).toEqual([expect.objectContaining({ details: { toPay: { bookings: [future], because: 'ended' } } })])
       // And the add-on credits it had been given back go with it.
       expect(await membership()).toMatchObject({ status: 'cancelled', addons: 0 })
     })

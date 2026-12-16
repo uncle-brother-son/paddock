@@ -389,6 +389,77 @@ describe('the quote and an add with no card money (C1 finishes it: one transacti
   })
 })
 
+// Brief W105 item 5: a guest added at the desk gets the waiver invite a guest added online does, once they are on the booking
+// for good: in C1 when nothing is left for a card, in C2 once the card or the reader has paid, and never for one undone.
+describe('W105: a guest added at the desk gets their waiver invite', () => {
+  const invites = () => db.query<{ key: string; recipient: string; order_id: string | null; details: unknown }>("SELECT key, recipient, order_id, details FROM email_outbox WHERE recipient LIKE 'bea%' OR kind = 'guest_waiver' AND recipient <> 'alex@example.com' ORDER BY key")
+  /** What an Add Guest wrote for anybody, beside the booking's own order's emails. */
+  const written = (bookingId: string) =>
+    db.query<{ kind: string; recipient: string }>(
+      "SELECT kind, recipient FROM email_outbox WHERE NOT (order_id = (SELECT order_id FROM order_line_items WHERE booking_id = $1 ORDER BY created_at, id LIMIT 1) AND (kind = 'order_confirmation' OR recipient = 'alex@example.com')) ORDER BY kind, recipient",
+      [bookingId]
+    )
+  const beasRow = async (bookingId: string) => (await guests(bookingId)).find((guest) => guest.guest_name === 'Bea Guest')?.id as string
+  const ONLY_BEAS = [{ kind: 'guest_waiver', recipient: 'bea@example.com' }]
+
+  it('paid in cash: theirs alone, once, from the transaction that added them, naming the order that did; the booker gets nothing new', async () => {
+    await onABooking(publicBooking, async ({ bookingId }) => {
+      const key = crypto.randomUUID()
+      const body = { ...bea, payment: { method: 'cash', confirmedCashAmount: 20 }, ...figures(20, 20) }
+      await post(bookingId, body, { key })
+      await post(bookingId, body, { key })
+      const [order] = await addOrders(bookingId)
+      expect(await invites()).toEqual([{ key: `guest_waiver:${await beasRow(bookingId)}`, recipient: 'bea@example.com', order_id: order?.id, details: { row: 'guest' } }])
+      expect(await written(bookingId)).toEqual(ONLY_BEAS)
+      expect(await db.query("SELECT xmin::text AS txn FROM email_outbox WHERE recipient = 'bea@example.com'")).toEqual(await db.query("SELECT xmin::text AS txn FROM audit_log WHERE action = 'booking.guest_add'"))
+    })
+  })
+
+  it('nothing to pay (a private hire that covers them): the same, naming the order that made the booking', async () => {
+    await onABooking(privateBooking, async ({ bookingId }) => {
+      expect((await post(bookingId, bea)).body.data).toMatchObject({ added: true })
+      const [made] = await db.query<{ id: string }>('SELECT order_id AS id FROM order_line_items WHERE booking_id = $1 ORDER BY created_at, id LIMIT 1', [bookingId])
+      expect((await invites()).map((row) => [row.recipient, row.order_id])).toEqual([['bea@example.com', made?.id]])
+      expect(await written(bookingId)).toEqual(ONLY_BEAS)
+    })
+  })
+
+  it('on the saved card: once the card has paid; declined, none', async () => {
+    await onABooking(publicBooking, async ({ bookingId, stripe }) => {
+      stripe.failNext('paymentIntents.create', { kind: 'error', error: fakeStripeErrors.cardDeclined() })
+      expect((await post(bookingId, { ...bea, ...onCard() })).status).toBe(402)
+      expect(await invites()).toEqual([])
+      expect((await post(bookingId, { ...bea, ...onCard() })).body.data).toMatchObject({ added: true })
+      expect(await invites()).toEqual([expect.objectContaining({ key: `guest_waiver:${await beasRow(bookingId)}` })])
+      expect(await written(bookingId)).toEqual(ONLY_BEAS)
+    })
+  })
+
+  it('on the reader: nothing until the tap has been taken, and none when it is cancelled', async () => {
+    await onABooking(publicBooking, async ({ bookingId, stripe }) => {
+      const onReader = async () => (await post(bookingId, { ...bea, payment: { method: 'reader' }, ...figures(20, 20) })).body.data?.['pendingReaderPayment'] as { pendingId: string; paymentIntentId: string }
+      await flowStep('cancel', (await onReader()).pendingId)
+      expect(await invites()).toEqual([])
+      const pending = await onReader()
+      expect(await invites()).toEqual([])
+      stripe.completeReaderPayment(pending.paymentIntentId, { simulatedReader: true })
+      await flowStep('finalise', pending.pendingId)
+      await flowStep('finalise', pending.pendingId)
+      expect(await invites()).toHaveLength(1)
+      expect(await written(bookingId)).toEqual(ONLY_BEAS)
+    })
+  })
+
+  it('no email given, or add-ons with no guest: nothing', async () => {
+    await onABooking(publicBooking, async ({ bookingId }) => {
+      await post(bookingId, { guestName: 'Bea Guest', guestsOver18Confirmed: true, payment: { method: 'cash', confirmedCashAmount: 20 }, ...figures(20, 20) })
+      await post(bookingId, { addons: [towel()], payment: { method: 'cash', confirmedCashAmount: 5 }, ...figures(5, 5) })
+      expect(await guests(bookingId)).toHaveLength(3)
+      expect(await written(bookingId)).toEqual([])
+    })
+  })
+})
+
 describe('refusals, in the old order, with nothing written', () => {
   it('the guest: a name or add-ons, the 18+ tick (guestIndex 0, W06 F4), before anything is read', async () => {
     await onABooking(publicBooking, async ({ bookingId }) => {

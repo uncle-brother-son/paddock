@@ -8,9 +8,11 @@ import { cancelAndRefund } from '@/server/rules/bookings/cancel'
 import { composeEmail, type ComposedEmail, type EmailConfig } from '@/server/rules/email/compose'
 import type { OutboxRow } from '@/server/rules/email/outbox'
 import { queueDueReminders, stopReminders } from '@/server/rules/email/reminders'
+import { queueDueEmails } from '@/server/rules/email/due-emails'
 import { cancelEventPlaces } from '@/server/rules/events/cancel-places'
 import { problemsOf } from '@/server/rules/testing/ics-problems'
 import { LOGINS_SQL, seedToMove } from '@/server/rules/testing/customer-changes'
+import { EMAILS_FROM_SQL } from '@/server/rules/testing/outbox-emails'
 import { ID, paidSeat, sam } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
@@ -406,28 +408,26 @@ describe('W92p item 1: what the reminder says', () => {
     })
   })
 
-  it("a guest's: their own waiver to sign (their own link), and their own Don't send me reminders link, which stops them", async () => {
+  it("a guest's, once they have signed: their own Don't send me reminders link, which stops them, and no waiver to sign", async () => {
     await run('reminder-email-guest', async (context) => {
       const bookingId = await samsTwo(context)
       const alexs = await guestRow(bookingId, 'Alex Guest')
+      // W105 (item 1): one who hasn't gets the waiver reminder in its place (below).
+      await db.query('UPDATE booking_guests SET waiver_accepted = true WHERE id = $1', [alexs])
       at('2026-11-11T10:00:00Z')
       const [, key] = await queue()
       const email = await emailOf(key as string)
       expect([email.to, email.subject]).toEqual(['alex@example.com', 'Your session at The Paddock is tomorrow'])
       const lines = linesOf(email.text)
-      expect(lines).toEqual(expect.arrayContaining(['Hi Alex, this is a reminder of the session Sam Test booked you into at the Paddock tomorrow.', 'You haven’t signed your waiver yet. Everyone needs to sign one before their session. It only takes a minute.']))
-      expect(email.text).toContain(`${CONFIG.site}/waiver#guest.${alexs}.`)
+      expect(lines).toContain('Hi Alex, this is a reminder of the session Sam Test booked you into at the Paddock tomorrow.')
+      expect(email.text).not.toContain('/waiver#')
+      expect(email.text).not.toContain('signed your waiver')
       const stop = new RegExp(`${CONFIG.site.replaceAll('.', '\\.')}/reminders/stop#(guest\\.${alexs}\\.[A-Za-z0-9._-]+)`).exec(email.text)?.[1]
       expect(stop).toBe(await signRemindersLinkWith('guest', alexs, CONFIG.linkSecret as string, Date.parse((await rowOf(key as string)).created_at)))
       expect(lines.some((line) => line.startsWith('View your booking'))).toBe(false)
       preview('02-reminder-guest-session', email)
       // W92z2 (M-cal-uid): Alex's own place's entry.
       oneFile(email, 0, [`UID:${placeUid(alexs)}`, 'SEQUENCE:0'])
-      // Signed since: no waiver line, no button.
-      await db.query('UPDATE booking_guests SET waiver_accepted = true WHERE id = $1', [alexs])
-      const signed = await emailOf(key as string)
-      expect(signed.text).not.toContain('/waiver#')
-      expect(signed.text).not.toContain('signed your waiver')
     })
   })
 })
@@ -450,7 +450,8 @@ describe('W92p item 1: events', () => {
       expect(linesOf(email.text)).toEqual(expect.arrayContaining(['Full Moon Sauna', '2 people']))
       preview('03-reminder-booker-event', email)
       oneFile(email, 0, [`UID:${eventUid(eventBookingId)}`, 'SEQUENCE:0', 'DTSTART:20261201T190000Z'])
-      // W92z2 (M-cal-uid): the attendee's file is their own place's entry.
+      // W92z2 (M-cal-uid): the attendee's file is their own place's entry. W105: on the booking reminder, once they have signed.
+      await db.query('UPDATE event_attendees SET waiver_accepted = true WHERE id = $1', [alexPlace])
       oneFile(await emailOf(keys[1] as string), 0, [`UID:${placeUid(alexPlace)}`])
     })
     await run('reminder-event-place-cancelled-later', async (context) => {
@@ -480,6 +481,173 @@ describe('W92p item 1: events', () => {
       expect(await db.query('SELECT cancelled_at IS NOT NULL AS gone FROM event_attendees WHERE id = $1', [alexPlace])).toEqual([{ gone: true }])
       at('2026-11-30T19:00:00Z')
       expect(await queue()).toEqual([`booking_reminder:${eventBookingId}:2026-12-01T19:00`])
+    })
+  })
+})
+
+// Brief W105 items 1 and 2 (WQ317). One row a guest's place and start, so never two emails; which of the two it is, read as it
+// is sent.
+describe('W105 item 1: a guest gets one reminder: to sign their waiver while it is unsigned, or the booking’s once it is signed', () => {
+  const sign = (place: string, signed = true) => db.query('UPDATE booking_guests SET waiver_accepted = $1, waiver_accepted_at = CASE WHEN $1 THEN now() END WHERE id = $2', [signed, place])
+  const WAIVER_SUBJECT = 'Please sign your waiver before your session'
+  const REMINDER_SUBJECT = 'Your session at The Paddock is tomorrow'
+
+  it('not signed: the waiver reminder alone, with their own link, and no booking reminder beside it from any part of the schedule', async () => {
+    await run('one-reminder-unsigned', async (context) => {
+      const bookingId = await samsTwo(context)
+      await db.query(EMAILS_FROM_SQL)
+      const alexs = await guestRow(bookingId, 'Alex Guest')
+      at('2026-11-11T10:00:00Z')
+      await queue()
+      expect((await queueDueEmails(db)).failed).toEqual([])
+      const rows = await db.query<{ key: string }>("SELECT key FROM email_outbox WHERE recipient = 'alex@example.com' AND kind LIKE '%reminder'")
+      expect(rows).toEqual([{ key: `guest_booking_reminder:${alexs}:2026-11-12T10:00` }])
+      const email = await emailOf(rows[0]?.key as string)
+      preview('06-guest-unsigned-tomorrow', email)
+      expect([email.to, email.subject]).toEqual(['alex@example.com', WAIVER_SUBJECT])
+      expect(linesOf(email.text)).toContain('Hi Alex, your session at the Paddock is tomorrow and you haven’t signed your waiver yet.')
+      expect(email.text).toContain(`${CONFIG.site}/waiver#guest.${alexs}.`)
+      // Never once the session has begun.
+      at('2026-11-12T10:00:00Z')
+      expect(await composed(rows[0]?.key as string)).toEqual({ kind: 'skip', reason: 'started' })
+    })
+  })
+
+  it('already signed: the booking reminder alone', async () => {
+    await run('one-reminder-signed', async (context) => {
+      const bookingId = await samsTwo(context)
+      await db.query(EMAILS_FROM_SQL)
+      await sign(await guestRow(bookingId, 'Alex Guest'))
+      at('2026-11-11T10:00:00Z')
+      const [, key] = await queue()
+      await queueDueEmails(db)
+      expect(await db.query("SELECT kind FROM email_outbox WHERE recipient = 'alex@example.com' AND kind LIKE '%reminder'")).toEqual([{ kind: 'guest_booking_reminder' }])
+      expect((await emailOf(key as string)).subject).toBe(REMINDER_SUBJECT)
+    })
+  })
+
+  it('signs between its being owed and its being sent: the booking reminder; signs after it has gone: nothing more', async () => {
+    await run('one-reminder-between', async (context) => {
+      const bookingId = await samsTwo(context)
+      await db.query(EMAILS_FROM_SQL)
+      const alexs = await guestRow(bookingId, 'Alex Guest')
+      at('2026-11-11T10:00:00Z')
+      const [, key] = await queue()
+      expect((await emailOf(key as string)).subject).toBe(WAIVER_SUBJECT)
+      await sign(alexs)
+      const signed = await emailOf(key as string)
+      expect(signed.subject).toBe(REMINDER_SUBJECT)
+      expect(signed.text).not.toContain('/waiver#')
+      // Sent as the waiver reminder, then signed: no run owes another.
+      await sign(alexs, false)
+      await db.query('UPDATE email_outbox SET sent_at = now() WHERE key = $1', [key as string])
+      await sign(alexs)
+      for (const later of ['2026-11-11T10:05:00Z', '2026-11-12T09:55:00Z']) {
+        at(later)
+        expect(await queue(), later).toEqual([])
+        expect((await queueDueEmails(db)).keys.filter((one) => one.includes('reminder')), later).toEqual([])
+      }
+    })
+  })
+
+  it('an event’s guest the same: the waiver reminder while the event asks for a waiver they haven’t signed, or else the booking reminder', async () => {
+    await run('one-reminder-event', async (context) => {
+      const { alexPlace } = await samsEvent(context)
+      at('2026-11-30T19:00:00Z')
+      const [, key] = await queue()
+      expect(key).toBe(`guest_booking_reminder:${alexPlace}:2026-12-01T19:00`)
+      const unsigned = await emailOf(key as string)
+      preview('07-guest-unsigned-event', unsigned)
+      expect(unsigned.subject).toBe('Please sign your waiver before your event')
+      expect(linesOf(unsigned.text).some((line) => line.includes('Full Moon Sauna'))).toBe(true)
+      expect(unsigned.text).toContain(`${CONFIG.site}/waiver#attendee.${alexPlace}.`)
+      await db.query('UPDATE events SET needs_disclaimer = false WHERE id = $1', [ID.event])
+      expect((await emailOf(key as string)).subject).toBe('Your event at The Paddock is tomorrow')
+    })
+  })
+
+  it('a guest who asked for no reminders gets neither, nor one whose own account has them off', async () => {
+    await run('one-reminder-opted-out', async (context) => {
+      const bookingId = await samsTwo(context)
+      const alexs = await guestRow(bookingId, 'Alex Guest')
+      at('2026-11-11T10:00:00Z')
+      const [, key] = await queue()
+      await db.query("INSERT INTO reminder_opt_outs (email) VALUES ('alex@example.com')")
+      expect(await composed(key as string)).toEqual({ kind: 'skip', reason: 'opted_out' })
+      await db.query('DELETE FROM reminder_opt_outs')
+      await db.query("UPDATE booking_guests SET guest_email = 'mo@example.com' WHERE id = $1", [alexs])
+      await db.query('UPDATE customers SET booking_reminders = false WHERE id = $1', [ID.member])
+      expect(await composed(key as string)).toEqual({ kind: 'skip', reason: 'reminders_off' })
+    })
+  })
+
+  it('a waiver reminder W104 wrote as a row of its own, still waiting when this goes live, sends nothing: the guest’s one reminder goes by itself', async () => {
+    await run('one-reminder-old-row', async (context) => {
+      const bookingId = await samsTwo(context)
+      const alexs = await guestRow(bookingId, 'Alex Guest')
+      at('2026-11-11T10:00:00Z')
+      const old = `guest_waiver_reminder:${alexs}:2026-11-12T10:00`
+      await db.query("INSERT INTO email_outbox (key, kind, subject_id, recipient, details) VALUES ($1, 'guest_waiver_reminder', $2::uuid, 'alex@example.com', $3::text::jsonb)", [old, alexs, JSON.stringify({ row: 'guest', reminder: { kind: 'session', start: '2026-11-12T10:00' } })])
+      expect(await composed(old)).toEqual({ kind: 'skip', reason: 'one_reminder' })
+    })
+  })
+})
+
+describe('W105 item 2: a reminder sent on the day itself says today', () => {
+  it('the booker’s, and a guest’s who has signed: the subject, the title and the line', async () => {
+    await run('reminder-today', async (context) => {
+      const bookingId = await samsTwo(context)
+      await db.query('UPDATE booking_guests SET waiver_accepted = true WHERE booking_id = $1', [bookingId])
+      at('2026-11-12T00:30:00Z')
+      const [bookers, guests] = await queue()
+      const theirs = await emailOf(bookers as string)
+      preview('08-reminder-booker-today', theirs)
+      expect(theirs.subject).toBe('Your session at The Paddock is today')
+      expect(linesOf(theirs.text)).toEqual(expect.arrayContaining(['SEE YOU TODAY', 'Hi Sam, this is a reminder of your session at the Paddock today.']))
+      const alexs = await emailOf(guests as string)
+      preview('09-reminder-guest-today', alexs)
+      expect(alexs.subject).toBe('Your session at The Paddock is today')
+      expect(linesOf(alexs.text)).toContain('Hi Alex, this is a reminder of the session Sam Test booked you into at the Paddock today.')
+      for (const email of [theirs, alexs]) expect(`${email.subject} ${email.html}`).not.toMatch(/tomorrow/i)
+    })
+  })
+
+  it('owed the day before and sent after midnight: today; a minute before midnight, tomorrow; an event’s the same', async () => {
+    await run('reminder-over-midnight', async (context) => {
+      await samsTwo(context)
+      at('2026-11-11T10:00:00Z')
+      const [key] = await queue()
+      at('2026-11-11T23:59:00Z')
+      expect((await emailOf(key as string)).subject).toBe('Your session at The Paddock is tomorrow')
+      at('2026-11-12T00:00:00Z')
+      expect((await emailOf(key as string)).subject).toBe('Your session at The Paddock is today')
+    })
+    // In summer London's midnight is 23:00 by UTC: the day is London's.
+    await run('reminder-over-midnight-in-summer', async (context) => {
+      await samsTwo(context)
+      await db.query("UPDATE sessions SET start_time = '2027-06-10 10:00:00+00', end_time = '2027-06-10 11:00:00+00' WHERE id = $1", [ID.session])
+      at('2027-06-09T22:30:00Z')
+      const [key] = await queue()
+      expect((await emailOf(key as string)).subject).toBe('Your session at The Paddock is tomorrow')
+      at('2027-06-09T23:30:00Z')
+      expect((await emailOf(key as string)).subject).toBe('Your session at The Paddock is today')
+    })
+    await run('reminder-event-today', async (context) => {
+      await samsEvent(context)
+      at('2026-12-01T09:00:00Z')
+      const [key] = await queue()
+      expect((await emailOf(key as string)).subject).toBe('Your event at The Paddock is today')
+    })
+  })
+
+  it('a guest who hasn’t signed, on the day: the waiver reminder says today', async () => {
+    await run('waiver-today', async (context) => {
+      await samsTwo(context)
+      at('2026-11-12T09:30:00Z')
+      const [, key] = await queue()
+      const email = await emailOf(key as string)
+      preview('10-guest-unsigned-today', email)
+      expect(linesOf(email.text)).toContain('Hi Alex, your session at the Paddock is today and you haven’t signed your waiver yet.')
     })
   })
 })

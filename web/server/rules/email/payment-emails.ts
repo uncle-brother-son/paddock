@@ -5,6 +5,11 @@
 //    that flags them (the webhook's, and "Try the payment again now"'s: app/api/stripe/webhook/database.ts; a held
 //    change's undo: orders/reader-flow.ts), from the bookings that transaction flagged. The database flags only a
 //    confirmed booking, so a failure told again finds none and owes nothing.
+//    W105 (item 4): also for a membership that ended (`queueBookingsOfEnded`), which the email then says (`because`):
+//    Stripe's notice that the subscription ended for any other reason, and the sweep of memberships with no subscription
+//    (memberships/no-subscription.ts), each in the transaction that flags; a membership refunded in full, in the one that
+//    records the refund as given (orders/refund-lines.ts, R2), so a refund Stripe refuses tells nobody; and a held change
+//    given up after the membership ended. Not beside `membership_ended`, which lists every booking to pay for itself.
 //  - `membership_payment_failed`: one for each try of Stripe's that failed, keyed by the invoice and the try, so a notice
 //    Stripe sends twice owes one.
 //  - `membership_ended`: Stripe ended the subscription because no try was paid. Once for a membership.
@@ -24,6 +29,8 @@ import { EMAIL_GIVEN, KIND_LIVE } from './sql'
 /** On a `booking_payment_needed` row: the bookings its failure flagged. Their times and pay-by times are read as it is sent. */
 export interface BookingsToPayFacts {
   bookings: string[]
+  /** W105: the membership ended (and not a payment of it that failed, which is left out, as on every row before this). */
+  because?: 'ended'
 }
 
 /** On a `membership_payment_failed` row: the try, as Stripe's notice gave it. */
@@ -49,29 +56,36 @@ export interface RenewedFacts {
   until: string | null
 }
 
+/** Over here, its last day reached: what `membership_ended` goes for. */
+const OVER = `(m.subscription_status = 'cancelled' AND m.cancel_effective_date <= (now() AT TIME ZONE 'Europe/London')::date)`
+
 /**
- * `$1` the subscription. The bookings this transaction flagged are the ones Payment needed and changed at this very
- * moment (`now()` is the transaction's own, and the database's flag_uncovered_credit_bookings stamps it). None: no row.
+ * The membership by its subscription (`$1`) or its own id (`$2`). The bookings: `$3`, those of them still to be paid for; or
+ * (null) the ones this transaction flagged, which are the ones Payment needed and changed at this very moment (`now()` is
+ * the transaction's own, and the database's flag_uncovered_credit_bookings stamps it). None: no row. `$4`: why, kept on the
+ * row (null: a payment that failed). `$5`: Stripe ended it for want of payment, so `membership_ended` follows if it is over.
  */
 const QUEUE_BOOKINGS_SQL = `
 INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
 SELECT 'booking_payment_needed:' || m.id || ':' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), 'booking_payment_needed',
-       l.order_id, m.id, btrim(c.email), jsonb_build_object('toPay', jsonb_build_object('bookings', flagged.ids))
+       l.order_id, m.id, btrim(c.email), jsonb_build_object('toPay', jsonb_strip_nulls(jsonb_build_object('bookings', flagged.ids, 'because', $4::text)))
   FROM customer_memberships m
   JOIN customers c ON c.id = m.customer_id
   LEFT JOIN order_line_items l ON l.id = m.order_line_item_id
   CROSS JOIN LATERAL (
     SELECT jsonb_agg(b.id ORDER BY b.start_time, b.id) AS ids FROM bookings b
-     WHERE b.redeemed_membership_id = m.id AND b.redemption_source = 'membership_credit' AND b.status = 'payment_needed' AND b.updated_at = now()
+     WHERE b.redeemed_membership_id = m.id AND b.redemption_source = 'membership_credit' AND b.status = 'payment_needed'
+       AND CASE WHEN $3::uuid[] IS NULL THEN b.updated_at = now() ELSE b.id = ANY($3::uuid[]) END
   ) flagged
- WHERE m.stripe_subscription_id = $1::text AND flagged.ids IS NOT NULL AND ${EMAIL_GIVEN('c.email')} AND ${KIND_LIVE('booking_payment_needed')}
+ WHERE (m.stripe_subscription_id = $1::text OR m.id = $2::uuid) AND flagged.ids IS NOT NULL AND ${EMAIL_GIVEN('c.email')} AND ${KIND_LIVE('booking_payment_needed')}
+   AND NOT ($5::boolean AND ${OVER} AND ${KIND_LIVE('membership_ended')})
 ON CONFLICT (key) DO NOTHING
 RETURNING key`
 
-/** Whether a membership function's answer (an object, or its JSON text) says it flagged a booking. */
-const flaggedIn = (answer: unknown): boolean => {
+/** How many bookings a membership function's answer (an object, or its JSON text) says it flagged. */
+export const flaggedCount = (answer: unknown): number => {
   const said: unknown = typeof answer === 'string' ? JSON.parse(answer) : answer
-  return typeof said === 'object' && said !== null && 'bookings_flagged' in said && Number(said.bookings_flagged) > 0
+  return typeof said === 'object' && said !== null && 'bookings_flagged' in said ? Number(said.bookings_flagged) || 0 : 0
 }
 
 /**
@@ -79,8 +93,26 @@ const flaggedIn = (answer: unknown): boolean => {
  * the database's membership_mark_payment_failed said: nothing is owed when it flagged none. Answers the key written.
  */
 export async function queueBookingsToPay(tx: Tx, subscriptionId: string, answer: unknown): Promise<string | null> {
-  if (!flaggedIn(answer)) return null
-  return (await tx.query<{ key: string }>(QUEUE_BOOKINGS_SQL, [subscriptionId]))[0]?.key ?? null
+  if (flaggedCount(answer) === 0) return null
+  return (await tx.query<{ key: string }>(QUEUE_BOOKINGS_SQL, [subscriptionId, null, null, null, false]))[0]?.key ?? null
+}
+
+/** A membership that ended, with what its ending flagged. */
+export interface EndedWithBookings {
+  /** Which membership: Stripe's subscription, or its own id. */
+  membership: { subscriptionId: string } | { id: string }
+  /** How many bookings this transaction has just flagged; or, flagged by an earlier one, which. */
+  flagged: number | readonly string[]
+  /** Stripe ended it because no try was paid: `membership_ended` goes for that, once its last day is here. */
+  unpaid?: boolean
+}
+
+/** W105 (item 4): the email for the bookings an ended membership left to be paid for. Answers the key written. */
+export async function queueBookingsOfEnded(tx: Tx, { membership, flagged, unpaid = false }: EndedWithBookings): Promise<string | null> {
+  const which = typeof flagged === 'number' ? null : [...flagged]
+  if (which === null ? flagged === 0 : which.length === 0) return null
+  const [subscription, id] = 'id' in membership ? [null, membership.id] : [membership.subscriptionId, null]
+  return (await tx.query<{ key: string }>(QUEUE_BOOKINGS_SQL, [subscription, id, which, 'ended', unpaid]))[0]?.key ?? null
 }
 
 /** `$1` the subscription, `$2` the try's facts. */
@@ -105,8 +137,7 @@ SELECT 'membership_ended:' || m.id, 'membership_ended', l.order_id, m.id, btrim(
   FROM customer_memberships m
   JOIN customers c ON c.id = m.customer_id
   LEFT JOIN order_line_items l ON l.id = m.order_line_item_id
- WHERE m.stripe_subscription_id = $1::text AND m.subscription_status = 'cancelled'
-   AND m.cancel_effective_date <= (now() AT TIME ZONE 'Europe/London')::date
+ WHERE m.stripe_subscription_id = $1::text AND ${OVER}
    AND ${EMAIL_GIVEN('c.email')} AND ${KIND_LIVE('membership_ended')}
 ON CONFLICT (key) DO NOTHING
 RETURNING key`

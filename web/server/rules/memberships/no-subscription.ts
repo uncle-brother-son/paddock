@@ -10,13 +10,15 @@
 // one transaction under the row's lock, after looking again, doing what the database does when Stripe ends a
 // subscription whose last day was already set: the status `cancelled` (the last day kept), the membership's credit
 // bookings after that day flagged as payment needed (flag_uncovered_credit_bookings, as the database's own function
-// calls it), and one audit row. No Stripe call: there is no subscription.
+// calls it), and one audit row. No Stripe call: there is no subscription. W105 (item 4): and the email telling the member
+// of those bookings, in the same transaction.
 //
 // Only `active`: the status the audit found left behind. A membership with a subscription is never touched here,
 // whatever its date: Stripe ends those, and the 20-minute check lists a row that disagrees with Stripe (left.ts).
 import 'server-only'
 import { audit } from '@/server/audit'
 import type { Db, Queryable } from '@/server/db'
+import { queueBookingsOfEnded } from '@/server/rules/email/payment-emails'
 
 export const MEMBERSHIP_ENDED_ACTION = 'membership.ended_without_subscription'
 /** The most memberships one run ends; the rest wait for the next run. */
@@ -69,6 +71,7 @@ export async function endMembershipWithoutSubscription(db: Db, membershipId: str
         details: { lastDay: due.last_day, was: 'active', bookingsFlagged: flagged },
       },
     ])
+    await queueBookingsOfEnded(tx, { membership: { id: membershipId }, flagged })
     return { ended: true as const, lastDay: due.last_day, bookingsFlagged: flagged }
   })
 }

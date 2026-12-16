@@ -172,8 +172,9 @@ const sceneOf = (kind: string) => SCENES[kind] as NonNullable<(typeof SCENES)[st
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('every scheduled customer email', () => {
-  it('has a scene here (a guest’s waiver reminder has its own tests below)', () => {
-    expect(DUE_EMAILS.map((email) => email.kind).sort()).toEqual([...KINDS, 'guest_waiver_reminder'].sort())
+  // W105 (item 1, WQ317): a guest's waiver reminder isn't one of these: it is the guest's one reminder (reminders.test.ts).
+  it('has a scene here', () => {
+    expect(DUE_EMAILS.map((email) => email.kind).sort()).toEqual([...KINDS].sort())
   })
 
   it.each(KINDS)('%s: owed once, to its customer, however many runs see it', async (kind) => {
@@ -785,114 +786,6 @@ describe('items 12 and 13: gift cards', () => {
       const email = await emailOf(await one('gift_card_extended'))
       keepEmail('13-gift-card-reactivated', email)
       expect(email.subject).toBe('Your gift card is working again')
-    })
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------------
-
-describe('item 14: a guest who still hasn’t signed', () => {
-  const alexsPlace = async (bookingId: string | undefined) => (await db.query<{ id: string }>("SELECT id FROM booking_guests WHERE booking_id = $1 AND guest_name = 'Alex Guest'", [bookingId as string]))[0]?.id as string
-
-  it('24 hours before the session, to the guest alone, with their own signing link, once', async () => {
-    await run('waiver-session', async (context) => {
-      const { bookingId } = await samsSeats(context)
-      at('2026-11-11T09:59:00Z')
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-      at('2026-11-11T10:00:00Z')
-      const key = `guest_waiver_reminder:${await alexsPlace(bookingId)}:2026-11-12T10:00`
-      expect(await queue('guest_waiver_reminder')).toEqual([key])
-      expect((await row(key)).recipient).toBe('alex@example.com')
-      const email = await emailOf(key)
-      keepEmail('14-guest-waiver-reminder', email)
-      expect(email.subject).toBe('Please sign your waiver before your session')
-      expect(linesOf(email)).toContain('Hi Alex, your session at the Paddock is tomorrow and you haven’t signed your waiver yet.')
-      expect(email.html).toContain(`href="https://paddock.test/waiver#guest.${await alexsPlace(bookingId)}.`)
-      for (const later of ['2026-11-11T10:05:00Z', '2026-11-12T09:55:00Z']) {
-        at(later)
-        expect(await queue('guest_waiver_reminder')).toEqual([])
-      }
-      // Never once the session has begun.
-      at('2026-11-12T10:00:00Z')
-      expect((await made(key)).kind).toBe('skip')
-    })
-  })
-
-  it('one who signed is owed none; signed after it was owed, it isn’t sent', async () => {
-    await run('waiver-signed', async (context) => {
-      const { bookingId } = await samsSeats(context)
-      const place = await alexsPlace(bookingId)
-      const signed = (yes: boolean) => db.query('UPDATE booking_guests SET waiver_accepted = $1, waiver_accepted_at = CASE WHEN $1 THEN now() END WHERE id = $2', [yes, place])
-      await signed(true)
-      at('2026-11-11T10:00:00Z')
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-      await signed(false)
-      const key = await one('guest_waiver_reminder')
-      await signed(true)
-      expect(await made(key)).toEqual({ kind: 'skip', reason: 'already_signed' })
-    })
-  })
-
-  it('a run missed: the next makes it up before the start, and none does after it', async () => {
-    await run('waiver-missed', async (context) => {
-      await samsSeats(context)
-      at('2026-11-12T09:30:00Z')
-      expect(linesOf(await emailOf(await one('guest_waiver_reminder')))).toContain('Hi Alex, your session at the Paddock is today and you haven’t signed your waiver yet.')
-    })
-    await run('waiver-missed-altogether', async (context) => {
-      await samsSeats(context)
-      at('2026-11-12T10:01:00Z')
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-    })
-  })
-
-  it('a guest who asked for no reminders gets none, whichever came first; nor does one whose own account has them off', async () => {
-    await run('waiver-opted-out', async (context) => {
-      const { bookingId } = await samsSeats(context)
-      at('2026-11-11T10:00:00Z')
-      const key = await one('guest_waiver_reminder')
-      await db.query("INSERT INTO reminder_opt_outs (email) VALUES ('alex@example.com')")
-      expect(await made(key)).toEqual({ kind: 'skip', reason: 'opted_out' })
-      await db.query("UPDATE email_outbox SET key = key || ':old'")
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-      await db.query('DELETE FROM reminder_opt_outs')
-      await db.query("UPDATE booking_guests SET guest_email = 'mo@example.com' WHERE id = $1", [await alexsPlace(bookingId)])
-      await db.query('UPDATE customers SET booking_reminders = false WHERE id = $1', [ID.member])
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-    })
-  })
-
-  it('the booking cancelled, or its booker’s account closed: none', async () => {
-    await run('waiver-cancelled', async (context) => {
-      const { bookingId } = await samsSeats(context)
-      at('2026-11-11T10:00:00Z')
-      const key = await one('guest_waiver_reminder')
-      await db.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [bookingId as string])
-      expect(await made(key)).toEqual({ kind: 'skip', reason: 'booking_cancelled' })
-      await db.query("UPDATE email_outbox SET key = key || ':old'")
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-      await db.query("UPDATE bookings SET status = 'confirmed' WHERE id = $1", [bookingId as string])
-      await db.query(CLOSE_ACCOUNT_SQL, [ID.customer])
-      expect(await queue('guest_waiver_reminder')).toEqual([])
-    })
-  })
-
-  it('an event’s guest, when the event asks for a waiver', async () => {
-    await run('waiver-event', async ({ call }) => {
-      const placed = (await call('createOrder', {
-        customerId: ID.customer,
-        event: { eventId: ID.event, accountHolderAttending: true, guestsOver18Confirmed: true, attendees: [{ ...sam, isAccountHolder: true }, { ...alex, isAccountHolder: false }] },
-        ...onCard,
-      })) as Record<string, unknown>
-      expect(placed['success']).toBe(true)
-      at('2026-11-30T19:00:00Z')
-      const key = await one('guest_waiver_reminder')
-      expect((await row(key)).recipient).toBe('alex@example.com')
-      expect(linesOf(await emailOf(key)).some((line) => line.includes('Full Moon Sauna'))).toBe(true)
-      expect((await emailOf(key)).subject).toBe('Please sign your waiver before your event')
-      await db.query('UPDATE events SET needs_disclaimer = false WHERE id = $1', [ID.event])
-      await db.query("UPDATE email_outbox SET key = key || ':old'")
-      expect(await queue('guest_waiver_reminder')).toEqual([])
     })
   })
 })

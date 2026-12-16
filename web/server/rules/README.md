@@ -6402,7 +6402,7 @@ more in each transaction. The account holder's own place is sent nothing: staff 
 - `membership_payment_failed`: one for each invoice and try (`attempt_count`), so a notice sent twice owes one, and so does a press of
   "Try the payment again now" that fails (Stripe doesn't count it as a try).
 - `membership_ended`: `customer.subscription.deleted` whose own reason is `payment_failed`, and only for a membership over here. A
-  cancel anybody asked for is `cancellation_requested`, and already has its email.
+  cancel anybody asked for is `cancellation_requested`, and owes only the email for the bookings it left to pay for (W105, below).
 
 The last two are written after the membership's own change, each in a transaction of its own; a failure there fails the notice, and
 Stripe sends it again. All three are made as they are sent: one no longer true (paid since, ended since, a later try failed since, no
@@ -6445,7 +6445,6 @@ taken, once for an invoice.
 | `order_posted` | every line of a posted order ticked, and the last tick has stood 2 minutes | an order |
 | `pass_expiring` / `pass_used_up` | 14 days before, with sessions left / the last session used and paid for | a pass's date / a pass |
 | `gift_card_expiring` / `gift_card_extended` | 30 days before, with a balance / staff extended it or brought it back | a card's date / a press |
-| `guest_waiver_reminder` | 24 hours before, on the reminders' own conditions (`reminders.ts`), still to sign | a place and its start |
 | `staff_daily_summary` | from 18:00 London's time, for the next day; a missed run still owes it until 09:00 | a day |
 | `staff_alert` | a problem the staff app's lists already find, and (the one new check) Stripe's notices stopping | a problem, and once more a day later |
 | `staff_new_booking` | a private hire or event booking, while `email_settings.new_booking_emails` is on | a booking |
@@ -6467,3 +6466,31 @@ through the admin helpers, so `ADMIN_ACTIONS` gains `order.ready_to_collect` and
 
 Tests: `email/due-emails.test.ts`, `email/club-emails.test.ts`, `email/payment-emails.test.ts`, `orders/ready-to-collect.test.ts`,
 `testing/migration-053.test.ts`, `server/scheduled.test.ts`, and the staff app's side in `server/staff-app-helpers.test.ts`.
+
+## Email follow-ups (W105; WQ317; no migration)
+
+**A guest gets one reminder** (`email/reminders.ts`, `email/compose.ts`). One row for a place and its start (`guest_booking_reminder`), and
+which email it is decided as it is sent: the waiver to sign while theirs is unsigned, or else the booking's. A guest who signs in between
+gets the booking's; one who signs after it has gone gets nothing more. Nothing writes the kind `guest_waiver_reminder` any more (it stays in
+the table's check); a row of it still waiting ends with nothing sent (`one_reminder`). So the waiver reminder is now behind
+`booking_reminders` in ORDER_SWITCH, as every reminder is.
+
+**"Today"**: a reminder sent on the day itself says so, by London's date as the email is made (subject, title and line).
+
+**`booking_payment_needed` for a membership that ended** (`email/payment-emails.ts`, `queueBookingsOfEnded`; the row says
+`toPay.because: 'ended'`, and the email says the membership has ended, or the day it ends when that is still to come). Once for each
+flagging, from:
+
+- Stripe's notice that the subscription ended, in the transaction that flags. Not when it ended for want of payment and is over:
+  `membership_ended` lists those bookings itself. The webhook tells the database step so (`rpc`'s third argument, `unpaid`);
+- the sweep of memberships with no subscription (`memberships/no-subscription.ts`), in the same transaction;
+- a membership refunded in full, in R2 (`orders/refund-lines.ts`, `finishOrderClaimInTransaction`), from the bookings its claim says R1
+  flagged: a refund Stripe refuses is undone and tells nobody;
+- a Settle or Move given up after the membership ended while it was held (`orders/reader-flow.ts`, `membershipChangedMeanwhile`).
+
+**A guest added at the desk** is owed the waiver invite a guest added online is (`email/change-emails.ts`, `queueDeskGuestInvite`; the same
+key, one a place ever): in C1 when nothing is left for a card, in C2 once the saved card or the reader has paid, never for one undone. The
+booker is sent nothing new. The 5-minute schedule sends it.
+
+Tests: `email/reminders.test.ts`, `email/payment-emails.test.ts`, `memberships/no-subscription.test.ts`,
+`orders/membership-refund.test.ts`, `bookings/website-flow.test.ts`, `bookings/add-guest.test.ts`, and the sweep's recordings.

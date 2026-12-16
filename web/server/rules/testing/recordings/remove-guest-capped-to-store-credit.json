@@ -702,6 +702,26 @@
         },
         {
           "id": "email_outbox#3",
+          "key": "guest_waiver:gone#6",
+          "kind": "guest_waiver",
+          "order_id": "orders#2",
+          "subject_id": "gone#6",
+          "recipient": "bea@example.com",
+          "details": {
+            "row": "guest"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#4",
           "key": "booking_guest_removed:gone#6",
           "kind": "booking_guest_removed",
           "order_id": "orders#1",
@@ -731,7 +751,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#4",
+          "id": "email_outbox#5",
           "key": "guest_booking_cancelled:gone#6",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",

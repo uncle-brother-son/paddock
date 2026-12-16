@@ -895,6 +895,26 @@
         },
         {
           "id": "email_outbox#3",
+          "key": "guest_waiver:booking_guests#3",
+          "kind": "guest_waiver",
+          "order_id": "orders#2",
+          "subject_id": "booking_guests#3",
+          "recipient": "bea@example.com",
+          "details": {
+            "row": "guest"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#4",
           "key": "booking_moved:bookings#1:audit_log#5",
           "kind": "booking_moved",
           "order_id": "orders#1",
@@ -922,7 +942,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#4",
+          "id": "email_outbox#5",
           "key": "guest_booking_moved:booking_guests#2:audit_log#5",
           "kind": "guest_booking_moved",
           "order_id": "orders#1",
@@ -947,7 +967,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#5",
+          "id": "email_outbox#6",
           "key": "guest_booking_moved:booking_guests#3:audit_log#5",
           "kind": "guest_booking_moved",
           "order_id": "orders#1",
@@ -972,7 +992,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#6",
+          "id": "email_outbox#7",
           "key": "booking_cancelled:bookings#1",
           "kind": "booking_cancelled",
           "order_id": "orders#1",
@@ -998,7 +1018,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#7",
+          "id": "email_outbox#8",
           "key": "guest_booking_cancelled:booking_guests#2",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",
@@ -1019,7 +1039,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#8",
+          "id": "email_outbox#9",
           "key": "guest_booking_cancelled:booking_guests#3",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",

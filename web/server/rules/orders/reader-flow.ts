@@ -29,8 +29,8 @@ import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/de
 import { creditUsableAgain } from '@/server/rules/bookings/credit-usable'
 import { NOT_A_READER_FLOW_MESSAGE, WEBSITE_FLOW_NOT_THE_READERS_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
-import { queueAddedEmails, queueConfirmedEmail, queueMovedEmails, type MovedByCustomer } from '@/server/rules/email/change-emails'
-import { queueBookingsToPay } from '@/server/rules/email/payment-emails'
+import { queueAddedEmails, queueConfirmedEmail, queueDeskGuestInvite, queueMovedEmails, type MovedByCustomer } from '@/server/rules/email/change-emails'
+import { queueBookingsOfEnded, queueBookingsToPay } from '@/server/rules/email/payment-emails'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
 import { isMissing, settleIntent, stripeMessage, type ReaderRouteOptions } from './reader-order'
@@ -472,9 +472,10 @@ export async function finaliseFlowInTransaction(
         ...customersChannel(snapshot),
       },
     }])
-    // W92p (item 2): a move made at the desk owes its emails too, once its payment has landed (a desk Add Guest or Settle
-    // owes none, as before).
+    // W92p (item 2): a move made at the desk owes its emails too, once its payment has landed. W105 (item 5): a desk Add
+    // Guest owes its guest their waiver invite, and nothing else. A desk Settle owes none, as before.
     if (isWorkerWebsiteFlow(snapshot) || row.flow === 'move') await queueChangeEmails(tx, row, orderId)
+    else if (row.flow === 'add_guest') await queueDeskGuestInvite(tx, { orderId, guestId: snapshot.guest_row_id ?? null })
     return { finalised: true, alreadyFinalised: false, orderId }
   })
 }
@@ -559,7 +560,12 @@ async function membershipChangedMeanwhile(tx: Tx, row: FlowRow, membershipId: st
     // W103: the failure's own email couldn't name this booking (it was held then), so its customer is told of it now.
     await queueBookingsToPay(tx, now.subscription, answer?.data)
   } else if (now.status === 'cancelled') {
-    await tx.query("SELECT public.flag_uncovered_credit_bookings($1::uuid, COALESCE($2::date, (now() AT TIME ZONE 'Europe/London')::date - 1))", [membershipId, now.last_day])
+    const [answer] = await tx.query<{ flagged: number | string }>(
+      "SELECT public.flag_uncovered_credit_bookings($1::uuid, COALESCE($2::date, (now() AT TIME ZONE 'Europe/London')::date - 1)) AS flagged",
+      [membershipId, now.last_day]
+    )
+    // W105 (item 4): nor could the ending's.
+    await queueBookingsOfEnded(tx, { membership: { id: membershipId }, flagged: Number(answer?.flagged ?? 0) })
   }
 }
 
