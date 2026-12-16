@@ -6,7 +6,7 @@ import { checkoutAnswer } from '@/components/checkout/sample-checkout'
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
-import { painted } from '@/components/ui/story-kit'
+import { painted, whenStill } from '@/components/ui/story-kit'
 import type { BagQuoteOutput } from '@/contracts/bag'
 import { DAY_IN_BAG } from '@/lib/book/book'
 import type { BookNowDeps } from '@/lib/book/book-now'
@@ -259,6 +259,7 @@ export const PrivateSixty: Story = {
     await expect(more).toHaveAttribute('aria-disabled', 'true')
     // At the most the plus is faded, Text/Muted Primary as IconButton's disabled state (W83, Wayne 27 Nov).
     const muted = painted(more, 'text-text-muted-primary', 'color')
+    await whenStill(more)
     await waitFor(() => expect(getComputedStyle(more).color).toBe(muted))
   },
 }

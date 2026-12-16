@@ -45,6 +45,8 @@ const drawnColour = (element: Element) => {
   return [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)]
 }
 const SAND_LIGHT = [241, 238, 227]
+/** W108b: whether the soft dark glow is behind the line, so that a bright picture can't hide it. */
+const glows = (line: Element) => getComputedStyle(line).textShadow.startsWith('rgba(34, 34, 34, 0.65) 0px 0px 12px')
 const middleOf = (element: Element) => box(element).top + box(element).height / 2
 
 /**
@@ -60,6 +62,7 @@ export const Desktop: Story = {
     await expect(Math.abs(middleOf(line) - middleOf(background))).toBeLessThan(0.6)
     await expect(Math.abs(box(line).left + box(line).width / 2 - window.innerWidth / 2)).toBeLessThan(0.6)
     await expect([getComputedStyle(line).textAlign, getComputedStyle(line).fontSize, getComputedStyle(line).color]).toEqual(['center', '12px', 'rgb(241, 238, 227)'])
+    await expect(glows(line)).toBe(true)
     await expect(pictures.map((picture) => [near(box(picture).left), near(box(picture).width), near(box(picture).height), standsAt(picture)])).toEqual([
       [75, 346, 432.5, 370],
       [1078, 346, 432.5, 610],
@@ -149,7 +152,8 @@ export const LineStaysMobile: Story = { ...lineStays(MOBILE), name: 'The line st
 
 /**
  * On Dark and Mud the line is Sand Light all the way (Mud's own words are white). On Light and Fjord it goes over to their
- * dark words as the picture goes, or it would be lost on the theme's colour.
+ * dark words as the picture goes, or it would be lost on the theme's colour. W108b: the glow is behind it only where it is
+ * light all the way, from the module's top to its foot.
  */
 const lineOn = (theme: 'mud' | 'fjord' | null, atTheEnd: number[]): Story => ({
   globals: DESKTOP,
@@ -161,9 +165,11 @@ const lineOn = (theme: 'mud' | 'fjord' | null, atTheEnd: number[]): Story => ({
     try {
       await scrollTo(section, 0)
       await waitFor(() => expect(drawnColour(line)).toEqual(SAND_LIGHT))
+      await expect(glows(line)).toBe(theme === 'mud')
       await scrollTo(section, height - window.innerHeight)
       await waitFor(() => expect(getComputedStyle(background).opacity).toBe('0'))
       await expect(drawnColour(line)).toEqual(atTheEnd)
+      await expect([glows(line), getComputedStyle(line).textShadow === 'none']).toEqual(theme === 'mud' ? [true, false] : [false, true])
     } finally {
       window.scrollTo(0, 0)
     }
@@ -280,6 +286,7 @@ export const ReducedMotion: Story = {
     const { section, background, line, pictures } = parts(canvasElement)
     await expect(near(box(pictures[0]!).top - box(background).bottom)).toBe(80)
     await expect(near(box(line).top - box(background).top)).toBe(320)
+    await expect(glows(line)).toBe(true)
     const apart = () => [near(box(line).top - box(section).top), ...pictures.map((picture) => near(box(picture).top - box(section).top))]
     const before = apart()
     try {

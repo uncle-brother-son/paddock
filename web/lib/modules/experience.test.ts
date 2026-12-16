@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import answers from '@/lib/sanity/sample-answers.json'
 import { contentPageSchema, type PageModule } from '@/lib/sanity/schemas'
 
@@ -95,6 +96,15 @@ describe('BackgroundScroll (WQ293)', () => {
 
   it('with no background there is no module: its line and its pictures have nothing to pass over', () => {
     expect(backgroundScrollContent(byKey('bs2', 'backgroundScroll'))).toBeNull()
+  })
+
+  it("W108b (Wayne, 16 Dec): the line's shadow is a soft glow: a dark colour of the palette, no nearer than 12px of blur, with no drop to a side", () => {
+    const { 'text-shadow': shadow, ...others } = ruleNamed(readGlobalsCss(), '@utility soft-glow').declarations
+    const layers = shadow!.split(/,\s*/)
+    expect(layers.length).toBeGreaterThan(1)
+    for (const layer of layers) expect(layer).toMatch(/^0 0 var\(--spacing-(12|24|40)\) var\(--color-black-65\)$/)
+    // The shadow alone: the line's colour, type and size are as they were.
+    expect(others).toEqual({})
   })
 })
 

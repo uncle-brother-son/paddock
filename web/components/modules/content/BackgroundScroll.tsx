@@ -61,6 +61,9 @@ const NOTHING: Measured = { top: 0, height: 0, windowHeight: 0, pictures: [] }
  * words as the page's do between themes, over the middle fifth of the fade. Under a header that stays (W107) the background
  * still fills the window, behind the header, as HeroMedia does (Wayne, 16 Dec), and the middle is the whole window's.
  *
+ * W108b (Wayne, 16 Dec): on a phone the pictures pass right behind the line, and a bright one hid it. Where the line is light
+ * all the way (Dark and Mud) it has a soft dark glow behind it (`soft-glow`), with reduced motion too.
+ *
  * As Facilities' rows, the pictures are moved by a transform alone, in the same step as the page (Lenis says where it has
  * just put it, the browser's scroll event where Lenis is not smoothing), and the page is measured only when something on
  * it, or the window, changes size.
@@ -150,7 +153,7 @@ export function BackgroundScroll({ background, line, pictures, theme, sectionId,
         </div>
         {line ? (
           <div className={`pointer-events-none absolute top-0 z-1 h-lvh w-full ${held.lineRoom}`}>
-            <p ref={words} data-background-scroll="line" data-theme="dark" className={`absolute inset-x-16 top-[min(320px,40lvh)] text-center text-label-12 text-text-primary ${held.line}`}>
+            <p ref={words} data-background-scroll="line" data-theme="dark" className={`absolute inset-x-16 top-[min(320px,40lvh)] text-center text-label-12 text-text-primary ${darkWords ? '' : 'soft-glow'} ${held.line}`}>
               {line}
             </p>
           </div>

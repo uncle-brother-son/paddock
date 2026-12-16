@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fireEvent, userEvent, waitFor } from 'storybook/test'
 
-import { painted } from '@/components/ui/story-kit'
+import { painted, whenStill } from '@/components/ui/story-kit'
 
 import { FeatureGallery } from './FeatureGallery'
 import { featuredCard, FEATURED_CARDS, OUR_FACILITIES } from './sample-feature-gallery'
@@ -152,6 +152,7 @@ export const Keyboard: Story = {
     const link = canvas.getByRole('link', { name: 'Finnish Sauna' })
     await expect(document.activeElement).toBe(link)
     await waitFor(() => expect(inTheMiddle(canvasElement)).toBe('Finnish Sauna'))
+    for (const shade of shades) await whenStill(shade)
     await waitFor(() => expect(opacities(shades)).toEqual(['1', '0', '0']))
     await expect([getComputedStyle(shades[0]!).outlineStyle, getComputedStyle(shades[0]!).outlineWidth, getComputedStyle(shades[0]!).outlineOffset, getComputedStyle(link).outlineStyle]).toEqual(['solid', '2px', '-4px', 'none'])
     // The next card with a link; then the button, as The Cafe goes nowhere.

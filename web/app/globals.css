@@ -640,6 +640,15 @@ main:has(> [data-module="hero"]) ~ footer {
 }
 
 /*
+ * A soft dark glow behind light words that a bright picture can pass behind (W108b, Wayne, 16 Dec: BackgroundScroll's line).
+ * Not in Figma. Words this small throw very little shadow, so one wide blur can't be seen on white: it is drawn five times,
+ * each with no drop to a side and none nearer than 12px, which reads as a glow and not as an edge.
+ */
+@utility soft-glow {
+  text-shadow: 0 0 var(--spacing-12) var(--color-black-65), 0 0 var(--spacing-12) var(--color-black-65), 0 0 var(--spacing-24) var(--color-black-65), 0 0 var(--spacing-24) var(--color-black-65), 0 0 var(--spacing-40) var(--color-black-65);
+}
+
+/*
  * The intro (W73b; WQ20, WQ23 as amended; Figma 04 Animations, Intro 1, 2 and 3). components/frame/Intro.tsx puts
  * these on its panel and what is in it. The panel is not there at all until lib/frame/intro.ts sets
  * `data-intro="play"` on it: with no script (a search engine) or reduced motion it never shows. Then, with its two
