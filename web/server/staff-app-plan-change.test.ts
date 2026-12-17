@@ -163,13 +163,14 @@ describe('the words', () => {
       'They join the Herd the day it starts.',
       'Takes the place of the change to Desk Plan already scheduled.',
     ])
-    expect(w.planChangeButton(yearly)).toBe('Schedule change')
+    expect(w.planChangeButton(yearly)).toBe('Change at next payment')
     expect(w.scheduledPlanLine({ name: 'Foal - Core', billing: 'yearly', on: '2026-12-10' }, 'monthly', false)).toBe('Changes to Foal - Core (yearly) on 10 Dec 2026')
   })
 
   it('from Wix: free, and the first payment is the new plan’s, never a day gone by', async () => {
     const w = await words()
     const free = { ...figures, kind: 'waiting', amount: '0.00' }
+    expect(w.planChangeButton(free)).toBe('Change plan (free)')
     expect(w.planChangeLines({ ...quote, card: null, beforeFirstPayment: true }, free, false).at(-1)).toBe('Their first payment here is £105.00 on 10 Dec 2026.')
     expect(w.planChangeLines({ ...quote, card: null, beforeFirstPayment: true }, free, true).at(-1)).toBe('Their first payment here is £105.00, taken when a card is saved.')
     const waiting = { waiting_for_card: { renewal: '2026-12-10' } }
@@ -216,7 +217,7 @@ describe('the screens, read as source', () => {
   })
 
   it('the warning is shown with the figures, above the button that confirms', () => {
-    expect(dialog.indexOf('{warning ? <Notice>{warning}</Notice> : null}')).toBeGreaterThan(dialog.indexOf('planChangeLines(quote, figures, due).map'))
+    expect(dialog.indexOf('{warning ? <Notice>{warning}</Notice> : null}')).toBeGreaterThan(dialog.indexOf('planChangeLines(quote, figures, due)).map'))
     expect(dialog.indexOf('{warning ? <Notice>{warning}</Notice> : null}')).toBeLessThan(dialog.indexOf('onClick={handleConfirm}'))
   })
 })
