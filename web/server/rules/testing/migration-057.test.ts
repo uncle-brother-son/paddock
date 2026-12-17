@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { quoteBag } from '@/server/rules/orders/bag-quote'
 import { shopSessions } from '@/server/rules/shop/booking'
 import { readFacts } from '../../../../scripts/import-wix/database.mjs'
 import { makePlan } from '../../../../scripts/import-wix/plan.mjs'
@@ -83,11 +84,16 @@ async function club(t: TestDatabase): Promise<void> {
   await t.pg.exec('RESET ROLE')
   // Live's bands those days (W114b-logs/1-figures-on-live.json): Thursday and Monday Off-Peak to 17:00 then Core; Friday Core
   // to 17:00 then Peak; Saturday and Sunday Peak.
-  const offPeak = await fixtures.band(t.db, { code: 'off_peak', name: 'Off-Peak', price: '15.00' })
-  const core = await fixtures.band(t.db, { code: 'core', name: 'Core', price: '17.50' })
-  const peak = await fixtures.band(t.db, { code: 'peak', name: 'Peak', price: '20.00' })
+  const offPeak = await fixtures.band(t.db, { code: 'off_peak', name: 'Off-Peak', price: '15.00', sort_order: 1 })
+  const core = await fixtures.band(t.db, { code: 'core', name: 'Core', price: '17.50', sort_order: 2 })
+  const peak = await fixtures.band(t.db, { code: 'peak', name: 'Peak', price: '20.00', sort_order: 3 })
   for (const [band, dow, from, to] of [[offPeak, 4, '00:00', '17:00'], [core, 4, '17:00', '24:00'], [core, 5, '00:00', '17:00'], [peak, 5, '17:00', '24:00'], [peak, 0, '00:00', '24:00'], [offPeak, 1, '00:00', '17:00'], [core, 1, '17:00', '24:00'], [peak, 6, '00:00', '24:00']] as const) {
     await insert(t.db, 'band_rules', { band_id: band, day_of_week: dow, from_time: from, to_time: to })
+  }
+  // W114c: live's membership terms (W114c-logs/1-bands-on-live.json): both levels use credits on Off-Peak and Core; on Peak
+  // All-Access does, and Core doesn't and pays 12.5% less. The Holiday band copies Peak's.
+  for (const [band, level, eligible, discount] of [[offPeak, 'all_access', true, '0.00'], [offPeak, 'core', true, '0.00'], [core, 'all_access', true, '0.00'], [core, 'core', true, '0.00'], [peak, 'all_access', true, '0.00'], [peak, 'core', false, '12.50']] as const) {
+    await insert(t.db, 'membership_band_terms', { band_id: band, membership_level: level, credit_eligible: eligible, discount_percent: discount })
   }
   await insert(t.db, 'service_types', { id: PUBLIC, name: 'Contrast Therapy', booking_type: 'public', duration: 60, capacity: 6, active: true })
   await insert(t.db, 'service_types', { id: PRIVATE_60, name: 'Contrast Therapy - Private 60 min', booking_type: 'private', duration: 60, capacity: 10, active: true })
@@ -236,14 +242,22 @@ describe('migration 057 (briefs W114, W114b): the timetable from 20 December', (
     })
     expect((await quote('2027-01-07')).public.filter((one) => one.startsWith('12:00') || one.startsWith('13:15') || one.startsWith('17:15'))).toEqual(['12:00 Off-Peak 15.00', '13:15 Off-Peak 15.00', '17:15 Core 17.50'])
     expect(await rows("SELECT capacity, type, status FROM sessions WHERE service_type_id = $1 AND start_time = '2027-01-07 13:15+00'", [PRIVATE_60])).toEqual([{ capacity: 10, type: 'private', status: 'open' }])
-    // The website's own read of the eight days: the same bands and prices live gives those times (the report's table).
+    // The website's own read of the eight days: the same bands and prices live gives those times (the report's table), but
+    // Christmas Day's and Boxing Day's public sessions, which are on the Holiday band at £25 (W114c, WQ398). Christmas Eve
+    // (a Thursday as any other) and 27 Dec are as before. Christmas Day's 12:00 is the one left (its booking), not one of
+    // the day's times: it keeps its band.
+    expect(await quote('2026-12-24')).toEqual({
+      public: ['07:00', '08:15', '09:30', '10:45', '12:00', '13:15', '14:45', '16:00'].map((at) => `${at} Off-Peak 15.00`).concat(['17:15', '18:30', '19:45'].map((at) => `${at} Core 17.50`)),
+      private60: ['07:00', '08:15', '09:30', '10:45', '12:00', '13:15', '14:45', '16:00'].map((at) => `${at} Off-Peak 90.00`).concat(['17:15', '18:30', '19:45'].map((at) => `${at} Core 105.00`)),
+      lengths: [60, 120],
+    })
     const seen: Record<string, unknown> = {}
     for (const date of Object.keys(EIGHT)) seen[date] = await quote(date)
     expect(seen).toEqual({
       '2026-12-20': { public: ['08:15', '09:30', '10:45', '14:30', '15:45', '17:00', '18:15'].map((at) => `${at} Peak 20.00`), private60: ['07:00 Peak 120.00', '13:15 Peak 120.00'], lengths: [60] },
       '2026-12-21': { public: ['09:30 Off-Peak 15.00', '10:45 Off-Peak 15.00', '12:45 Off-Peak 15.00', '14:00 Off-Peak 15.00', '18:00 Core 17.50', '19:15 Core 17.50'], private60: ['07:00 Off-Peak 90.00', '08:15 Off-Peak 90.00'], lengths: [60] },
-      '2026-12-25': { public: ['08:30 Core 17.50', '09:45 Core 17.50', '11:00 Core 17.50', '12:00 Core 17.50'], private60: [], lengths: [] },
-      '2026-12-26': { public: ['11:15 Peak 20.00', '12:30 Peak 20.00', '13:45 Peak 20.00'], private60: [], lengths: [] },
+      '2026-12-25': { public: ['08:30 Holiday 25.00', '09:45 Holiday 25.00', '11:00 Holiday 25.00', '12:00 Core 17.50'], private60: [], lengths: [] },
+      '2026-12-26': { public: ['11:15 Holiday 25.00', '12:30 Holiday 25.00', '13:45 Holiday 25.00'], private60: [], lengths: [] },
       '2026-12-27': { public: ['08:15', '09:30', '15:45', '17:00', '18:15'].map((at) => `${at} Peak 20.00`), private60: ['07:00 Peak 120.00'], lengths: [60] },
       '2026-12-28': { public: ['09:30', '13:00', '14:15', '15:30', '16:45'].map((at) => `${at} Off-Peak 15.00`).concat(['18:00 Core 17.50', '19:15 Core 17.50']), private60: ['07:00 Off-Peak 90.00', '08:15 Off-Peak 90.00'], lengths: [60] },
       '2026-12-31': { public: ['07:00', '08:15', '09:30', '10:45', '12:00', '14:15', '15:30', '16:45'].map((at) => `${at} Off-Peak 15.00`), private60: ['13:00 Off-Peak 90.00', '19:15 Core 105.00'], lengths: [60] },
@@ -255,6 +269,61 @@ describe('migration 057 (briefs W114, W114b): the timetable from 20 December', (
     await t.pg.exec(`RESET ROLE; ${upTo('2027-03-26')}`)
     for (const date of ['2026-12-20', '2026-12-21', '2026-12-26', '2026-12-27', '2027-01-01']) expect(await day(date), date).toEqual(special(date))
     expect(await day('2027-03-26')).toEqual(['09:00 10:15 11:30 12:45 14:30 15:45 17:00 18:15 19:30', '09:00 10:15 11:30 12:45 14:30 15:45 17:00 18:15 19:30', '09:00 11:30 14:30 17:00'])
+  })
+
+  it('W114c: Holiday is Peak at £25: no rule gives it, its terms are Peak’s, a Core member pays and an All-Access member uses a credit', async () => {
+    const band = async (code: string) => (await rows<{ id: string; name: string; price: string; sort_order: number }>('SELECT id, name, price::text AS price, sort_order FROM session_bands WHERE code = $1', [code]))[0]
+    const holiday = await band('holiday')
+    const peak = await band('peak')
+    expect(holiday).toMatchObject({ name: 'Holiday', price: '25.00', sort_order: 4 })
+    expect(await rows('SELECT count(*)::int AS n FROM band_rules WHERE band_id = $1', [holiday?.id])).toEqual([{ n: 0 }])
+    expect(await rows('SELECT count(*)::int AS n FROM service_type_price_tiers WHERE band_id = $1', [holiday?.id])).toEqual([{ n: 0 }])
+    const terms = async (id: string | undefined) => rows('SELECT membership_level, credit_eligible, discount_percent::text AS discount FROM membership_band_terms WHERE band_id = $1 ORDER BY membership_level', [id])
+    expect(await terms(holiday?.id)).toEqual([
+      { membership_level: 'all_access', credit_eligible: true, discount: '0.00' },
+      { membership_level: 'core', credit_eligible: false, discount: '12.50' },
+    ])
+    expect(await terms(holiday?.id)).toEqual(await terms(peak?.id))
+    // Exactly the six public sessions, set by hand; a re-band (as a band-window save runs it) leaves them alone, and no
+    // session anywhere else is on it.
+    const onHoliday = async () => (await rows<{ at: string }>("SELECT to_char(start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || CASE WHEN band_overridden THEN '' ELSE ' automatic' END || CASE WHEN service_type_id = $2 THEN '' ELSE ' not public' END AS at FROM sessions WHERE band_id = $1 ORDER BY start_time", [holiday?.id, PUBLIC])).map((row) => row.at)
+    const six = ['2026-12-25 08:30', '2026-12-25 09:45', '2026-12-25 11:00', '2026-12-26 11:15', '2026-12-26 12:30', '2026-12-26 13:45']
+    expect(await onHoliday()).toEqual(six)
+    await t.pg.exec(`RESET ROLE; SELECT public.reassign_session_bands('2026-12-17 21:00+00');`)
+    expect(await onHoliday()).toEqual(six)
+    expect((await audit())?.['holiday']).toEqual(six.map((at) => expect.objectContaining({ start: at.replace(' ', 'T') })))
+
+    // Members and pass holders, the same on a Holiday session as on a Peak one (27 Dec 08:15), but the price.
+    const sessionAt = async (start: string) => (await rows<{ id: string }>('SELECT id FROM sessions WHERE service_type_id = $1 AND start_time = $2::timestamptz', [PUBLIC, `${start}+00`]))[0]?.id as string
+    const christmas = await sessionAt('2026-12-25 08:30')
+    const sunday = await sessionAt('2026-12-27 08:15')
+    const member = async (level: 'core' | 'all_access') => {
+      const plan = await fixtures.plan(t.db, { level, sessions_included: 4, price_monthly: '40.00', active: true })
+      const customer = await fixtures.customer(t.db)
+      const membership = await fixtures.membership(t.db, { customer_id: customer, plan_id: plan, start_date: '2026-01-10', billing_frequency: 'monthly' })
+      await insert(t.db, 'membership_credit_periods', { membership_id: membership, period_start: '2026-12-10', period_end: '2027-01-09', credits_allocated: 4 })
+      return { plan, customer }
+    }
+    const core = await member('core')
+    const allAccess = await member('all_access')
+    const seatTerms = async (plan: string, session: string) => (await rows('SELECT credit_eligible, discount_percent::text AS discount, list_price::text AS list, unit_price::text AS unit FROM plan_seat_terms($1, $2)', [plan, session]))[0]
+    expect(await seatTerms(core.plan, christmas)).toEqual({ credit_eligible: false, discount: '12.50', list: '25.00', unit: '21.88' })
+    expect(await seatTerms(core.plan, sunday)).toEqual({ credit_eligible: false, discount: '12.50', list: '20.00', unit: '17.50' })
+    expect(await seatTerms(allAccess.plan, christmas)).toEqual({ credit_eligible: true, discount: '0.00', list: '25.00', unit: '25.00' })
+    const covers = async (level: string, session: string) => (await rows<{ covers: boolean }>('SELECT pass_covers_session($1, $2) AS covers', [await fixtures.passType(t.db, { level }), session]))[0]?.covers
+    expect([await covers('core', christmas), await covers('all_access', christmas), await covers('core', sunday), await covers('all_access', sunday)]).toEqual([false, true, false, true])
+
+    // The website's bag, signed in: what each seat pays, by what, and the band's name.
+    const bag = async (customer: string | null, session: string) => {
+      const answer = await quoteBag(t.db, { mode: 'bag', bookings: [{ lineId: 'b', session, people: 2 }] }, customer)
+      const [line] = answer.bookings
+      return { band: line?.band, seats: line?.seats.map((seat) => `${seat.payBy} ${seat.price}`), price: line?.price, problems: [...answer.problems, ...(line?.problem ? [line.problem] : [])] }
+    }
+    expect(await bag(null, christmas)).toEqual({ band: 'Holiday', seats: ['paid 25.00', 'paid 25.00'], price: '50.00', problems: [] })
+    expect(await bag(core.customer, christmas)).toEqual({ band: 'Holiday', seats: ['paid 21.88', 'paid 25.00'], price: '46.88', problems: [] })
+    expect(await bag(allAccess.customer, christmas)).toEqual({ band: 'Holiday', seats: ['membership_credit 0.00', 'paid 25.00'], price: '25.00', problems: [] })
+    expect(await bag(core.customer, sunday)).toEqual({ band: 'Peak', seats: ['paid 17.50', 'paid 20.00'], price: '37.50', problems: [] })
+    expect(await bag(allAccess.customer, sunday)).toEqual({ band: 'Peak', seats: ['membership_credit 0.00', 'paid 20.00'], price: '20.00', problems: [] })
   })
 
   it('stops with nothing changed on a database it wasn’t written for', async () => {
@@ -270,7 +339,24 @@ describe('migration 057 (briefs W114, W114b): the timetable from 20 December', (
   it('its Down puts the slots and the sessions back, and keeps one booked since', async () => {
     const [made] = await rows<{ id: string }>("SELECT id FROM sessions WHERE service_type_id = $1 AND start_time = '2027-01-08 09:00+00'", [PUBLIC])
     await fixtures.booking(t.db, { customer_id: await fixtures.customer(t.db), session_id: made?.id, party_size: 1, start_time: '2027-01-08 09:00+00', end_time: '2027-01-08 10:00+00' })
+    // W114c: while a booking is on the Holiday band (sold on Boxing Day), the Down stops with nothing changed.
+    const [holiday] = await rows<{ id: string }>("SELECT id FROM session_bands WHERE code = 'holiday'")
+    const [boxingDay] = await rows<{ id: string }>("SELECT id FROM sessions WHERE service_type_id = $1 AND start_time = '2026-12-26 11:15+00'", [PUBLIC])
+    const sold = await fixtures.booking(t.db, { customer_id: await fixtures.customer(t.db), session_id: boxingDay?.id, band_id: holiday?.id, party_size: 1, price_paid: '25.00', start_time: '2026-12-26 11:15+00', end_time: '2026-12-26 12:15+00' })
+    await expect(t.pg.exec(`RESET ROLE; BEGIN; ${DOWN_057}; COMMIT;`)).rejects.toThrow(`a booking is on the Holiday band (${sold})`)
+    await t.pg.exec('ROLLBACK')
+    expect(await rows("SELECT count(*)::int AS n FROM session_bands WHERE code = 'holiday'")).toEqual([{ n: 1 }])
+    expect(await slots(5)).toEqual(['09:00 10:15 11:30 12:45 14:30 15:45 17:00 18:15 19:30', '09:00 10:15 11:30 12:45 14:30 15:45 17:00 18:15 19:30', '09:00 11:30 14:30 17:00'])
+    // Taken out (as the import's undo takes out what it brought), the Down goes ahead. Christmas Day's 08:30, blocked by
+    // staff since, is kept as any session 057 made that something touches, and given back its weekday's band.
+    await t.db.query('DELETE FROM bookings WHERE id = $1', [sold])
+    await t.db.query("UPDATE sessions SET status = 'blocked', blocked_reason = 'Closed' WHERE service_type_id = $1 AND start_time = '2026-12-25 08:30+00'", [PUBLIC])
     await t.pg.exec(`RESET ROLE; BEGIN; ${DOWN_057}; COMMIT;`)
+    expect(await rows("SELECT count(*)::int AS n FROM session_bands WHERE code = 'holiday' OR id = $1", [holiday?.id])).toEqual([{ n: 0 }])
+    expect(await rows('SELECT count(*)::int AS n FROM membership_band_terms WHERE band_id = $1', [holiday?.id])).toEqual([{ n: 0 }])
+    expect(await rows("SELECT sb.code, s.band_overridden, s.status FROM sessions s JOIN session_bands sb ON sb.id = s.band_id WHERE s.service_type_id = $1 AND s.start_time = '2026-12-25 08:30+00'", [PUBLIC])).toEqual([{ code: 'core', band_overridden: false, status: 'blocked' }])
+    expect((await quote('2026-12-26')).public).toEqual(['07:00', '08:15', '09:30', '10:45', '12:00', '14:00', '15:15', '16:30', '17:45', '19:00'].map((at) => `${at} Peak 20.00`))
+    expect((await rows<{ details: Record<string, unknown> }>("SELECT details FROM audit_log WHERE actor_id = 'migration-057-down'"))[0]?.details).toMatchObject({ brief: 'W114c', holidayBandRemoved: holiday?.id })
     const asSlots = (i: number) => SLOTS[i] && [SLOTS[i][1].join(' '), SLOTS[i][1].join(' '), SLOTS[i][2].join(' ')]
     expect(await slots(5)).toEqual(asSlots(3))
     expect(await slots(4)).toEqual(asSlots(2))
@@ -278,8 +364,8 @@ describe('migration 057 (briefs W114, W114b): the timetable from 20 December', (
     expect(await day('2026-12-27')).toEqual(asSlots(0))
     expect(await day('2026-12-21')).toEqual(asSlots(1))
     expect(await day('2026-12-26')).toEqual(asSlots(4))
-    // Christmas Day: the old Friday again, with its booked 12:00 as it always was.
-    expect(await day('2026-12-25')).toEqual(['09:30 10:45 12:00* 13:15 14:30 15:45 17:00 18:15 19:30', ...(asSlots(3) as string[]).slice(1)])
+    // Christmas Day: the old Friday again, with its booked 12:00 as it always was, and the blocked 08:30 kept.
+    expect(await day('2026-12-25')).toEqual(['08:30 09:30 10:45 12:00* 13:15 14:30 15:45 17:00 18:15 19:30', ...(asSlots(3) as string[]).slice(1)])
     expect((await day('2027-01-08'))[0]).toBe('09:00 09:30 10:45 12:00 13:15 14:30 15:45 17:00 18:15 19:30')
   })
 })
@@ -295,13 +381,13 @@ describe('migration 057 after Saturday’s clean-up (brief W114b): the file’s 
   afterAll(() => t.stop())
 
   it('"Check first" answers as the file says', async () => {
-    expect(CHECK_FIRST).toHaveLength(2)
+    expect(CHECK_FIRST).toHaveLength(3)
     for (const check of CHECK_FIRST) expect(await answer(check.sql), check.sql.slice(0, 60)).toBe(check.expected)
   })
 
   it('"Checks after" answers as the file says, figures and all', async () => {
     await apply(t)
-    expect(CHECKS_AFTER).toHaveLength(6)
+    expect(CHECKS_AFTER).toHaveLength(7)
     for (const check of CHECKS_AFTER) expect(await answer(check.sql), check.sql.slice(0, 60)).toBe(check.expected)
     for (const date of Object.keys(EIGHT)) expect(await day(date), date).toEqual(special(date))
     expect(await intoWixBookings()).toEqual([])
@@ -311,13 +397,16 @@ describe('migration 057 after Saturday’s clean-up (brief W114b): the file’s 
 
   it('the import: a Wix booking at a free private time joins 057’s Private 60 min; the booked ones are one-offs that run into nothing', async () => {
     const at = (date: string, time: string) => `${date}T${time}`
-    const row = (key: string, start: string, title: string, people = '2') => ({
-      key, id: key, status: 'CONFIRMED', pay: 'PAID', payOption: 'ONLINE', startUTC: start, title, people, email: `wix-${key}@example.com`, created: '2026-12-01',
-      firstName: '', lastName: '', phone: '', amount: '',
+    const row = (key: string, start: string, title: string, people = '2', paid: { pay: string; payOption: string; amount: string } = { pay: 'PAID', payOption: 'ONLINE', amount: '' }) => ({
+      key, id: key, status: 'CONFIRMED', startUTC: start, title, people, email: `wix-${key}@example.com`, created: '2026-12-01',
+      firstName: '', lastName: '', phone: '', ...paid,
     })
     // What Wix had booked on 17 Dec, and three booked since at times 057 has: two private, one public.
     const booked = BOOKED_ON_WIX.map(([date, start, , title], i) => row(`bbbb00${String(i).padStart(2, '0')}`, at(date, start), title))
-    const since = [row('cccc0001', at('2026-12-20', '07:00'), 'Private Session 60 minute'), row('cccc0002', at('2027-01-01', '18:00'), 'Private Session 60 minute'), row('cccc0003', at('2026-12-21', '12:45'), 'Weekday Contrast Therapy - 60 Minute', '1')]
+    const since = [row('cccc0001', at('2026-12-20', '07:00'), 'Private Session 60 minute'), row('cccc0002', at('2027-01-01', '18:00'), 'Private Session 60 minute'), row('cccc0003', at('2026-12-21', '12:45'), 'Weekday Contrast Therapy - 60 Minute', '1'),
+      // W114c: two on Christmas Day's Holiday sessions: one paid on Wix (£40 for two), one to pay at the desk with no amount.
+      row('cccc0004', at('2026-12-25', '09:45'), 'Weekday Contrast Therapy - 60 Minute', '2', { pay: 'PAID', payOption: 'ONLINE', amount: '40.00' }),
+      row('cccc0005', at('2026-12-25', '11:00'), 'Weekday Contrast Therapy - 60 Minute', '2', { pay: 'NOT_PAID', payOption: 'OFFLINE', amount: '' })]
     const files = { contacts: [], orders: [], bookings: [...booked, ...since], giftCards: [], giftCardsHaveCodes: true, bookingsHaveAmounts: false, source: 'wix' }
     const facts = await readFacts(t.db, files)
     const plan = makePlan(files as never, facts as never, randomUUID as never)
@@ -326,6 +415,14 @@ describe('migration 057 after Saturday’s clean-up (brief W114b): the file’s 
     expect(sessionOf('cccc0001')).toBe(await ours(PRIVATE_60, '2026-12-20T07:00'))
     expect(sessionOf('cccc0002')).toBe(await ours(PRIVATE_60, '2027-01-01T18:00'))
     expect(sessionOf('cccc0003')).toBe(await ours(PUBLIC, '2026-12-21T12:45'))
+    // W114c: they join 057's Holiday sessions. The one paid on Wix keeps Wix's price; nothing re-prices it. The one with no
+    // amount owes at the session's band, £25 a place.
+    const holiday = (await rows<{ id: string }>("SELECT id FROM session_bands WHERE code = 'holiday'"))[0]?.id
+    const wix = (key: string) => plan.bookings.find((one: { wix: string }) => one.wix === key) as { session_id: string; band_id: string; price_paid: string; status: string; seats: Array<{ unit_price: string }> }
+    expect(sessionOf('cccc0004')).toBe(await ours(PUBLIC, '2026-12-25T09:45'))
+    expect(sessionOf('cccc0005')).toBe(await ours(PUBLIC, '2026-12-25T11:00'))
+    expect([wix('cccc0004').band_id, wix('cccc0004').status, wix('cccc0004').price_paid, wix('cccc0004').seats.map((seat) => seat.unit_price)]).toEqual([holiday, 'confirmed', '40.00', ['20.00', '20.00']])
+    expect([wix('cccc0005').band_id, wix('cccc0005').status, wix('cccc0005').price_paid, wix('cccc0005').seats.map((seat) => seat.unit_price)]).toEqual([holiday, 'payment_needed', '0.00', ['50.00', '0.00']])
     expect(plan.bookings).toHaveLength(BOOKED_ON_WIX.length + since.length)
     // Every booked one gets a session of its own, and closes and lengthens nothing of 057's.
     const made = plan.sessions.map((one: { start_time: string; end_time: string }) => `${one.start_time.slice(0, 16)}-${one.end_time.slice(11, 16)}`).sort()

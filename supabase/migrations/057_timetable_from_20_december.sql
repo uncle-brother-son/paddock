@@ -1,7 +1,8 @@
--- 057: the client's timetable from 20 December (briefs W114 and W114b; the client's answers of 17 Dec 2026, WQ384 to WQ389,
--- and Wayne's WQ396); 17 Dec 2026.
+-- 057: the client's timetable from 20 December (briefs W114, W114b and W114c; the client's answers of 17 Dec 2026, WQ384 to
+-- WQ389, and Wayne's WQ396 and WQ398); 17 Dec 2026.
 -- NOT APPLIED by W114. The lead applies it, with Wayne's yes, BEFORE Saturday's import from Wix (the import finds its
--- sessions by these times). No Worker or staff app change depends on it. It changes rows only: no table, column or function.
+-- sessions by these times, and prices a booking it can't take from Wix at its session's band). No Worker or staff app change
+-- depends on it. It changes rows only: no table, column or function.
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
 --
 -- Before:
@@ -40,12 +41,23 @@
 --   * The nightly job only ever makes the days after `sessions_made_up_to` (2027-03-25 on 17 Dec), so it never makes the eight
 --     days' removed sessions again. One way it would: Block Day then Unblock Day on one of those eight days (the job makes a
 --     reopened day from the slots). Don't block those days whole.
+--   * W114c (WQ398): Christmas Day and Boxing Day at £25 a person, as Wix charges. A fourth band, Holiday (code `holiday`),
+--     £25.00, after Peak in the bands' order, with NO band rules: no weekday or time ever gives it by itself. In every rule but
+--     its price it is Peak: its membership terms are copies of Peak's rows, whatever they are (on 17 Dec: All-Access may use a
+--     credit; Core may not, and pays 12.5% less), so a Core pass doesn't cover it either (pass_covers_session reads those
+--     terms), member prices are Peak's percentage of £25, and the website and the staff app show it by its name, as any band.
+--     No private tiers: there is no private session on those days to price (W114b), and nothing requires one per band. The
+--     six public sessions of those days (25 Dec 08:30, 09:45, 11:00; 26 Dec 11:15, 12:30, 13:45) get it as set by hand
+--     (`band_overridden`), so no re-band and no band-window save gives them back their weekday's band. What the import brings
+--     those days keeps Wix's price ("Paid on Wix"); its private one-offs those days get their weekday's band, as any one-off.
 --   * One audit row, `timetable.changed` by `migration-057`, with every slot added and removed, every session deleted (its id,
---     type and time), every session made, and every one left because something touches it. The Down reads it.
+--     type and time), every session made, every one left because something touches it, and the Holiday band with its terms
+--     and its six sessions. The Down reads it.
 --
 -- Locks: the band guard (session_bands, shared) and each day's own lock, as the nightly job, Block Day and a one-off session
 -- take them, so none of those runs on these days meanwhile; then the days' sessions, so no booking is made on one while it is
--- deleted. A booking press waiting on one goes ahead after, on the session as it is then. lock_timeout is 5s: if a long
+-- deleted. A booking press waiting on one goes ahead after, on the session as it is then. W114c: Peak's membership terms
+-- are held (shared) while Holiday's are copied from them, so a pricing-page save of one waits. lock_timeout is 5s: if a long
 -- transaction holds one, this stops rather than queueing every order behind it; run it again.
 --
 -- Check first (read-only). Expect as shown (the timetable as it was on 17 Dec); if not, stop and tell the builder.
@@ -62,6 +74,11 @@
 --     still shows, 057 would keep that public 12:00 beside Wix's private 12:00: stop, and clean it up first.
 --     This lists every session on the eight days that is touched, at a time that stays or goes; on 17 Dec there were none
 --     but that one.)
+--   * W114c: the bands as they were, no Holiday band yet, and Peak's membership terms (what Holiday's are copied from):
+--         SELECT string_agg(b.code || ' ' || b.price || ' ' || b.active, ', ' ORDER BY b.sort_order, b.code) AS bands, (SELECT string_agg(t.membership_level || ' ' || t.credit_eligible || ' ' || t.discount_percent, ', ' ORDER BY t.membership_level) FROM public.membership_band_terms t JOIN public.session_bands p ON p.id = t.band_id WHERE p.code = 'peak') AS peak_terms FROM public.session_bands b;
+--     -> off_peak 15.00 true, core 17.50 true, peak 20.00 true | all_access true 0.00, core false 12.50
+--     (Peak's terms may differ if the client has changed them: Holiday copies them as they are. Any band other than these
+--     three, or a Holiday already there: stop, and tell the builder.)
 --
 -- Checks after applying (each answers as shown):
 --   * Thursday's and Friday's slots:
@@ -82,6 +99,9 @@
 --     bookings' one-off sessions: still null.
 --         SELECT string_agg(to_char(a.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' ' || sa.name || ' with ' || to_char(b.start_time AT TIME ZONE 'UTC', 'HH24:MI') || ' ' || sb.name, '; ' ORDER BY a.start_time, b.start_time) AS overlaps FROM public.sessions a JOIN public.service_types sa ON sa.id = a.service_type_id JOIN public.sessions b ON b.id <> a.id AND (b.start_time, b.id) > (a.start_time, a.id) AND b.start_time < a.end_time AND b.end_time > a.start_time AND b.status = 'open' JOIN public.service_types sb ON sb.id = b.service_type_id WHERE a.status = 'open' AND (a.start_time AT TIME ZONE 'UTC')::date IN (DATE '2026-12-20', DATE '2026-12-21', DATE '2026-12-25', DATE '2026-12-26', DATE '2026-12-27', DATE '2026-12-28', DATE '2026-12-31', DATE '2027-01-01');
 --     -> null
+--   * W114c: the Holiday band (£25, no rules), its terms as Peak's (none unlike them), its six sessions, set by hand:
+--         SELECT b.name || ' ' || b.price || ' ' || b.active || ' ' || (b.sort_order > (SELECT p.sort_order FROM public.session_bands p WHERE p.code = 'peak')) AS holiday, (SELECT count(*) FROM public.band_rules r WHERE r.band_id = b.id) AS rules, (SELECT string_agg(t.membership_level || ' ' || t.credit_eligible || ' ' || t.discount_percent, ', ' ORDER BY t.membership_level) FROM public.membership_band_terms t WHERE t.band_id = b.id) AS terms, (SELECT count(*) FROM ((SELECT t.membership_level, t.credit_eligible, t.discount_percent FROM public.membership_band_terms t WHERE t.band_id = b.id EXCEPT SELECT t.membership_level, t.credit_eligible, t.discount_percent FROM public.membership_band_terms t JOIN public.session_bands p ON p.id = t.band_id WHERE p.code = 'peak') UNION ALL (SELECT t.membership_level, t.credit_eligible, t.discount_percent FROM public.membership_band_terms t JOIN public.session_bands p ON p.id = t.band_id WHERE p.code = 'peak' EXCEPT SELECT t.membership_level, t.credit_eligible, t.discount_percent FROM public.membership_band_terms t WHERE t.band_id = b.id)) d) AS unlike_peak, (SELECT string_agg(to_char(s.start_time AT TIME ZONE 'UTC', 'DD Mon HH24:MI') || ' ' || st.name || CASE WHEN s.band_overridden THEN '' ELSE ' (not set by hand)' END, ', ' ORDER BY s.start_time) FROM public.sessions s JOIN public.service_types st ON st.id = s.service_type_id WHERE s.band_id = b.id) AS sessions FROM public.session_bands b WHERE b.code = 'holiday';
+--     -> Holiday 25.00 true true | 0 | all_access true 0.00, core false 12.50 | 0 | 25 Dec 08:30 Contrast Therapy, 25 Dec 09:45 Contrast Therapy, 25 Dec 11:00 Contrast Therapy, 26 Dec 11:15 Contrast Therapy, 26 Dec 12:30 Contrast Therapy, 26 Dec 13:45 Contrast Therapy
 --   * what the audit row says it did (figures for live on 17 Dec at 22:45, with the clean-up's booking and order taken out; a session
 --     made or deleted since moves them a little):
 --         SELECT jsonb_array_length(details->'slotsAdded') AS slots_added, jsonb_array_length(details->'slotsRemoved') AS slots_removed, jsonb_array_length(details->'deleted') AS deleted, jsonb_array_length(details->'made') AS made, details->'left' AS left_ FROM public.audit_log WHERE action = 'timetable.changed' AND actor_id = 'migration-057';
@@ -93,6 +113,9 @@
 --   * a Friday and a Thursday on the website (the lead, after): GET /api/v1/shop/sessions?date=2027-01-08 and ?date=2027-01-07
 --     show the new times, at the same band and price as a session at that time had before (09:00 to 15:45 Core, £17.50 a
 --     place; 17:00 on Peak, £20; Thursday 13:15 Off-Peak, £15).
+--   * Christmas on the website (the lead, after): ?date=2026-12-25 and ?date=2026-12-26 show each public session with the
+--     band "Holiday" at £25.00 a place; ?date=2026-12-24 and ?date=2026-12-27 as before (24 Dec Off-Peak £15 to 17:00, then
+--     Core £17.50; 27 Dec Peak £20).
 
 SET LOCAL lock_timeout = '5s';
 
@@ -112,6 +135,12 @@ DECLARE
   v_made jsonb;
   v_left jsonb;
   v_count int;
+  -- W114c: Christmas Day and Boxing Day, the Holiday band's two days.
+  v_holiday_days CONSTANT date[] := ARRAY[DATE '2026-12-25', DATE '2026-12-26'];
+  v_peak uuid;
+  v_holiday uuid;
+  v_holiday_terms jsonb;
+  v_holiday_sessions jsonb;
 BEGIN
   IF (SELECT count(*) FROM public.service_types WHERE (id, name, duration, booking_type) IN (
         (v_public, 'Contrast Therapy', 60, 'public'), (v_private60, 'Contrast Therapy - Private 60 min', 60, 'private'),
@@ -121,6 +150,10 @@ BEGIN
   SELECT made_up_to INTO v_to FROM public.sessions_made_up_to WHERE id;
   IF v_to IS NULL OR v_to < DATE '2026-12-31' THEN
     RAISE EXCEPTION 'Migration 057 stopped: sessions are made up to %, not past 31 December. Nothing was changed.', v_to;
+  END IF;
+  SELECT id INTO v_peak FROM public.session_bands WHERE code = 'peak' AND active;
+  IF v_peak IS NULL OR EXISTS (SELECT 1 FROM public.session_bands WHERE code = 'holiday') THEN
+    RAISE EXCEPTION 'Migration 057 stopped: there is no Peak band to copy, or a Holiday band is there already. Nothing was changed.';
   END IF;
 
   -- The nightly job's guards (migration 032), in its order: the band guard, then each day's lock in date order.
@@ -227,23 +260,58 @@ BEGIN
   )
   SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'serviceTypeId', service_type_id, 'start', to_char(start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI')) ORDER BY start_time, service_type_id), '[]') INTO v_made FROM made;
 
+  -- 6. W114c (WQ398): the Holiday band, £25, after Peak in the bands' order and with no band rules, so nothing but this
+  --    gives it. Its membership terms are Peak's rows copied as they are (held while they are read), so in every rule but
+  --    its price it is Peak. No private tiers: no private session is made on its two days.
+  INSERT INTO public.session_bands (code, name, price, sort_order, active)
+  SELECT 'holiday', 'Holiday', 25.00, max(sort_order) + 1, true FROM public.session_bands
+  RETURNING id INTO v_holiday;
+  PERFORM 1 FROM public.membership_band_terms WHERE band_id = v_peak ORDER BY id FOR SHARE;
+  WITH copied AS (
+    INSERT INTO public.membership_band_terms (membership_level, band_id, credit_eligible, discount_percent)
+    SELECT t.membership_level, v_holiday, t.credit_eligible, t.discount_percent FROM public.membership_band_terms t WHERE t.band_id = v_peak ORDER BY t.membership_level
+    RETURNING id, membership_level, credit_eligible, discount_percent
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'level', membership_level, 'creditEligible', credit_eligible, 'discountPercent', discount_percent) ORDER BY membership_level), '[]') INTO v_holiday_terms FROM copied;
+  --    The six public sessions of Christmas Day and Boxing Day (the days' public times above, made here or there already),
+  --    on it as set by hand: the trigger, a re-band and a band-window save leave a session set by hand alone.
+  WITH holiday AS (
+    UPDATE public.sessions s SET band_id = v_holiday, band_overridden = true, updated_at = now()
+      FROM w114_wanted w
+     WHERE w.day = ANY (v_holiday_days) AND w.service_type_id = v_public AND s.service_type_id = v_public AND s.start_time = (w.day + w.at) AT TIME ZONE 'UTC'
+    RETURNING s.id, s.start_time
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'start', to_char(start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI')) ORDER BY start_time), '[]') INTO v_holiday_sessions FROM holiday;
+  IF jsonb_array_length(v_holiday_sessions) <> 6 THEN
+    RAISE EXCEPTION 'Migration 057 stopped: % sessions on Christmas Day and Boxing Day to put on the Holiday band, not 6. Nothing was changed.', jsonb_array_length(v_holiday_sessions);
+  END IF;
+
   INSERT INTO public.audit_log (actor_type, actor_id, action, entity_type, entity_id, request_id, details)
   VALUES ('system', 'migration-057', 'timetable.changed', 'timetable', '057', 'migration-057',
-          jsonb_build_object('brief', 'W114b', 'slotsAdded', v_added, 'slotsRemoved', v_removed, 'deleted', v_deleted, 'made', v_made, 'left', v_left));
-  RAISE NOTICE 'Migration 057: % slots added, % removed; % sessions deleted, % made, % left as they are.', jsonb_array_length(v_added), jsonb_array_length(v_removed), jsonb_array_length(v_deleted), jsonb_array_length(v_made), jsonb_array_length(v_left);
+          jsonb_build_object('brief', 'W114c', 'slotsAdded', v_added, 'slotsRemoved', v_removed, 'deleted', v_deleted, 'made', v_made, 'left', v_left,
+                             'holidayBand', jsonb_build_object('id', v_holiday, 'code', 'holiday', 'price', '25.00', 'copiedFrom', v_peak, 'terms', v_holiday_terms), 'holiday', v_holiday_sessions));
+  RAISE NOTICE 'Migration 057: % slots added, % removed; % sessions deleted, % made, % left as they are; % on the Holiday band.', jsonb_array_length(v_added), jsonb_array_length(v_removed), jsonb_array_length(v_deleted), jsonb_array_length(v_made), jsonb_array_length(v_left), jsonb_array_length(v_holiday_sessions);
 END
 $migration$;
 
 -- Down (only before the import from Wix has run, or after its undo: its bookings and one-off sessions are on these times).
 -- RUN IT AS ONE TRANSACTION. It puts the slots back, deletes the sessions 057 made that nothing touches, and makes again the
 -- sessions 057 deleted (with new ids), from 057's audit row. A session 057 made that has a booking now stays, and is listed.
+-- W114c: then the Holiday band goes, with every row on it (its terms, and any band rule or private tier staff gave it since),
+-- once its sessions are gone or given back their weekday's band. It stops, with nothing changed, while a booking names the
+-- Holiday band (one sold on Christmas Day or Boxing Day): that booking's record isn't rewritten.
 --   SET LOCAL lock_timeout = '5s';
 --   DO $down$
---   DECLARE v_row jsonb; v_left jsonb; v_now CONSTANT timestamptz := ((now() AT TIME ZONE 'Europe/London') AT TIME ZONE 'UTC');
+--   DECLARE v_row jsonb; v_left jsonb; v_holiday uuid; v_now CONSTANT timestamptz := ((now() AT TIME ZONE 'Europe/London') AT TIME ZONE 'UTC');
 --   BEGIN
 --     SELECT details INTO v_row FROM public.audit_log WHERE action = 'timetable.changed' AND actor_id = 'migration-057' ORDER BY at DESC LIMIT 1;
 --     IF v_row IS NULL THEN RAISE EXCEPTION 'No audit row of migration 057: nothing to take back.'; END IF;
---     PERFORM 1 FROM public.session_bands ORDER BY id FOR SHARE;
+--     v_holiday := (v_row->'holidayBand'->>'id')::uuid;
+--     PERFORM 1 FROM public.session_bands WHERE id IS DISTINCT FROM v_holiday ORDER BY id FOR SHARE;
+--     PERFORM 1 FROM public.session_bands WHERE id = v_holiday FOR UPDATE;
+--     IF EXISTS (SELECT 1 FROM public.bookings b WHERE b.band_id = v_holiday) THEN
+--       RAISE EXCEPTION 'Migration 057''s Down stopped: a booking is on the Holiday band (%). Nothing was changed.', (SELECT string_agg(b.id::text, ', ') FROM public.bookings b WHERE b.band_id = v_holiday);
+--     END IF;
 --     PERFORM 1 FROM public.sessions s WHERE s.id IN (SELECT (x->>'id')::uuid FROM jsonb_array_elements(v_row->'made') x) ORDER BY s.id FOR UPDATE;
 --     DELETE FROM public.service_type_schedule_slots sl USING jsonb_array_elements(v_row->'slotsAdded') x WHERE sl.id = (x->>'id')::uuid;
 --     INSERT INTO public.service_type_schedule_slots (service_type_id, day_of_week, start_time)
@@ -258,8 +326,14 @@ $migration$;
 --       FROM jsonb_array_elements(v_row->'deleted') x JOIN public.service_types st ON st.id = (x->>'serviceTypeId')::uuid
 --      WHERE ((x->>'start')::timestamp AT TIME ZONE 'UTC') > v_now
 --     ON CONFLICT (service_type_id, start_time) DO NOTHING;
+--     PERFORM 1 FROM public.sessions s WHERE s.band_id = v_holiday ORDER BY s.id FOR UPDATE;
+--     UPDATE public.sessions s SET band_id = public.band_for_session_start(s.start_time), band_overridden = false, updated_at = now() WHERE s.band_id = v_holiday;
+--     DELETE FROM public.band_rules WHERE band_id = v_holiday;
+--     DELETE FROM public.service_type_price_tiers WHERE band_id = v_holiday;
+--     DELETE FROM public.membership_band_terms WHERE band_id = v_holiday;
+--     DELETE FROM public.session_bands WHERE id = v_holiday;
 --     INSERT INTO public.audit_log (actor_type, actor_id, action, entity_type, entity_id, request_id, details)
---     VALUES ('system', 'migration-057-down', 'timetable.changed', 'timetable', '057', 'migration-057-down', jsonb_build_object('brief', 'W114', 'undone', true, 'madeAndKept', v_left));
---     RAISE NOTICE 'Migration 057 taken back. Sessions 057 made that are booked now, and stay: %', v_left;
+--     VALUES ('system', 'migration-057-down', 'timetable.changed', 'timetable', '057', 'migration-057-down', jsonb_build_object('brief', 'W114c', 'undone', true, 'madeAndKept', v_left, 'holidayBandRemoved', v_holiday));
+--     RAISE NOTICE 'Migration 057 taken back, and the Holiday band removed. Sessions 057 made that are booked now, and stay: %', v_left;
 --   END
 --   $down$;
