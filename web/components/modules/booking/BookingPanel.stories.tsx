@@ -258,8 +258,11 @@ export const PrivateSixty: Story = {
     const row = within(rows[1]!)
     const more = row.getByRole('button', { name: 'One more' })
     await expect(row.getByRole('button', { name: 'One fewer' })).toHaveAttribute('aria-disabled', 'true')
-    for (let people = 1; people <= 6; people += 1) await userEvent.click(more)
-    await expect(wordsOf(rows[1]!).slice(4)).toEqual(['£105', '1-6 People'])
+    // W115 (WQ390): the line under the price counts the people chosen.
+    await userEvent.click(more)
+    await expect(wordsOf(rows[1]!).slice(4)).toEqual(['£105', '1 Person'])
+    for (let people = 2; people <= 6; people += 1) await userEvent.click(more)
+    await expect(wordsOf(rows[1]!).slice(4)).toEqual(['£105', '6 People'])
     await userEvent.click(more)
     await expect(wordsOf(rows[1]!).slice(4)).toEqual(['£120', '7 People'])
     for (let people = 8; people <= 10; people += 1) await userEvent.click(more)

@@ -22,11 +22,14 @@ import {
   monthTitle,
   monthWeeks,
   MOST_OF_AN_ADD_ON,
+  peopleLine,
   peopleOn,
   perPerson,
   privateBand,
   rowPrice,
+  rowTotal,
   sessionPicture,
+  sessionRowWords,
   sessionTime,
   spotsLine,
   viewNote,
@@ -183,6 +186,44 @@ describe("a session's row", () => {
     expect(groupFor(PRIVATE, 11)).toBeNull()
     expect(groupFor({ prices: [{ from: 1, to: 6, price: '90.00' }, { from: 8, to: 8, price: '120.00' }] }, 7)).toBeNull()
     expect([groupLine({ from: 1, to: 6 }), groupLine({ from: 7, to: 7 }), groupLine({ from: 1, to: 1 })]).toEqual(['1-6 People', '7 People', '1 Person'])
+  })
+
+  it("W115 (WQ390): under a private session's price, its smallest group with nobody chosen, then the people chosen", () => {
+    const words = (people: number, session: PrivateSession = PRIVATE) => sessionRowWords(session, people, false)
+    expect([0, 1, 2, 6, 7, 8, 10].map((people) => [people, words(people)])).toEqual([
+      [0, { price: '£90', left: '1-6 People' }],
+      [1, { price: '£90', left: '1 Person' }],
+      [2, { price: '£90', left: '2 People' }],
+      [6, { price: '£90', left: '6 People' }],
+      [7, { price: '£105', left: '7 People' }],
+      [8, { price: '£120', left: '8 People' }],
+      [10, { price: '£150', left: '10 People' }],
+    ])
+    // A smallest group of one is said as one: "7 People" at 0 for a session whose groups start at 7.
+    expect(words(0, { ...PRIVATE, prices: PRIVATE.prices.slice(1) })).toEqual({ price: '£105', left: '7 People' })
+    // A number no group prices says nothing under the price (the quote refuses it), as before.
+    expect(words(7, { ...PRIVATE, prices: [{ from: 1, to: 6, price: '90.00' }, { from: 8, to: 8, price: '120.00' }] }).left).toBe('')
+    // Full: "Fully booked" under the smallest group's price, as now.
+    expect(sessionRowWords({ ...PRIVATE, state: 'full', mostPeople: 0 }, 0, true)).toEqual({ price: '£90', left: 'Fully booked' })
+    expect([peopleLine(1), peopleLine(2), peopleLine(7)]).toEqual(['1 Person', '2 People', '7 People'])
+  })
+
+  it("W115 (WQ390): a public session's price is one person's with nobody chosen, then the total for the people chosen, each band its own", () => {
+    const peak: PublicSession = { ...PUBLIC, band: 'Peak', price: '17.50' }
+    const words = (session: PublicSession, people: number) => sessionRowWords(session, people, false)
+    expect([0, 1, 3].map((people) => words(PUBLIC, people))).toEqual([
+      { price: '£15 per person', left: '6 Spots Left' },
+      { price: '£15', left: '6 Spots Left' },
+      { price: '£45', left: '6 Spots Left' },
+    ])
+    expect([0, 1, 3].map((people) => words(peak, people).price)).toEqual(['£17.50 per person', '£17.50', '£52.50'])
+    // Full: as now.
+    expect(sessionRowWords({ ...PUBLIC, state: 'full', spotsLeft: 0, mostPeople: 0 }, 0, true)).toEqual({ price: '£15 per person', left: 'Fully booked' })
+  })
+
+  it("W115: a row's total is the session's price times the people in whole pence, as the Worker's booking quote adds a visitor's seats", () => {
+    // The Worker's own figures (server/rules/shop/booking.test.ts, "a group's price"): 25.00 for 5 is 125.00, 19.99 for 6 is 119.94.
+    expect([rowTotal('25.00', 5), rowTotal('19.99', 6), rowTotal('0.10', 3), rowTotal('165.00', 10), rowTotal('15.00', 1)]).toEqual(['£125', '£119.94', '£0.30', '£1,650', '£15'])
   })
 
   it("the line under the heading carries W77a's own number", () => {

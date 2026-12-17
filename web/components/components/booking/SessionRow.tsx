@@ -3,7 +3,7 @@ import { useId, type ReactNode } from 'react'
 import { Button, ButtonLabel, SecondaryButton, SMALL_SECONDARY_BUTTON } from '@/components/ui/buttons/Button'
 import { QuantityStepper } from '@/components/ui/form-controls/QuantityStepper'
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
-import { CHOOSE_PEOPLE, FULLY_BOOKED, groupFor, groupLine, perPerson, privateBand, rowPrice, sessionLength, sessionTime, spotsLine } from '@/lib/book/book'
+import { CHOOSE_PEOPLE, FULLY_BOOKED, privateBand, rowPrice, sessionLength, sessionRowWords, sessionTime, spotsLine } from '@/lib/book/book'
 
 // W78b (WQ78): a row is Figma's one line (Device=desktop) where the room it is given holds one, and Figma's stacked
 // row (Device=mobile) where it doesn't: it answers to its own width, not the window's, since how wide the sessions
@@ -48,9 +48,9 @@ type WordsProps = {
   /** Under the service's name: "Off-Peak", "Private - Off-Peak". */
   band: string
   price: string
-  /** Under the price: "3 Spots Left", "1-6 People", "Fully booked". */
+  /** Under the price: "3 Spots Left", "1-6 People", "2 People", "Fully booked". */
   left: string
-  /** The price follows the stepper on a private session: said to a screen reader as it changes. */
+  /** The price follows the stepper on a private session: said to a screen reader as it changes (the price only, W115). */
   priceChanges?: boolean
 }
 
@@ -68,8 +68,12 @@ function Words({ session, band, price, left, priceChanges = false }: WordsProps)
         <p className={FIRST}>{session.service}</p>
         <p className={SECOND}>{band}</p>
       </div>
-      <div aria-live={priceChanges ? 'polite' : undefined} className={`${PAIR} ${PRICE}`}>
-        <p className={FIRST}>{price}</p>
+      {/* W115 (WQ390): the price alone is said as it changes. The line under it ("2 People") follows every press, and
+          the stepper already says the number, so it is not read out by itself. */}
+      <div className={`${PAIR} ${PRICE}`}>
+        <p aria-live={priceChanges ? 'polite' : undefined} className={FIRST}>
+          {price}
+        </p>
         <p className={SECOND}>{left}</p>
       </div>
     </Details>
@@ -118,9 +122,10 @@ type SessionRowProps = {
 /**
  * Figma "SessionRow" (04 Components > Booking, 775:3649), a session in the booking panel, for a visitor who isn't signed in:
  * - State=Non Member: when it starts with its length, the service with its band, the price with what is left, the
- *   people stepper and Book. A public session's price is one person's, with "3 Spots Left". A private session's is
- *   its group's (W77a's price for the size group the stepper is in) with that group beneath: "£105" over "1-6
- *   People", and at 7 "£120" over "7 People", as drawn (1174:13242); its band reads "Private - Off-Peak";
+ *   people stepper and Book. A public session's price is for the people chosen (W115, WQ390: "£45" for 3 at £15),
+ *   with "3 Spots Left". A private session's is its group's (W77a's price for the size group the stepper is in) with
+ *   the people chosen beneath (W115, WQ390: "£105" over "2 People", at 7 "£120" over "7 People"; Figma draws the
+ *   group, 1174:13242, which the row says with nobody chosen: "1-6 People"); its band reads "Private - Off-Peak";
  * - State=Full: the row on Surface/Card Disabled, "Fully booked" under the price, and in the buttons' place a
  *   disabled "Full".
  * Where it has 640px or more it is one line (Device=desktop); with less (a phone, and the panel's sessions column in
@@ -142,13 +147,8 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false, 
   // Never more than the session allows, whatever the stepper was on before the day was read again.
   const chosen = Math.max(0, Math.min(people, session.mostPeople))
   const asksForPeople = prompted && chosen === 0
-  const group = isPrivate ? groupFor(session, chosen) : null
-  // With nobody chosen (or a full private session) there is no group to price: the smallest group and its price stand.
-  const smallest = isPrivate ? session.prices[0] : undefined
-  const groupPrice = (group ?? smallest)?.price
-  const price = isPrivate ? (groupPrice === undefined ? '' : rowPrice(groupPrice)) : chosen === 0 ? perPerson(session.price) : rowPrice(session.price)
-  const shown = group ?? (chosen === 0 ? smallest : undefined)
-  const left = full ? FULLY_BOOKED : isPrivate ? (shown ? groupLine(shown) : '') : spotsLine(session.spotsLeft)
+  // W115 (WQ390): a public price is the total for the people chosen; under a private one, how many once chosen.
+  const { price, left } = sessionRowWords(session, chosen, full)
 
   return (
     <li className={ROOM}>

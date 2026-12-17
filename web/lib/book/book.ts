@@ -269,3 +269,37 @@ export function bookingSummary(chosen: ChosenSession, addOns: readonly BookAddOn
 
 /** A price on a session's row and on an add-on's card, as drawn: "£15", "£4.50". */
 export const rowPrice = pounds
+
+/**
+ * W115 (WQ390, Wayne): a public session's price once people are chosen: that session's own price for one, times the
+ * people, in whole pence: "£45" for 3 at £15. It is the sum the Worker's booking quote makes of a visitor's seats
+ * (server/rules/shop/booking.ts, `seatLines`), which is what the bag is given. Anything the bag's quote adds or takes
+ * off later (a promo, a member's price, add-ons) isn't in it, and the row doesn't say so.
+ */
+export const rowTotal = (price: string, people: number): string => penceAsPounds(inPence(price) * people)
+
+/**
+ * W115 (WQ390, the client): under a private session's price once people are chosen: how many, "1 Person", "2 People",
+ * "7 People", whichever group's price is over it. With nobody chosen it is the group (`groupLine`): "1-6 People".
+ */
+export const peopleLine = (people: number): string => peopleWord(people)
+
+/**
+ * A session row's price and the words under it (Figma "SessionRow"), for the people its stepper is on (`chosen`, never
+ * more than the session allows) and whether it is full:
+ * - public: "£15 per person" with nobody chosen (and on a full one, whose stepper is always on 0), then the total for
+ *   the people chosen (W115: "£45" for 3); under it the spots left, or "Fully booked";
+ * - private: the price of the group the people fall in, or the smallest group's with nobody chosen; under it that
+ *   group ("1-6 People") with nobody chosen, then the people chosen (W115: "1 Person", "2 People", "7 People"), or
+ *   "Fully booked". A number no group prices has nothing under it.
+ */
+export function sessionRowWords(session: PublicSession | PrivateSession, chosen: number, full: boolean): { price: string; left: string } {
+  if (!('prices' in session)) return { price: chosen === 0 ? perPerson(session.price) : rowTotal(session.price, chosen), left: full ? FULLY_BOOKED : spotsLine(session.spotsLeft) }
+  const group = groupFor(session, chosen)
+  // With nobody chosen (or a full session) there is no group to price: the smallest group and its price stand.
+  const smallest = session.prices[0]
+  const groupPrice = (group ?? smallest)?.price
+  const shown = group ?? (chosen === 0 ? smallest : undefined)
+  const line = group && chosen > 0 ? peopleLine(chosen) : shown ? groupLine(shown) : ''
+  return { price: groupPrice === undefined ? '' : rowPrice(groupPrice), left: full ? FULLY_BOOKED : line }
+}

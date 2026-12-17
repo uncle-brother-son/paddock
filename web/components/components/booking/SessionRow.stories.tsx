@@ -160,13 +160,121 @@ export const PrivatePreSelected: Story = {
   },
 }
 
-/** A private session (1174:13247): "Private - Off-Peak" under the service, and the group's price over the group: "£105", "1-6 People". */
+/**
+ * A private session (1174:13247): "Private - Off-Peak" under the service, and the group's price. W115 (WQ390): under it,
+ * the people chosen: at 1, "£105" over "1 Person".
+ */
 export const Private: Story = {
   args: { session: samplePrivate(SAMPLE_TODAY, '08:00', 60) },
   play: async ({ canvasElement }) => {
     const row = rowIn(canvasElement)
-    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Private - Off-Peak', '£105', '1-6 People'])
+    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Private - Off-Peak', '£105', '1 Person'])
     await expect(Math.round(box(row).height)).toBe(65)
+  },
+}
+
+/** The price and the words under it. */
+const priceWords = (canvasElement: HTMLElement) => [...rowIn(canvasElement).querySelectorAll('p')].slice(4, 6).map((words) => words.textContent)
+
+/** Presses plus until the stepper is on `to`, and reads the price and the words under it there. */
+async function pressedTo(canvas: ReturnType<typeof within>, canvasElement: HTMLElement, to: number) {
+  const number = canvas.getByRole('status')
+  const more = canvas.getByRole('button', { name: 'One more' })
+  while (Number(number.textContent) < to) await userEvent.click(more)
+  await expect(number).toHaveTextContent(String(to))
+  return priceWords(canvasElement)
+}
+
+/**
+ * W115 (WQ390, the client): a private session's line under the price counts the people chosen: its group with nobody
+ * chosen ("1-6 People"), then "1 Person", "2 People" … "6 People" under the 1-6 price, and "7 People" under the next
+ * group's. Only the price is said to a screen reader as it changes: the stepper already says the number.
+ */
+export const PrivateCounts: Story = {
+  name: 'Private: the people chosen (W115)',
+  args: { session: samplePrivate(SAMPLE_TODAY, '08:00', 60), start: 0 },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(priceWords(canvasElement)).toEqual(['£105', '1-6 People'])
+    await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£105', '1 Person'])
+    await expect(await pressedTo(canvas, canvasElement, 2)).toEqual(['£105', '2 People'])
+    await expect(await pressedTo(canvas, canvasElement, 6)).toEqual(['£105', '6 People'])
+    await expect(await pressedTo(canvas, canvasElement, 7)).toEqual(['£120', '7 People'])
+    await expect(await pressedTo(canvas, canvasElement, 8)).toEqual(['£135', '8 People'])
+    const [, , , , price, line] = [...rowIn(canvasElement).querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+    await expect([price.getAttribute('aria-live'), line.closest('[aria-live]')]).toEqual(['polite', null])
+    // Back to 0: the group again.
+    while (canvas.getByRole('status').textContent !== '0') await userEvent.click(canvas.getByRole('button', { name: 'One fewer' }))
+    await expect(priceWords(canvasElement)).toEqual(['£105', '1-6 People'])
+    await expect(Math.round(box(rowIn(canvasElement)).height)).toBe(65)
+  },
+}
+
+/** W115: the same for a 120-minute private session (its own prices: £210 for 1 to 6, £240 for 7). */
+export const PrivateCountsOneTwenty: Story = {
+  name: 'Private 120 min: the people chosen (W115)',
+  args: { session: samplePrivate(SAMPLE_TODAY, '08:00', 120), start: 0 },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(priceWords(canvasElement)).toEqual(['£210', '1-6 People'])
+    await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£210', '1 Person'])
+    await expect(await pressedTo(canvas, canvasElement, 2)).toEqual(['£210', '2 People'])
+    await expect(await pressedTo(canvas, canvasElement, 6)).toEqual(['£210', '6 People'])
+    await expect(await pressedTo(canvas, canvasElement, 7)).toEqual(['£240', '7 People'])
+  },
+}
+
+/** W115: on a phone, the words on their line beside the price, the row as tall as before. */
+export const PrivateCountsMobile: Story = {
+  name: 'Private on a phone: the people chosen (W115)',
+  args: { session: samplePrivate(SAMPLE_TODAY, '08:00', 60), start: 0 },
+  globals: MOBILE,
+  play: async ({ canvas, canvasElement }) => {
+    const row = rowIn(canvasElement)
+    await expect(priceWords(canvasElement)).toEqual(['£105', '1-6 People'])
+    await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£105', '1 Person'])
+    await expect(await pressedTo(canvas, canvasElement, 2)).toEqual(['£105', '2 People'])
+    await expect(await pressedTo(canvas, canvasElement, 6)).toEqual(['£105', '6 People'])
+    await expect(await pressedTo(canvas, canvasElement, 7)).toEqual(['£120', '7 People'])
+    await expect(near(box(row).height, 165, 4)).toBe(true)
+  },
+}
+
+/**
+ * W115 (WQ390, Wayne): a public session's price goes up with the people chosen: "£15 per person" with nobody chosen,
+ * then the total, "£15" for 1 and "£45" for 3, over the spots left. Off-Peak, at £15.
+ */
+export const PublicTotals: Story = {
+  name: 'Public Off-Peak: the total for the people chosen (W115)',
+  args: { start: 0 },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(priceWords(canvasElement)).toEqual(['£15 per person', '3 Spots Left'])
+    await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£15', '3 Spots Left'])
+    await expect(await pressedTo(canvas, canvasElement, 3)).toEqual(['£45', '3 Spots Left'])
+    await expect(Math.round(box(rowIn(canvasElement)).height)).toBe(65)
+  },
+}
+
+/** W115: a Peak session at its own price, £17.50: "£17.50 per person", "£17.50", "£52.50". */
+export const PublicTotalsPeak: Story = {
+  name: 'Public Peak: the total for the people chosen (W115)',
+  args: { session: samplePublic(SAMPLE_TODAY, '17:00', { band: 'Peak', price: '17.50' }), start: 0 },
+  play: async ({ canvas, canvasElement }) => {
+    await expect([...rowIn(canvasElement).querySelectorAll('p')][3]?.textContent).toBe('Peak')
+    await expect(priceWords(canvasElement)).toEqual(['£17.50 per person', '3 Spots Left'])
+    await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£17.50', '3 Spots Left'])
+    await expect(await pressedTo(canvas, canvasElement, 3)).toEqual(['£52.50', '3 Spots Left'])
+  },
+}
+
+/** W115: the same on a phone. */
+export const PublicTotalsMobile: Story = {
+  name: 'Public on a phone: the total for the people chosen (W115)',
+  args: { start: 0 },
+  globals: MOBILE,
+  play: async ({ canvas, canvasElement }) => {
+    await expect(priceWords(canvasElement)).toEqual(['£15 per person', '3 Spots Left'])
+    await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£15', '3 Spots Left'])
+    await expect(await pressedTo(canvas, canvasElement, 3)).toEqual(['£45', '3 Spots Left'])
+    await expect(near(box(rowIn(canvasElement)).height, 165, 4)).toBe(true)
   },
 }
 
