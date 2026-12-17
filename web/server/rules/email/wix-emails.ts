@@ -8,9 +8,12 @@
 //    claimed). Held, not lost: turned on, each goes, and one that is no longer so by then sends nothing, as any email does.
 //  - On: `wix_membership`, once for each membership still waiting for a card, or ending; `wix_card_reminder`, from 09:00 three
 //    days before its payment and on the day itself, while it still has none; `wix_pass`, once for each pass with sessions left.
-// compose-wix.ts says what each one is. Nothing is ever sent to the people with imported bookings or gift cards.
+// compose-wix.ts says what each one is. Nothing is sent to the people with imported gift cards, nor about an imported booking
+// but one (W114, WQ387): a booking the import moved to a time the new timetable has is owed `booking_moved`, once, from the
+// import's own row for it (`import_rows.details`: `movedFrom`, `to`). It is written only with the switch on, as the three are.
 import { EMAIL_GIVEN, KIND_LIVE } from './sql'
 import { CARD_BEING_SET_UP_SQL, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
+import { londonIso } from '@/server/rules/shop/events'
 
 /** On a `wix_card_reminder` row: the payment day it is about ("2026-12-30"). */
 export interface CardReminderFacts {
@@ -73,9 +76,28 @@ SELECT 'wix_pass:' || p.id, 'wix_pass', NULL::uuid, p.id, btrim(c.email), '{}'::
    AND ${REACHABLE} AND ${KIND_LIVE('wix_pass')}
 ${ONCE}`
 
+/**
+ * W114: a booking the import moved, while it is still where the import put it and still to come: one cancelled or moved on
+ * since has an email of its own. `from` is null (the time it had was Wix's, with no session here), so `wasAt` says when it
+ * was. No guest is written to: Wix gave the import no guest's address, so one with an address was added here, and was
+ * invited to the new time.
+ */
+const MOVED_SQL = `
+${INSERT}
+SELECT 'booking_moved:' || b.id || ':wix', 'booking_moved', NULL::uuid, b.id, btrim(c.email),
+       jsonb_build_object('by', 'wix', 'move', jsonb_build_object('to', b.session_id, 'from', NULL, 'wasAt', ${londonIso("((r.details->>'movedFrom')::timestamp AT TIME ZONE 'UTC')")}, 'paid', '0.00', 'storeCredit', '0.00', 'credit', NULL))
+  FROM import_rows r
+  JOIN bookings b ON b.id = r.entity_id
+  JOIN customers c ON c.id = b.customer_id
+ WHERE ${ON_SQL} AND r.kind = 'booking' AND r.details->>'movedFrom' IS NOT NULL AND r.details->>'to' = b.session_id::text
+   AND b.status <> 'cancelled' AND (b.start_time AT TIME ZONE 'UTC') > (now() AT TIME ZONE 'Europe/London')
+   AND ${REACHABLE} AND ${KIND_LIVE('booking_moved')}
+${ONCE}`
+
 /** In this order: the reminder looks for the first email. */
 export const WIX_EMAILS: ReadonlyArray<{ kind: string; sql: string }> = [
   { kind: 'wix_membership', sql: MEMBERSHIP_SQL },
   { kind: 'wix_card_reminder', sql: CARD_REMINDER_SQL },
   { kind: 'wix_pass', sql: PASS_SQL },
+  { kind: 'booking_moved', sql: MOVED_SQL },
 ]

@@ -1492,14 +1492,20 @@ const changedSession = (booking: ChangedBookingRow): { name?: string; lines: str
 })
 
 /**
- * Where the booking has moved to, and where it was: what it was as well, when the move changed that too (a customer's
+ * Where the booking has moved to, and where it was (`first`: the oldest move they weren't told of): what it was as well, when the move changed that too (a customer's
  * move never does: the new session is the same type, bookings/move.ts).
  */
-function movedSections(booking: ChangedBookingRow): NonNullable<GenericEmailProps['sections']> {
+function movedSections(now: ChangedBookingRow, first?: MovedFacts): NonNullable<GenericEmailProps['sections']> {
+  // W114: the import's move has no session here for where it was, only the time Wix had.
+  const booking = first?.wasAt ? { ...now, was_at: first.wasAt, was_title: now.title, was_minutes: IMPORTED_MINUTES } : now
+
   const words = GENERIC_WORDS.bookingMoved
   const wasName = booking.was_title && booking.was_title !== booking.title ? sessionName(booking.was_title) : {}
   return [{ label: words.newTime, ...changedSession(booking) }, ...(booking.was_at ? [{ label: words.oldTime, ...wasName, lines: [momentLine(booking.was_at, booking.was_minutes)] }] : [])]
 }
+
+/** W114: how long a booking the import moved was on Wix: every one it moves is a 60-minute one. */
+const IMPORTED_MINUTES = 60
 
 /** Why a moved row waits (kept on the row as its last note, as a membership email's wait is): said so a person reading the outbox can follow it. */
 const LATER_MOVE_OPEN: Composed = { kind: 'wait', why: 'A later move of this booking is still being paid for or refunded: the email waits for how that ends.' }
@@ -1533,7 +1539,7 @@ async function bookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig):
   if (!row.subject_id || !row.recipient || !move) return { kind: 'skip', reason: 'no_row' }
   const trail = await moveTrail(db, row)
   const moves = untoldMoves(trail, move)
-  const told = moves[0]?.from ?? move.from
+  const told = (moves[0] ?? move).from
   const [booking] = await db.query<ChangedBookingRow>(CHANGED_BOOKING_SQL, [row.subject_id, told])
   if (!booking) return { kind: 'skip', reason: 'booking_gone' }
   const since = movedSince(booking, move, trail)
@@ -1550,7 +1556,7 @@ async function bookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig):
     title: movedBack ? words.backTitle : words.title,
     paragraphs: [intro],
     sections: [
-      ...(movedBack ? [{ label: GENERIC_WORDS.cancelled.yourSession, ...changedSession(booking) }] : movedSections(booking)),
+      ...(movedBack ? [{ label: GENERIC_WORDS.cancelled.yourSession, ...changedSession(booking) }] : movedSections(booking, moves[0])),
       ...(someMoney(money.paid) ? [{ label: words.whatYouPaid, lines: [pounds(money.paid)] }] : []),
       ...(back.length > 0 ? [{ label: GENERIC_WORDS.cancelled.whatComesBack, lines: back }] : []),
     ],

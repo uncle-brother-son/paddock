@@ -88,8 +88,10 @@ export async function queueAddedEmails(tx: Tx, added: { orderId: string | null; 
 export interface MovedFacts {
   /** The session it moved to: its email goes only while the booking is still on it. */
   to: string
-  /** The session it was on, for when it was. */
-  from: string
+  /** The session it was on, for when it was. Null only on a booking the import from Wix moved (W114): `wasAt` says when. */
+  from: string | null
+  /** W114: when a booking the import moved was on Wix, with London's offset ("2027-01-03T17:00:00+00:00"). It was 60 minutes. */
+  wasAt?: string
   /**
    * W92z2 (M-two-moves): which move of the booking this is, from its second on (its `booking.move` rows, counted when the
    * email is owed). A booking's moved rows are read in this order when one is sent (compose.ts): a row's time is its

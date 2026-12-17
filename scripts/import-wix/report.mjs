@@ -29,9 +29,17 @@ const HEADINGS = {
     ['no_sessions_left', 'No sessions left: imported for the history, never offered'],
     ['expired', 'Expired already: imported for the history, never offered'],
   ],
-  session: [['one_off_session_made', 'One-off sessions made, because there was none at that time']],
+  session: [
+    ['one_off_session_made', 'One-off sessions made, because there was none at that time: for staff to look at'],
+    ['session_lengthened', 'Our own session at that time made into the 90-minute one'],
+    ['session_closed', 'Our sessions a 90-minute one runs into: closed, so nothing can be sold into them'],
+    ['left_open_has_a_booking', 'A 90-minute one runs into these, but somebody is booked on them here: LEFT OPEN, for staff to sort out'],
+  ],
   booking: [
-    ['ninety_minutes', 'A 90-minute session: NOT imported, for the club to handle by hand'],
+    ['ninety_minutes', 'A 90-minute session that isn’t one of the four agreed: NOT imported, for the club to handle by hand'],
+    ['ninety_now_sixty', 'Sold as 90 minutes: imported into the 60-minute session at that time. Staff give the difference from what was paid as store credit'],
+    ['ninety_in_a_sixty', 'A 90-minute booking whose time has a 60-minute session of ours with somebody on it: imported into that session, for staff to sort out'],
+    ['moved_to_a_new_time', 'Moved to a time the new timetable has: imported there, and emailed once the Wix emails are turned on'],
     ['title_not_known', 'A title we have no match for: NOT imported'],
     ['unfinished_checkout', 'An unfinished Wix checkout (CREATED): NOT imported'],
     ['started_already', 'Started before the import: NOT imported'],
@@ -106,6 +114,7 @@ export function reportOf({ plan, files, facts, mode, result }) {
     '## Imported before, and left alone',
     ...Object.entries(counts.alreadyImported).map(([kind, n]) => `- ${TITLES[kind]}: ${n}`),
   ]
+  if (plan.closing.length + plan.lengthened.length > 0) lines.push('', '## Sessions changed for the 90-minute ones', `- Closed: ${plan.closing.length}`, `- Made longer: ${plan.lengthened.length}`)
   if (!files.bookingsHaveAmounts) lines.push('', 'The bookings file has no amount column, so every booking paid on Wix is recorded at £0.')
   for (const [kind, headings] of Object.entries(HEADINGS)) {
     const known = new Set(headings.map(([why]) => why))
@@ -122,6 +131,7 @@ export function reportOf({ plan, files, facts, mode, result }) {
     '## What the undo removes',
     ...Object.entries(result?.made ?? would).map(([kind, n]) => `- ${TITLES[kind]}: ${n}`),
     `- Customers only matched are never touched (${plan.matched.length}).`,
+    ...(plan.closing.length + plan.lengthened.length > 0 ? ['- The sessions closed or made longer for a 90-minute one are put back as they were.'] : []),
     '- Anything used here since (money taken or given, a Stripe subscription, a real person’s sign-in) is kept and listed instead.'
   )
   if (result) lines.push('', `Batch: ${result.batchId}. To take it out: node scripts/import-wix/index.mjs --undo ${result.batchId} --write`)
@@ -137,6 +147,8 @@ export function undoReportOf(result, write) {
     '',
     write ? '## Removed' : '## Would be removed',
     ...Object.entries(result.removed).map(([kind, n]) => `- ${TITLES[kind]}: ${n}${!write && (kind === 'customer' || kind === 'session') ? ' at least (the rest once what they have is gone)' : ''}`),
+    ...(result.restored.reopened > 0 ? [`- Sessions ${write ? 'opened' : 'to open'} again: ${result.restored.reopened}`] : []),
+    ...(result.restored.shortened > 0 ? [`- Sessions ${write ? 'put' : 'to put'} back to their own length: ${result.restored.shortened}`] : []),
     '',
     `## Kept, because they have been used here since (${result.kept.length})`,
     ...result.kept.map((row) => `- ${TITLES[row.kind]}: ${row.id}`),

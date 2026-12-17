@@ -39,9 +39,16 @@ These files hold real customer data. They stay outside both git repos.
 - Each run that writes something prints its batch id and the command that undoes it.
 - The undo removes every row that batch made. It keeps, and lists, anything used here since: money taken or given, a Stripe subscription, or a real customer who has signed in. Customers who were here before the import are never touched.
 
+## The 90-minute bookings and the moved ones (W114)
+
+- Only the four agreed (`NINETY` in `plan.mjs`) come across. 27 December 10:45 (public), 27 December 14:00 and 28 December 10:45 (private) each get a session of their own, 90 minutes long. A public one holds only the people booked on it. 3 January 10:45 goes into the 60-minute session at 10:45, and the report gives what Wix took, for staff to give the difference as store credit. Any other 90-minute booking is left out and listed.
+- If the club has a session of that type at that start with nobody on it, it becomes the 90-minute one, and the undo gives it its hour back. If somebody is on it, the booking joins them and the report says so.
+- Every other open session the 90-minute one runs into that day is closed, of any type and length (`Wix 90-minute session, HH:MM to HH:MM`). One with somebody on it, now or from the same run, is left open and listed. The undo reopens only the ones still closed for that reason.
+- `MOVES` in `plan.mjs`: the 60-minute bookings at a time the new timetable doesn't have, moved with the client's yes (3 January 17:00 to 17:30, and 18:15 to 18:45). Each is brought in at its new time. The Worker sends it the usual "Your booking has moved" email, once, when `wix_emails` is turned on, never before. Any other booking at a time with no session is a one-off, as before, listed for staff.
+
 ## The rehearsal set
 
-`rehearsal/` holds ten made-up people, all at `wayne+wixN@unclebrotherson.com`, with one of each case. It can be run for real and then undone. Files that mix these addresses with any others are refused.
+`rehearsal/` holds ten made-up people, all at `wayne+wixN@unclebrotherson.com`, with one of each case. W114 adds a 90-minute private hire on 16 January at 10:00, which counts only in the rehearsal and closes that morning's sessions, and a booking on 3 January at 17:00 that is moved to 17:30. It can be run for real and then undone. Files that mix these addresses with any others are refused.
 
 The rehearsal's dates are fixed, so it is meant for the days before 19 December 2026.
 

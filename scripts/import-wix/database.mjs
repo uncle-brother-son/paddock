@@ -2,9 +2,11 @@
 // `query(sql, params)` (the tool's own connection, or a test's), inside a transaction the caller opened: the import is all
 // there or not there at all, and so is its undo.
 //
-// It never calls Stripe, Klaviyo or the email sender, and writes nothing into either outbox that could be sent.
+// It never calls Stripe, Klaviyo or the email sender, and writes nothing into either outbox that could be sent. W114: a
+// booking it moves to a new time is owed the "booking moved" email. Its row here says so (`movedFrom`, `to`), and the Worker
+// writes the email from that once `email_settings.wix_emails` is on (email/wix-emails.ts), as it does the other Wix emails.
 import { codeKey } from './files.mjs'
-import { londonDigits } from './plan.mjs'
+import { NINETY, NINETY_IN_REHEARSAL, startsOf } from './plan.mjs'
 
 const CHUNK = 400
 const chunks = (rows) => Array.from({ length: Math.ceil(rows.length / CHUNK) }, (_, i) => rows.slice(i * CHUNK, (i + 1) * CHUNK))
@@ -23,6 +25,9 @@ const LONDON_TODAY = "(now() AT TIME ZONE 'Europe/London')::date"
 const WALL_NOW = "((now() AT TIME ZONE 'Europe/London') AT TIME ZONE 'UTC')"
 const DIGITS = (column) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 const LIVE_BOOKING = "('pending', 'confirmed', 'payment_needed')"
+/** Whether the session `s` has somebody on it: what Block Session refuses for (sessions/admin.ts), or places counted on it. */
+const IN_USE_SESSION = `(s.total_booked > 0 OR EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = s.id AND b.status <> 'cancelled')
+  OR EXISTS (SELECT 1 FROM pending_reader_payments p WHERE p.status = 'pending' AND p.flow = 'move' AND p.snapshot->>'old_session_id' = s.id::text))`
 
 /** Whether migration 055 is applied: without it there is nothing to write into, and a dry run still works. */
 export async function migrationApplied(q) {
@@ -63,8 +68,17 @@ export async function readFacts(q, files) {
     `SELECT b.customer_id, b.session_id, ${DIGITS('s.start_time')} AS start_time, ${DIGITS('s.end_time')} AS end_time
        FROM bookings b JOIN sessions s ON s.id = b.session_id WHERE b.status IN ${LIVE_BOOKING} AND s.end_time > ${WALL_NOW}`
   )
+  // W114: every session, of any type and length, on the days of the 90-minute bookings: what those may have to close.
+  // `in_use`: somebody is on it, or a move off it is still being paid for and could put them back.
+  const days = [...new Set([...NINETY.keys(), ...NINETY_IN_REHEARSAL.keys()].map((key) => key.split(' ')[1].slice(0, 10)))]
+  const daySessions = await q.query(
+    `SELECT s.id, st.name AS service, ${DIGITS('s.start_time')} AS start_time, ${DIGITS('s.end_time')} AS end_time, s.status, ${IN_USE_SESSION} AS in_use
+       FROM sessions s JOIN service_types st ON st.id = s.service_type_id
+      WHERE (s.start_time AT TIME ZONE 'UTC')::date = ANY ($1::text[]::date[]) AND s.start_time > ${WALL_NOW} ORDER BY s.start_time, st.name, s.id`,
+    [days]
+  )
   // The band of each time a booking asks for, as the database's own trigger would give a session made there.
-  const starts = [...new Set(files.bookings.map((row) => new Date(`${row.startUTC.replace(/(Z|\+00:00)$/, '')}Z`)).filter((at) => !Number.isNaN(at.getTime())).map(londonDigits))]
+  const starts = startsOf(files)
   const bandAt = new Map((await q.query('SELECT t AS start, band_for_session_start(t::timestamptz) AS band_id FROM unnest($1::text[]) AS t', [starts])).map((row) => [row.start, row.band_id]))
   const pence = (text) => (text === null ? null : Math.round(Number(text) * 100))
   const bands = new Map((await q.query('SELECT id, price::text AS price FROM session_bands')).map((row) => [row.id, pence(row.price)]))
@@ -83,6 +97,7 @@ export async function readFacts(q, files) {
     passTypesByName: new Map(passTypes.map((row) => [row.name, row])),
     services,
     sessions,
+    daySessions,
     liveBookings,
     bandAt: (start) => bandAt.get(start) ?? null,
     bandPrice: (bandId) => bands.get(bandId) ?? null,
@@ -126,6 +141,18 @@ INSERT INTO sessions (id, service_type_id, start_time, end_time, type, capacity,
 SELECT r.id, r.service_type_id, r.start_time, r.end_time, r.type, r.capacity, 'open'
   FROM jsonb_to_recordset($1::text::jsonb) AS r(id uuid, service_type_id uuid, start_time timestamptz, end_time timestamptz, type text, capacity int)
 RETURNING id`
+// W114: the club's own session at a 90-minute one's time, made into it; and the ones it runs into, closed as Block Session
+// closes one. Each is checked again as it is written: nobody on it.
+const LENGTHEN_SQL = `
+UPDATE sessions s SET end_time = r.end_time, capacity = r.capacity, updated_at = now()
+  FROM jsonb_to_recordset($1::text::jsonb) AS r(id uuid, end_time timestamptz, capacity int)
+ WHERE s.id = r.id AND NOT ${IN_USE_SESSION}
+RETURNING s.id`
+const CLOSE_SQL = `
+UPDATE sessions s SET status = 'blocked', blocked_reason = r.reason, blocked_by = NULL, updated_at = now()
+  FROM jsonb_to_recordset($1::text::jsonb) AS r(id uuid, reason text)
+ WHERE s.id = r.id AND s.status = 'open' AND NOT ${IN_USE_SESSION}
+RETURNING s.id`
 const BOOKINGS_SQL = `
 INSERT INTO bookings (id, session_id, customer_id, party_size, status, price_paid, redemption_source, start_time, end_time, band_id, wix_booking_id, paid_elsewhere, wix_overlap)
 SELECT r.id, r.session_id, r.customer_id, r.party_size, r.status, r.price_paid, 'paid', r.start_time, r.end_time, r.band_id, r.wix, r.paid_elsewhere, r.wix_overlap
@@ -179,6 +206,8 @@ export async function writePlan(q, plan, { source, today }) {
   expect('credit periods', await each(q, PERIODS_SQL, plan.memberships), plan.memberships.length)
   expect('passes', await each(q, PASSES_SQL, plan.passes), plan.passes.length)
   expect('sessions', await each(q, SESSIONS_SQL, plan.sessions), plan.sessions.length)
+  expect('sessions made longer', await each(q, LENGTHEN_SQL, plan.lengthened.map(({ session }) => session)), plan.lengthened.length)
+  expect('sessions closed', await each(q, CLOSE_SQL, plan.closing), plan.closing.length)
   expect('bookings', await each(q, BOOKINGS_SQL, plan.bookings), plan.bookings.length)
   const seats = plan.bookings.flatMap((booking) => booking.seats.map((seat) => ({ ...seat, booking_id: booking.id, customer_id: booking.customer_id, signed_at: booking.signed_at })))
   expect('places', await each(q, SEATS_SQL, seats), seats.length)
@@ -198,7 +227,9 @@ export async function writePlan(q, plan, { source, today }) {
     ...made('membership', plan.memberships),
     ...made('pass', plan.passes, (row) => ({ sessions: row.sessions_remaining })),
     ...plan.sessions.map((row) => ({ kind: 'session', wix: `${row.service_type_id} ${row.start_time}`, id: row.id, made: true, details: {} })),
-    ...made('booking', plan.bookings),
+    ...plan.lengthened.map(({ session, was }) => ({ kind: 'session', wix: `lengthened ${session.id}`, id: session.id, made: false, details: { was, made: { end_time: session.end_time, capacity: session.capacity } } })),
+    ...plan.closing.map((row) => ({ kind: 'session', wix: `closed ${row.id} for ${row.for_session}`, id: row.id, made: false, details: { closed: row.reason, for: row.for_session } })),
+    ...made('booking', plan.bookings, (row) => (row.moved_from ? { movedFrom: row.moved_from, to: row.session_id } : {})),
     ...made('gift_card', plan.giftCards, (row) => ({ balance: row.remaining_balance })),
   ]
   expect('the import’s own rows', await each(q, LEDGER_SQL, ledger, batch.id), ledger.length)
@@ -213,7 +244,9 @@ export async function writePlan(q, plan, { source, today }) {
     ...plan.memberships.map((row) => line('membership.imported', 'membership', row.id, { wixOrderId: row.wix, renewal: row.next_renewal_date, lastDay: row.cancel_effective_date })),
     ...plan.passes.map((row) => line('pass.imported', 'session_pass', row.id, { wixOrderId: row.wix, sessions: row.sessions_remaining })),
     ...plan.sessions.map((row) => line('session.created', 'session', row.id, { start: row.start_time })),
-    ...plan.bookings.map((row) => line('booking.imported', 'booking', row.id, { wixBookingId: row.wix, status: row.status, paid: row.paid_elsewhere })),
+    ...plan.lengthened.map(({ session, was }) => line('session.lengthened', 'session', session.id, { start: session.start_time, end: session.end_time, was: was.end_time })),
+    ...plan.closing.map((row) => line('session.blocked', 'session', row.id, { reason: row.reason })),
+    ...plan.bookings.map((row) => line('booking.imported', 'booking', row.id, { wixBookingId: row.wix, status: row.status, paid: row.paid_elsewhere, ...(row.moved_from ? { movedFrom: row.moved_from } : {}) })),
     ...plan.giftCards.map((row) => line('gift_card.imported', 'gift_card', row.id, { balance: row.remaining_balance })),
   ]
   expect('audit rows', await each(q, AUDIT_SQL, audit, batch.id), audit.length)
@@ -286,6 +319,24 @@ UPDATE sessions s
   FROM gone WHERE s.id = gone.session_id
 RETURNING s.id`
 
+/** The sessions a batch changed and didn't make (W114): closed for a 90-minute one, or made longer into one. */
+const CHANGED_SQL = `
+SELECT r.id AS row_id, r.entity_id, r.wix_id, r.details ? 'closed' AS closed, to_char(s.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS start,
+       CASE WHEN r.details ? 'closed' THEN EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = (r.details->>'for')::uuid AND b.status <> 'cancelled' AND b.id <> ALL ($2::uuid[]))
+            ELSE EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = s.id AND b.status <> 'cancelled' AND b.id <> ALL ($2::uuid[])) END AS needed
+  FROM import_rows r JOIN sessions s ON s.id = r.entity_id
+ WHERE r.batch_id = $1::uuid AND r.kind = 'session' AND NOT r.made
+ ORDER BY s.start_time, r.wix_id`
+/** Opened again as Unblock does, but only one still closed for the import's own reason: staff's own block since stays. */
+const REOPEN_SQL = `
+UPDATE sessions s SET status = 'open', blocked_reason = NULL, blocked_by = NULL, updated_at = now()
+  FROM import_rows r WHERE r.id = ANY ($1::uuid[]) AND s.id = r.entity_id AND s.status = 'blocked' AND s.blocked_reason = r.details->>'closed'
+RETURNING s.id`
+const SHORTEN_SQL = `
+UPDATE sessions s SET end_time = (r.details->'was'->>'end_time')::timestamptz, capacity = (r.details->'was'->>'capacity')::int, updated_at = now()
+  FROM import_rows r WHERE r.id = ANY ($1::uuid[]) AND s.id = r.entity_id AND s.end_time = (r.details->'made'->>'end_time')::timestamptz
+RETURNING s.id`
+
 /**
  * Takes a batch out: every row it made, unless something here now depends on it (money, a subscription, a real person's
  * sign-in), which is kept and named. Rows it only matched are never touched. With `write` false nothing is changed:
@@ -296,9 +347,30 @@ export async function undoBatch(q, batchId, { write }) {
   if (!batch) throw new Error('There is no import with that id.')
   const removed = {}
   const kept = []
+  /** W114: the sessions opened again, or put back to their own length. */
+  const restored = { reopened: 0, shortened: 0 }
+  const stay = []
   for (const kind of ORDER) {
     const [table] = TABLE[kind].split(' ')
     const rows = await q.query(rowsOf(kind), [batchId, batch.source])
+    if (kind === 'booking') {
+      // Read while the bookings are still there, counting only those that will be left: one still on the 90-minute session
+      // (kept for money, or made here since) keeps what was closed for it closed, and it the length it is.
+      const going = rows.filter((row) => !row.in_use).map((row) => row.entity_id)
+      const changed = await q.query(CHANGED_SQL, [batchId, going])
+      for (const row of changed.filter((one) => one.needed)) {
+        stay.push(row.row_id)
+        kept.push({ kind: 'session', id: `${row.start} (${row.closed ? 'still closed' : 'still 90 minutes'})` })
+      }
+      const back = changed.filter((one) => !one.needed)
+      restored.reopened = back.filter((one) => one.closed).length
+      restored.shortened = back.length - restored.reopened
+      if (write && back.length > 0) {
+        const ids = back.map((row) => row.row_id)
+        restored.reopened = (await q.query(REOPEN_SQL, [ids])).length
+        restored.shortened = (await q.query(SHORTEN_SQL, [ids])).length
+      }
+    }
     // Read only, the rows above a customer are still there, so everyone with one reads as in use: judged on the write alone.
     const staying = rows.filter((row) => row.in_use)
     const going = rows.filter((row) => !row.in_use)
@@ -314,9 +386,9 @@ export async function undoBatch(q, batchId, { write }) {
     await q.query('DELETE FROM import_rows WHERE id = ANY ($1::uuid[])', [going.map((row) => row.row_id)])
   }
   if (write) {
-    await q.query('DELETE FROM import_rows WHERE batch_id = $1::uuid AND NOT made', [batchId])
+    await q.query('DELETE FROM import_rows WHERE batch_id = $1::uuid AND NOT made AND id <> ALL ($2::uuid[])', [batchId, stay])
     if (kept.length === 0) await q.query('UPDATE import_batches SET undone_at = now() WHERE id = $1::uuid', [batchId])
-    await q.query("INSERT INTO audit_log (actor_type, actor_id, action, entity_type, entity_id, request_id, details) VALUES ('system', 'wix-import', 'import.undone', 'import', $1::uuid::text, $1::uuid::text, $2::text::jsonb)", [batchId, JSON.stringify({ removed, kept: kept.length })])
+    await q.query("INSERT INTO audit_log (actor_type, actor_id, action, entity_type, entity_id, request_id, details) VALUES ('system', 'wix-import', 'import.undone', 'import', $1::uuid::text, $1::uuid::text, $2::text::jsonb)", [batchId, JSON.stringify({ removed, ...restored, kept: kept.length })])
   }
-  return { batchId, source: batch.source, removed, kept }
+  return { batchId, source: batch.source, removed, restored, kept }
 }

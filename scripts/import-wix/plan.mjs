@@ -27,14 +27,46 @@ export const WIX_WAIVER = 'Wix'
 export const NO_EXPIRY = '2099-12-31'
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
-/** Which of our services a Wix booking's title is, or why it is none. */
-export function serviceOf(title) {
-  const plain = title
+/**
+ * W114 (WQ384 to WQ387): the only 90-minute bookings that come across, by what they are and when they start (London).
+ *  - 'as sold': a session of 90 minutes of its own, the club's own sessions it runs into closed;
+ *  - 'sixty': the club's ordinary 60-minute session at that time, with staff to give the difference as store credit.
+ * Any other is left out, and listed. By time rather than by booking, so a place sold on one of them since still joins it.
+ */
+export const NINETY = new Map([
+  ['public 2026-12-27T10:45', 'as sold'],
+  ['private 2026-12-27T14:00', 'as sold'],
+  ['private 2026-12-28T10:45', 'as sold'],
+  ['public 2027-01-03T10:45', 'sixty'],
+])
+/** The rehearsal's own: on a day with ordinary sessions for it to close, which the three real ones have none of now. */
+export const NINETY_IN_REHEARSAL = new Map([['private 2027-01-16T10:00', 'as sold']])
+/** W114: 60-minute bookings at a time the new timetable doesn't have, moved with the client's yes: from, to (London). */
+export const MOVES = new Map([
+  ['2027-01-03T17:00', '2027-01-03T17:30'],
+  ['2027-01-03T18:15', '2027-01-03T18:45'],
+])
+const NINETY_MINUTES = 90
+
+/** A title in small letters, with straight apostrophes and single spaces, and none of the dots Wix starts some with. */
+const plainTitle = (title) =>
+  title
     .toLowerCase()
     .replace(/[‘’ʼ]/g, "'")
     .replace(/^[\s.]+/, '')
     .replace(/\s+/g, ' ')
     .trim()
+
+/** W114: which of our services a 90-minute title is; null when its words don't say. */
+export function ninetyServiceOf(title) {
+  const plain = plainTitle(title)
+  if (/^private session\b/.test(plain)) return 'private'
+  return /\bcontrast therapy\b/.test(plain) ? 'public' : null
+}
+
+/** Which of our services a Wix booking's title is, or why it is none. */
+export function serviceOf(title) {
+  const plain = plainTitle(title)
   if (/\b90\b/.test(plain)) return { none: 'ninety_minutes' }
   if (/^private session\b.*\b60\b/.test(plain)) return { service: 'private' }
   if (/^(weekday|friday-sunday|weekend) contrast therapy\b.*\b60\b/.test(plain)) return { service: 'public' }
@@ -65,6 +97,16 @@ export function londonDigits(moment) {
   )
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.000Z`
 }
+/** Every time a booking in the files starts or is moved to, as londonDigits: what readFacts finds the band of. */
+export const startsOf = (files) => [
+  ...new Set([
+    ...files.bookings.map((row) => new Date(`${row.startUTC.replace(/(Z|\+00:00)$/, '')}Z`)).filter((at) => !Number.isNaN(at.getTime())).map(londonDigits),
+    ...[...MOVES.values()].map((to) => `${to}:00.000Z`),
+  ]),
+]
+const minutesAfter = (start, minutes) => new Date(new Date(start).getTime() + minutes * 60_000).toISOString()
+const overlapping = (a, b) => a.start_time < b.end_time && a.end_time > b.start_time
+
 /** Money text as pence, or null when it isn't an amount. */
 const penceOf = (text) => {
   const plain = text.replace(/[£,\s]/g, '')
@@ -276,6 +318,12 @@ export function makePlan(files, facts, newId) {
 
   const sessions = []
   const bookings = []
+  /** W114: the sessions of 90 minutes this run makes, each with the row that asked for it. */
+  const nineties = []
+  /** Club sessions made longer, because a 90-minute one can't be added at the same time as one of its own type. */
+  const lengthened = []
+  const ninety = files.source === 'rehearsal' ? new Map([...NINETY, ...NINETY_IN_REHEARSAL]) : NINETY
+  const inUse = new Set(facts.daySessions.filter((one) => one.in_use).map((one) => one.id))
   const taken = new Map(facts.sessions.map((session) => [session.id, session.total_booked]))
   const sessionAt = new Map(facts.sessions.map((session) => [`${session.service_type_id} ${session.start_time}`, session]))
   /** Every live booking from now on, ours and this run's: who, and when. */
@@ -303,7 +351,16 @@ export function makePlan(files, facts, newId) {
       note('booking', row.key, 'started_already', about)
       continue
     }
-    const mapped = serviceOf(row.title)
+    const asked = londonDigits(moment)
+    let mapped = serviceOf(row.title)
+    /** 'as sold', 'sixty', or null for an ordinary booking. */
+    let long = null
+    if (mapped.none === 'ninety_minutes') {
+      const service = ninetyServiceOf(row.title)
+      long = (service && ninety.get(`${service} ${asked.slice(0, 16)}`)) ?? null
+      if (long) mapped = { service }
+    }
+    const moved = long ? null : (MOVES.get(asked.slice(0, 16)) ?? null)
     if (mapped.none) {
       note('booking', row.key, mapped.none, about)
       continue
@@ -324,25 +381,46 @@ export function makePlan(files, facts, newId) {
       note('booking', row.key, 'party_size_not_known', about)
       continue
     }
-    const start = londonDigits(moment)
+    const start = moved ? `${moved}:00.000Z` : asked
     const at = `${service.id} ${start}`
+    const end = minutesAfter(start, long === 'as sold' ? NINETY_MINUTES : service.duration)
     let session = sessionAt.get(at)
+    if (session && long === 'as sold' && session.end_time !== end) {
+      // The database has one session of a type at a time, so the club's own one there becomes the 90-minute one, unless
+      // somebody is on it: then this booking joins them, and staff are told.
+      if (inUse.has(session.id) || (taken.get(session.id) ?? 0) > 0) note('booking', row.key, 'ninety_in_a_sixty', about)
+      else {
+        const club = session
+        session = { ...club, end_time: end, capacity: mapped.service === 'public' ? 0 : club.capacity, ninety: true }
+        lengthened.push({ session, was: { end_time: club.end_time, capacity: club.capacity } })
+        sessionAt.set(at, session)
+        nineties.push({ session, key: row.key })
+        note('session', row.key, 'session_lengthened', { service: service.name, start: start.slice(0, 16), to: end.slice(11, 16) })
+      }
+    }
     if (!session) {
-      const end = new Date(new Date(start).getTime() + service.duration * 60_000).toISOString()
-      session = { id: newId(), service_type_id: service.id, start_time: start, end_time: end, capacity: service.capacity, total_booked: 0, status: 'open', band_id: facts.bandAt(start), type: mapped.service, made: true }
+      const own = long === 'as sold'
+      // A public one of 90 minutes has room for the people on it and no more, so no place is ever sold on it.
+      session = { id: newId(), service_type_id: service.id, start_time: start, end_time: end, capacity: own && mapped.service === 'public' ? 0 : service.capacity, total_booked: 0, status: 'open', band_id: facts.bandAt(start), type: mapped.service, made: true, ninety: own }
       sessions.push(session)
+      if (own) nineties.push({ session, key: row.key })
       sessionAt.set(at, session)
       taken.set(session.id, 0)
       // The club's own sessions it runs into: the database lets nobody book those while a booking stands on this one.
-      const across = facts.sessions.filter((one) => one.status === 'open' && one.start_time !== start && one.start_time < end && one.end_time > start)
+      // W114: a 90-minute one has them closed instead, below.
+      const across = own ? [] : facts.sessions.filter((one) => one.status === 'open' && one.start_time !== start && one.start_time < end && one.end_time > start)
       const runsInto = [...new Set(across.map((one) => one.start_time.slice(11, 16)))].sort().join(' and ')
-      note('session', row.key, 'one_off_session_made', { service: service.name, start: start.slice(0, 16), ...(runsInto ? { 'runs into our sessions at': runsInto } : {}), ...(facts.closedDates.has(start.slice(0, 10)) ? { 'the club is closed that day': true } : {}) })
+      note('session', row.key, 'one_off_session_made', { service: service.name, start: start.slice(0, 16), ...(own ? { minutes: NINETY_MINUTES } : {}), ...(runsInto ? { 'runs into our sessions at': runsInto } : {}), ...(facts.closedDates.has(start.slice(0, 10)) ? { 'the club is closed that day': true } : {}) })
     }
     if (session.status === 'blocked') note('booking', row.key, 'session_is_blocked', about)
+    if (long === 'sixty') note('booking', row.key, 'ninety_now_sixty', { ...about, people: blank ? 'not in the file' : people_, 'paid on Wix': penceOf(row.amount) === null ? 'not in the file, so look it up on Wix' : `£${pounds(penceOf(row.amount))}` })
+    if (moved) note('booking', row.key, 'moved_to_a_new_time', { ...about, from: asked.slice(0, 16), to: moved })
     const person = people.get(row.email)
     const already = taken.get(session.id) ?? 0
-    const over = mapped.service === 'private' ? already > 0 || people_ > session.capacity : already + people_ > session.capacity
-    if (over) note('booking', row.key, 'over_capacity', { ...about, capacity: session.capacity, booked: already, people: people_ })
+    if (session.ninety && mapped.service === 'public') session.capacity += people_
+    const room = session.ninety ? service.capacity : session.capacity
+    const over = mapped.service === 'private' ? already > 0 || people_ > room : already + people_ > room
+    if (over) note('booking', row.key, 'over_capacity', { ...about, capacity: room, booked: already, people: people_ })
     taken.set(session.id, mapped.service === 'private' ? Math.max(already, session.capacity) : already + people_)
     const day = start.slice(0, 10)
     if (live.some((one) => one.customer_id === person.id && one.start_time.slice(0, 10) === day)) note('booking', row.key, 'second_booking_that_day', about)
@@ -381,6 +459,7 @@ export function makePlan(files, facts, newId) {
       end_time: session.end_time,
       band_id: session.band_id,
       wix_overlap: overlaps,
+      moved_from: moved ? asked.slice(0, 16) : null,
       signed_at: /^\d{4}-\d{2}-\d{2}/.test(row.created) ? row.created : null,
       seats: Array.from({ length: people_ }, (_, i) => ({
         no: i + 1,
@@ -392,6 +471,26 @@ export function makePlan(files, facts, newId) {
     })
     live.push({ customer_id: person.id, session_id: session.id, start_time: session.start_time, end_time: session.end_time })
     tally(counts.bookings, service.name)
+  }
+
+  // W114: what each 90-minute session runs into that day, of any type and length, is closed, so nothing can be sold into
+  // it. Worked out once every booking has its session: one with somebody on it, now or from this run, is never closed.
+  const closing = []
+  const filled = new Set([...inUse, ...bookings.map((one) => one.session_id)])
+  const own = new Set(nineties.map(({ session }) => session.id))
+  for (const { session, key } of nineties) {
+    // No booking of it came across after all (a price we don't have): it closes nothing.
+    if (!bookings.some((one) => one.session_id === session.id)) continue
+    for (const one of facts.daySessions) {
+      if (own.has(one.id) || one.status !== 'open' || !overlapping(one, session) || closing.some((shut) => shut.id === one.id)) continue
+      const about = { service: one.service, start: one.start_time.slice(0, 16), 'for the one at': session.start_time.slice(11, 16) }
+      if (filled.has(one.id)) {
+        note('session', key, 'left_open_has_a_booking', about)
+        continue
+      }
+      closing.push({ id: one.id, for_session: session.id, reason: `Wix 90-minute session, ${session.start_time.slice(11, 16)} to ${session.end_time.slice(11, 16)}` })
+      note('session', key, 'session_closed', about)
+    }
   }
 
   // --- 5. Gift cards
@@ -448,7 +547,7 @@ export function makePlan(files, facts, newId) {
   }
   counts.giftCardsValue = pounds(counts.giftCardsValue)
 
-  return { customers, matched, memberships, passes, sessions, bookings, giftCards, notes, counts }
+  return { customers, matched, memberships, passes, sessions, lengthened, closing, bookings, giftCards, notes, counts }
 }
 
 /** How a Wix booking was paid for, as it stands here. */

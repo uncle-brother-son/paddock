@@ -37,7 +37,21 @@ async function club(db: Db): Promise<void> {
   await insert(db, 'service_type_price_tiers', { service_type_id: hire, band_id: band, min_people: 1, max_people: 2, price: '90.00' })
   for (const at of ['2027-01-12 11:30', '2027-01-14 08:15', '2027-01-15 18:15']) await fixtures.session(db, { service_type_id: open, start_time: `${at}:00+00`, end_time: `${at.replace(/(\d\d):/, (_, hour: string) => `${String(Number(hour) + 1).padStart(2, '0')}:`)}:00+00`, capacity: 6 })
   await fixtures.session(db, { service_type_id: hire, start_time: '2027-01-14 14:45:00+00', end_time: '2027-01-14 15:45:00+00', type: 'private', capacity: 10 })
+  // W114: the club's Saturday 16 January morning, which the rehearsal's 90-minute private hire at 10:00 runs into, and the
+  // time 3 January's 17:00 moves to.
+  const long = await fixtures.serviceType(db, { name: 'Contrast Therapy - Private 120 min', booking_type: 'private', duration: 120, capacity: 10 })
+  for (const at of ['09:30', '10:45']) {
+    const end = at === '09:30' ? '10:30' : '11:45'
+    await fixtures.session(db, { service_type_id: open, start_time: `2027-01-16 ${at}:00+00`, end_time: `2027-01-16 ${end}:00+00`, capacity: 6 })
+    await fixtures.session(db, { service_type_id: hire, start_time: `2027-01-16 ${at}:00+00`, end_time: `2027-01-16 ${end}:00+00`, type: 'private', capacity: 10 })
+  }
+  await fixtures.session(db, { service_type_id: long, start_time: '2027-01-16 09:30:00+00', end_time: '2027-01-16 11:30:00+00', type: 'private', capacity: 10 })
+  await fixtures.session(db, { service_type_id: open, start_time: '2027-01-16 12:00:00+00', end_time: '2027-01-16 13:00:00+00', capacity: 6 })
+  await fixtures.session(db, { service_type_id: open, start_time: '2027-01-03 17:30:00+00', end_time: '2027-01-03 18:30:00+00', capacity: 6 })
 }
+/** W114: Saturday 16 January's sessions, as "HH:MI type status". */
+const SATURDAY_SQL = `SELECT to_char(s.start_time AT TIME ZONE 'UTC', 'HH24:MI') || '-' || to_char(s.end_time AT TIME ZONE 'UTC', 'HH24:MI') || ' ' || st.name || ' ' || s.status || ' ' || s.total_booked AS s
+  FROM sessions s JOIN service_types st ON st.id = s.service_type_id WHERE (s.start_time AT TIME ZONE 'UTC')::date = '2027-01-16' ORDER BY s.start_time, st.name`
 
 describe('the import, its second run and its undo (the rehearsal set)', () => {
   let t: TestDatabase
@@ -76,11 +90,11 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
   it('writes everybody, what they have and what they ticked', async () => {
     const before = await counts()
     const { result } = await run()
-    expect(result?.made).toEqual({ customer: 10, membership: 6, pass: 2, session: 1, booking: 6, gift_card: 2 })
+    expect(result?.made).toEqual({ customer: 10, membership: 6, pass: 2, session: 2, booking: 8, gift_card: 2 })
     const after = await counts()
     expect(after['customers']).toBe(10)
-    expect(after['sessions']).toBe((before['sessions'] ?? 0) + 1)
-    expect(after['booking_guests']).toBe(2 + 1 + 1 + 1 + 8 + 2)
+    expect(after['sessions']).toBe((before['sessions'] ?? 0) + 2)
+    expect(after['booking_guests']).toBe(2 + 1 + 1 + 1 + 8 + 2 + 1 + 2)
     expect(await rows("SELECT first_name, last_name, phone, marketing_consent, sms_consent_at IS NOT NULL AS texts, auth_user_id, date_of_birth FROM customers WHERE email = 'wayne+wix1@unclebrotherson.com'")).toEqual([
       { first_name: 'Wanda', last_name: 'Foal', phone: '+447700900101', marketing_consent: true, texts: true, auth_user_id: null, date_of_birth: null },
     ])
@@ -145,7 +159,7 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
     expect(await bookingOf('aaaa0001')).toMatchObject({ status: 'confirmed', party_size: 2, price_paid: '0.00', paid_elsewhere: 'Paid on Wix', redemption_source: 'paid', credit_period_id: null })
     expect(await bookingOf('aaaa0002')).toMatchObject({ paid_elsewhere: 'Paid on Wix with a membership', redeemed_membership_id: null, credit_period_id: null })
     expect(await bookingOf('aaaa0003')).toMatchObject({ status: 'payment_needed', party_size: 1, payment_due_by: null, paid_elsewhere: 'Not paid on Wix' })
-    expect(await rows("SELECT to_char(s.start_time AT TIME ZONE 'UTC', 'DD HH24:MI') AS at, s.total_booked AS booked FROM sessions s ORDER BY s.start_time")).toEqual([
+    expect(await rows("SELECT to_char(s.start_time AT TIME ZONE 'UTC', 'DD HH24:MI') AS at, s.total_booked AS booked FROM sessions s WHERE s.start_time BETWEEN '2027-01-12' AND '2027-01-16' ORDER BY s.start_time")).toEqual([
       { at: '12 11:30', booked: 4 },
       { at: '13 06:20', booked: 1 },
       { at: '14 08:15', booked: 1 },
@@ -215,6 +229,72 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
     }
   })
 
+  it('W114: a 90-minute private hire gets its own session of 90 minutes, and every session it runs into is closed', async () => {
+    const saturday = await rows(SATURDAY_SQL)
+    const { plan } = await run()
+    expect(await rows(SATURDAY_SQL)).toEqual([
+      { s: '09:30-10:30 Contrast Therapy blocked 0' },
+      { s: '09:30-11:30 Contrast Therapy - Private 120 min blocked 0' },
+      { s: '09:30-10:30 Contrast Therapy - Private 60 min blocked 0' },
+      { s: '10:00-11:30 Contrast Therapy - Private 60 min open 10' },
+      { s: '10:45-11:45 Contrast Therapy blocked 0' },
+      { s: '10:45-11:45 Contrast Therapy - Private 60 min blocked 0' },
+      { s: '12:00-13:00 Contrast Therapy open 0' },
+    ])
+    expect(await rows("SELECT DISTINCT blocked_reason, blocked_by FROM sessions WHERE status = 'blocked'")).toEqual([{ blocked_reason: 'Wix 90-minute session, 10:00 to 11:30', blocked_by: null }])
+    expect(await bookingOf('aaaa0009')).toMatchObject({ status: 'confirmed', party_size: 1, paid_elsewhere: 'Paid on Wix', wix_overlap: false })
+    expect(await rows("SELECT to_char(start_time AT TIME ZONE 'UTC', 'HH24:MI') || '-' || to_char(end_time AT TIME ZONE 'UTC', 'HH24:MI') AS at FROM bookings WHERE wix_booking_id = 'aaaa0009'")).toEqual([{ at: '10:00-11:30' }])
+    expect(plan.notes.filter((one: { why: string }) => one.why === 'session_closed')).toHaveLength(5)
+    expect(await rows("SELECT action, count(*)::int AS n FROM audit_log WHERE action = 'session.blocked' GROUP BY 1")).toEqual([{ action: 'session.blocked', n: 5 }])
+
+    // The undo's dry run says so, changes nothing; the undo opens all five again, as they were.
+    const batch = (await rows<{ id: string }>('SELECT id FROM import_batches'))[0]?.id as string
+    expect((await undo(batch, false)).restored).toEqual({ reopened: 5, shortened: 0 })
+    expect(await rows("SELECT count(*)::int AS n FROM sessions WHERE status = 'blocked'")).toEqual([{ n: 5 }])
+    await undo(batch)
+    expect(await rows(SATURDAY_SQL)).toEqual(saturday)
+    expect(await rows('SELECT blocked_reason FROM sessions WHERE blocked_reason IS NOT NULL')).toEqual([])
+  })
+
+  it('W114: what has somebody on it is never closed, and is listed; a session staff blocked themselves since stays blocked after the undo', async () => {
+    const [nine] = await rows<{ id: string }>("SELECT s.id FROM sessions s JOIN service_types st ON st.id = s.service_type_id WHERE st.name = 'Contrast Therapy' AND s.start_time = '2027-01-16 09:30+00'")
+    await fixtures.booking(t.db, { customer_id: await fixtures.customer(t.db), session_id: nine?.id, party_size: 1, start_time: '2027-01-16 09:30+00', end_time: '2027-01-16 10:30+00' })
+    await t.db.query('UPDATE sessions SET total_booked = 1 WHERE id = $1::uuid', [nine?.id as string])
+    const { plan, result } = await run()
+    expect(plan.notes.filter((one: { why: string }) => one.why === 'left_open_has_a_booking')).toEqual([expect.objectContaining({ id: 'aaaa0009', service: 'Contrast Therapy', start: '2027-01-16T09:30' })])
+    expect((await rows(SATURDAY_SQL))[0]).toEqual({ s: '09:30-10:30 Contrast Therapy open 1' })
+    // Its booking overlaps the one already there, which the database lets in only as Wix's.
+    expect(await bookingOf('aaaa0009')).toMatchObject({ wix_overlap: true })
+    // Both 10:45s, public and private.
+    await t.db.query("UPDATE sessions SET blocked_reason = 'Staff training' WHERE status = 'blocked' AND start_time = '2027-01-16 10:45+00'")
+    expect((await undo(result?.batchId as string)).restored).toEqual({ reopened: 2, shortened: 0 })
+    expect(await rows("SELECT blocked_reason, count(*)::int AS n FROM sessions WHERE status = 'blocked' GROUP BY 1")).toEqual([{ blocked_reason: 'Staff training', n: 2 }])
+  })
+
+  it('W114: a club session of the same type at that time, with nobody on it, is made into the 90-minute one; the undo gives it its hour back', async () => {
+    const hire = (await rows<{ id: string }>("SELECT id FROM service_types WHERE name = 'Contrast Therapy - Private 60 min'"))[0]?.id
+    const club = await fixtures.session(t.db, { service_type_id: hire, start_time: '2027-01-16 10:00:00+00', end_time: '2027-01-16 11:00:00+00', type: 'private', capacity: 10 })
+    const { plan, result } = await run()
+    expect(plan.sessions.map((one: { start_time: string }) => one.start_time)).toEqual(['2027-01-13T06:20:00.000Z'])
+    expect(await bookingOf('aaaa0009')).toMatchObject({ session_id: club })
+    expect(await rows("SELECT to_char(end_time AT TIME ZONE 'UTC', 'HH24:MI') AS ends, capacity, total_booked FROM sessions WHERE id = $1::uuid", [club])).toEqual([{ ends: '11:30', capacity: 10, total_booked: 10 }])
+    expect(await rows("SELECT count(*)::int AS n FROM sessions WHERE status = 'blocked'")).toEqual([{ n: 5 }])
+    const out = await undo(result?.batchId as string)
+    expect(out.restored).toEqual({ reopened: 5, shortened: 1 })
+    expect(out.removed).toMatchObject({ session: 1 })
+    expect(await rows("SELECT to_char(end_time AT TIME ZONE 'UTC', 'HH24:MI') AS ends, capacity, total_booked, status FROM sessions WHERE id = $1::uuid", [club])).toEqual([{ ends: '11:00', capacity: 10, total_booked: 0, status: 'open' }])
+  })
+
+  it('W114: a booking at a time that goes is moved, and its row says from when; the import owes no email itself', async () => {
+    const { result } = await run()
+    const booking = await bookingOf('aaaa0010')
+    expect(await rows("SELECT to_char(s.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, s.total_booked FROM sessions s WHERE s.id = $1::uuid", [booking['session_id'] as string])).toEqual([{ at: '2027-01-03 17:30', total_booked: 2 }])
+    expect(await rows("SELECT details FROM import_rows WHERE kind = 'booking' AND wix_id = 'aaaa0010'")).toEqual([{ details: { movedFrom: '2027-01-03T17:00', to: booking['session_id'] } }])
+    expect(await rows("SELECT details->>'movedFrom' AS moved FROM audit_log WHERE action = 'booking.imported' AND entity_id = $1", [booking['id'] as string])).toEqual([{ moved: '2027-01-03T17:00' }])
+    expect(await rows("SELECT 1 FROM email_outbox WHERE kind = 'booking_moved'")).toEqual([])
+    expect((await undo(result?.batchId as string)).removed).toMatchObject({ booking: 8 })
+  })
+
   it('run again, it changes nothing, nor makes a batch', async () => {
     await run()
     const before = await counts()
@@ -222,7 +302,7 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
     const was = await all()
     const second = await run()
     expect(second.result).toBeNull()
-    expect(second.plan.counts).toMatchObject({ customersNew: 0, customersAlreadyImported: 10, alreadyImported: { membership: 6, pass: 2, booking: 6, gift_card: 2 } })
+    expect(second.plan.counts).toMatchObject({ customersNew: 0, customersAlreadyImported: 10, alreadyImported: { membership: 6, pass: 2, booking: 8, gift_card: 2 } })
     expect(await counts()).toEqual(before)
     expect(await all()).toBe(was)
   })
@@ -247,18 +327,18 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
 
     const batch = result?.batchId as string
     const dry = await undo(batch, false)
-    expect(dry.removed).toMatchObject({ gift_card: 2, booking: 6, pass: 2, membership: 6 })
-    expect((await counts())['bookings']).toBe((before['bookings'] ?? 0) + 6)
+    expect(dry.removed).toMatchObject({ gift_card: 2, booking: 8, pass: 2, membership: 6 })
+    expect((await counts())['bookings']).toBe((before['bookings'] ?? 0) + 8)
 
     const out = await undo(batch)
-    expect(out).toMatchObject({ removed: { gift_card: 2, booking: 6, pass: 2, membership: 6, session: 1, customer: 9 }, kept: [] })
+    expect(out).toMatchObject({ removed: { gift_card: 2, booking: 8, pass: 2, membership: 6, session: 2, customer: 9 }, restored: { reopened: 5, shortened: 0 }, kept: [] })
     // The three rows an email would have been owed for stay, ended and with no address: the Worker's role can't delete there.
     expect(await counts()).toEqual({ ...before, import_batches: 1, email_outbox: expect.any(Number) as number })
     expect(await rows('SELECT 1 FROM email_outbox WHERE recipient IS NOT NULL OR skipped_reason IS NULL')).toEqual([])
     expect(await rows('SELECT id, total_booked, status FROM sessions ORDER BY id')).toEqual(sessionsBefore)
     expect(await rows('SELECT undone_at IS NOT NULL AS undone FROM import_batches')).toEqual([{ undone: true }])
     // And the real thing can follow it.
-    expect((await run()).result?.made).toEqual({ customer: 9, membership: 6, pass: 2, session: 1, booking: 6, gift_card: 2 })
+    expect((await run()).result?.made).toEqual({ customer: 9, membership: 6, pass: 2, session: 2, booking: 8, gift_card: 2 })
   })
 
   it('the undo keeps, and names, what has been used here since', async () => {
@@ -271,7 +351,7 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
     await fixtures.booking(t.db, { customer_id: await fixtures.customer(t.db), session_id: session, party_size: 1, start_time: '2027-01-13 06:20+00', end_time: '2027-01-13 07:20+00' })
     const out = await undo(result?.batchId as string)
     expect(out.kept.map((row) => row.kind)).toEqual(['gift_card', 'membership', 'session', 'customer', 'customer'])
-    expect(out.removed).toEqual({ gift_card: 1, booking: 6, pass: 2, membership: 5, session: 0, customer: 8 })
+    expect(out.removed).toEqual({ gift_card: 1, booking: 8, pass: 2, membership: 5, session: 1, customer: 8 })
     expect(await rows('SELECT total_booked FROM sessions WHERE id = $1::uuid', [session])).toEqual([{ total_booked: 0 }])
     expect(await rows('SELECT undone_at FROM import_batches')).toEqual([{ undone_at: null }])
   })

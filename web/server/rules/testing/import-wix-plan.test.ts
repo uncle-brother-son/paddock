@@ -31,6 +31,7 @@ const facts = (more: Row = {}) => ({
   ]),
   services: { public: PUBLIC, private: PRIVATE },
   sessions: [] as Row[],
+  daySessions: [] as Row[],
   liveBookings: [] as Row[],
   bandAt: () => 'band',
   bandPrice: () => 2000,
@@ -317,6 +318,90 @@ describe('bookings', () => {
     const plan = planned({ bookings: [booking({ status: 'CREATED' }), booking({ key: 'aaaa0002', startUTC: '2026-12-19T22:00' })] })
     expect(plan.bookings).toEqual([])
     expect(whys(plan).sort()).toEqual(['aaaa0001 unfinished_checkout', 'aaaa0002 started_already'])
+  })
+})
+
+describe('W114: the 90-minute bookings, and the moved ones', () => {
+  const ninety = (more: Row = {}) => booking({ title: 'Contrast Therapy 90 minute', startUTC: '2026-12-27T10:45', ...more })
+  const club = (more: Row = {}) => ({ id: 'club', service: 'Contrast Therapy', start_time: '2026-12-27T10:45:00.000Z', end_time: '2026-12-27T11:45:00.000Z', status: 'open', in_use: false, ...more })
+
+  it('the three on Sunday 27 December share one public session of 90 minutes, with room for the five of them and no more', () => {
+    const plan = planned({ bookings: [ninety({ key: 'aaaa0001', people: '1' }), ninety({ key: 'aaaa0002', people: '2', email: 'b@example.com' }), ninety({ key: 'aaaa0003', people: '2', email: 'c@example.com' })] })
+    expect(plan.sessions).toEqual([expect.objectContaining({ service_type_id: PUBLIC.id, start_time: '2026-12-27T10:45:00.000Z', end_time: '2026-12-27T12:15:00.000Z', capacity: 5 })])
+    expect(plan.bookings.map((row: Row) => [row.session_id, row.end_time])).toEqual(Array(3).fill([plan.sessions[0].id, '2026-12-27T12:15:00.000Z']))
+    // (b@ and c@ aren't contacts in this fixture: those two notes are the contacts', not these bookings'.)
+    expect(whys(plan).filter((line) => line.startsWith('aaaa'))).toEqual(['aaaa0001 one_off_session_made', 'aaaa0001 paid_amount_not_known', 'aaaa0002 paid_amount_not_known', 'aaaa0003 paid_amount_not_known'])
+  })
+
+  it.each([
+    ['Sun 27 Dec 14:00', '2026-12-27T14:00', '2026-12-27T15:30:00.000Z'],
+    ['Mon 28 Dec 10:45', '2026-12-28T10:45', '2026-12-28T12:15:00.000Z'],
+  ])('the private hire on %s: its own 90 minutes, the whole session, the group size for staff to confirm', (_name, startUTC, end) => {
+    const plan = planned({ bookings: [ninety({ title: 'Private Session 90 minute', startUTC, people: '', pay: 'PAID', payOption: 'OFFLINE' })] })
+    expect(plan.sessions).toEqual([expect.objectContaining({ service_type_id: PRIVATE.id, end_time: end, capacity: 10 })])
+    expect(plan.bookings[0]).toMatchObject({ type: 'private', party_size: 1, paid_elsewhere: 'Paid on Wix' })
+    expect(whys(plan)).toContain('aaaa0001 group_size_to_confirm')
+  })
+
+  it('Sunday 3 January’s goes into the 60-minute session at 10:45, with what was paid on Wix for staff, or the word to look it up', () => {
+    const plan = planned({ bookings: [ninety({ startUTC: '2027-01-03T10:45', people: '2' })] }, { sessions: [session({ start_time: '2027-01-03T10:45:00.000Z', end_time: '2027-01-03T11:45:00.000Z' })] })
+    expect(plan.sessions).toEqual([])
+    expect(plan.bookings[0]).toMatchObject({ session_id: 'session-1', party_size: 2, end_time: '2027-01-03T11:45:00.000Z' })
+    expect(plan.notes.find((one: Row) => one['why'] === 'ninety_now_sixty')).toMatchObject({ id: 'aaaa0001', people: 2, 'paid on Wix': 'not in the file, so look it up on Wix' })
+    const paid = planned({ bookings: [ninety({ startUTC: '2027-01-03T10:45', people: '2', amount: '50' })] }, { sessions: [session({ start_time: '2027-01-03T10:45:00.000Z', end_time: '2027-01-03T11:45:00.000Z' })] })
+    expect(paid.notes.find((one: Row) => one['why'] === 'ninety_now_sixty')).toMatchObject({ 'paid on Wix': '£50.00' })
+  })
+
+  it.each([
+    ['another time', { startUTC: '2027-01-15T10:45' }],
+    ['the right time, the other kind', { title: 'Private Session 90 minute' }],
+    ['a title whose words don’t say which', { title: 'Sauna 90 minute' }],
+  ])('any other is left out, and listed: %s', (_name, more) => {
+    const plan = planned({ bookings: [ninety(more)] })
+    expect([plan.bookings, plan.sessions, whys(plan)]).toEqual([[], [], ['aaaa0001 ninety_minutes']])
+  })
+
+  it('the rehearsal’s own time counts only in the rehearsal', () => {
+    const rehearsal = ninety({ title: 'Private Session 90 minute', startUTC: '2027-01-16T10:00', people: '' })
+    expect(planned({ bookings: [rehearsal] }).bookings).toEqual([])
+    expect(planned({ bookings: [rehearsal], source: 'rehearsal' }).bookings).toHaveLength(1)
+  })
+
+  it('closes what it runs into that day, of any type, but never what has somebody on it, now or from this run', () => {
+    const daySessions = [
+      club({ id: 'public-1045' }),
+      club({ id: 'private-1045', service: 'Contrast Therapy - Private 60 min' }),
+      club({ id: 'public-1200', start_time: '2026-12-27T12:00:00.000Z', end_time: '2026-12-27T13:00:00.000Z' }),
+      club({ id: 'long-0930', service: 'Contrast Therapy - Private 120 min', start_time: '2026-12-27T09:30:00.000Z', end_time: '2026-12-27T11:30:00.000Z', in_use: true }),
+      club({ id: 'public-1215', start_time: '2026-12-27T12:15:00.000Z', end_time: '2026-12-27T13:15:00.000Z' }),
+      club({ id: 'blocked', start_time: '2026-12-27T11:00:00.000Z', end_time: '2026-12-27T12:00:00.000Z', status: 'blocked' }),
+    ]
+    // public-1045 is the same type at the same time: it becomes the 90-minute one. public-1200 gets a booking from this run.
+    const plan = planned(
+      { bookings: [ninety(), booking({ key: 'aaaa0002', email: 'b@example.com', startUTC: '2026-12-27T12:00' })] },
+      { daySessions, sessions: [session({ id: 'public-1045', start_time: '2026-12-27T10:45:00.000Z', end_time: '2026-12-27T11:45:00.000Z' }), session({ id: 'public-1200', start_time: '2026-12-27T12:00:00.000Z', end_time: '2026-12-27T13:00:00.000Z' })] }
+    )
+    expect(plan.lengthened).toEqual([{ session: expect.objectContaining({ id: 'public-1045', end_time: '2026-12-27T12:15:00.000Z', capacity: 1 }), was: { end_time: '2026-12-27T11:45:00.000Z', capacity: 6 } }])
+    expect(plan.closing).toEqual([{ id: 'private-1045', for_session: 'public-1045', reason: 'Wix 90-minute session, 10:45 to 12:15' }])
+    expect(whys(plan).filter((line) => /closed|left_open|lengthened/.test(line))).toEqual(['aaaa0001 session_lengthened', 'aaaa0001 session_closed', 'aaaa0001 left_open_has_a_booking', 'aaaa0001 left_open_has_a_booking'])
+  })
+
+  it('a club session of its type there with somebody on it: the 90-minute booking joins it, and staff are told', () => {
+    const plan = planned({ bookings: [ninety()] }, { sessions: [session({ start_time: '2026-12-27T10:45:00.000Z', end_time: '2026-12-27T11:45:00.000Z', total_booked: 2 })], daySessions: [club({ id: 'session-1', in_use: true })] })
+    expect([plan.sessions, plan.lengthened, plan.closing]).toEqual([[], [], []])
+    expect(plan.bookings[0]).toMatchObject({ session_id: 'session-1' })
+    expect(whys(plan)).toContain('aaaa0001 ninety_in_a_sixty')
+  })
+
+  it.each([
+    ['17:00', '17:30'],
+    ['18:15', '18:45'],
+  ])('Sunday 3 January’s %s is brought in at %s, and says from when', (from, to) => {
+    const plan = planned({ bookings: [booking({ startUTC: `2027-01-03T${from}`, title: 'Friday-Sunday Contrast Therapy 60 Minute' })] }, { sessions: [session({ start_time: `2027-01-03T${to}:00.000Z` })] })
+    expect(plan.bookings[0]).toMatchObject({ session_id: 'session-1', start_time: `2027-01-03T${to}:00.000Z`, moved_from: `2027-01-03T${from}` })
+    expect(plan.notes.find((one: Row) => one['why'] === 'moved_to_a_new_time')).toMatchObject({ from: `2027-01-03T${from}`, to: `2027-01-03T${to}` })
+    // Any other booking at a time we have no session for is still a one-off, as before, and never moved.
+    expect(planned({ bookings: [booking({ startUTC: '2027-01-10T17:00' })] }).bookings[0]).toMatchObject({ moved_from: null, start_time: '2027-01-10T17:00:00.000Z' })
   })
 })
 

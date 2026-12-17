@@ -438,3 +438,74 @@ describe('on: your sessions have moved', () => {
     })
   })
 })
+
+describe('W114: your booking has moved (a Wix booking brought in at a new time)', () => {
+  /** Mo's booking from Wix at 09:30 on 12 November, brought in on the 10:00 session, as the import writes it. */
+  const imported = async (more: Record<string, unknown> = {}): Promise<string> => {
+    const booking = await insert(db, 'bookings', { session_id: ID.session, customer_id: ID.member, party_size: 2, status: 'confirmed', price_paid: '0', paid_elsewhere: 'Paid on Wix', wix_booking_id: 'wix-moved', start_time: '2026-11-12 10:00:00+00', end_time: '2026-11-12 11:00:00+00', ...more })
+    const batch = await insert(db, 'import_batches', { source: 'rehearsal' })
+    await insert(db, 'import_rows', { batch_id: batch, kind: 'booking', wix_id: 'wix-moved', entity_id: booking, made: true, details: JSON.stringify({ movedFrom: '2026-11-12T09:30', to: ID.session }) })
+    return booking
+  }
+  const moved = async (): Promise<string[]> => {
+    const answer = await queueDueEmails(db)
+    expect(answer.failed).toEqual([])
+    return answer.keys.filter((key) => key.startsWith('booking_moved:'))
+  }
+
+  it('off: never written; on: written once, saying the new time, the old one, and the calendar entry at the new time', async () => {
+    await run('moved', false, async () => {
+      at('2026-11-10T09:00:00Z')
+      const booking = await imported()
+      const key = `booking_moved:${booking}:wix`
+      expect(await moved()).toEqual([])
+      expect(await db.query("SELECT count(*)::int AS n FROM email_outbox WHERE kind = 'booking_moved'")).toEqual([{ n: 0 }])
+      await turn(true)
+      expect(await moved()).toEqual([key])
+      for (const later of ['2026-11-10T09:05:00Z', '2026-11-11T09:00:00Z']) {
+        at(later)
+        expect(await moved(), later).toEqual([])
+      }
+      expect(await db.query("SELECT count(*)::int AS n FROM email_outbox WHERE kind = 'booking_moved'")).toEqual([{ n: 1 }])
+      const email = await emailOf(key)
+      keepEmail('wix-booking-moved', email)
+      expect(email.to).toBe('mo@example.com')
+      expect(email.subject).toBe('Your booking has moved')
+      expect(bodyOf(email)).toEqual([
+        'Hi Mo, your booking at the Paddock has moved to a new time.',
+        'Your new time:',
+        'Sauna',
+        '10:00 - Thursday 12 November - 60 min',
+        '2 people',
+        'It was:',
+        '09:30 - Thursday 12 November - 60 min',
+        `View your booking https://paddock.test/account/bookings/${booking}`,
+        SHARED_WORDS.help,
+      ])
+      const file = email.attachments.find((one) => one.contentType.startsWith('text/calendar'))?.content ?? ''
+      expect(String(file)).toContain('DTSTART:20261112T100000Z')
+    })
+  })
+
+  it.each([
+    ['cancelled since', { status: 'cancelled' }],
+    ['moved again since', {}],
+  ])('not for one %s', async (name, more: Record<string, unknown>) => {
+    await run(`moved-not-${name}`, true, async () => {
+      at('2026-11-10T09:00:00Z')
+      if (!('status' in more)) {
+        const other = await insert(db, 'sessions', { service_type_id: ID.serviceType, start_time: '2026-11-13 10:00:00+00', end_time: '2026-11-13 11:00:00+00', type: 'public', capacity: 10, band_id: ID.band })
+        await imported({ session_id: other, start_time: '2026-11-13 10:00:00+00', end_time: '2026-11-13 11:00:00+00' })
+      } else await imported(more)
+      expect(await moved()).toEqual([])
+    })
+  })
+
+  it('not once it has started', async () => {
+    await run('moved-started', true, async () => {
+      at('2026-11-12T10:30:00Z')
+      await imported()
+      expect(await moved()).toEqual([])
+    })
+  })
+})

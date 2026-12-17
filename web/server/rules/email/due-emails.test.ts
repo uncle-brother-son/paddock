@@ -174,10 +174,11 @@ const sceneOf = (kind: string) => SCENES[kind] as NonNullable<(typeof SCENES)[st
 
 describe('every scheduled customer email', () => {
   // W105 (item 1, WQ317): a guest's waiver reminder isn't one of these: it is the guest's one reminder (reminders.test.ts).
-  // W110: nor are the three to people who came from Wix, behind a switch of their own (wix-emails.test.ts).
+  // W110: nor are the three to people who came from Wix, behind a switch of their own (wix-emails.test.ts); W114: nor the
+  // moved email to one whose Wix booking was brought in at a new time, behind the same switch.
   it('has a scene here', () => {
     const theirs = WIX_EMAILS.map((email) => email.kind)
-    expect(theirs).toEqual(['wix_membership', 'wix_card_reminder', 'wix_pass'])
+    expect(theirs).toEqual(['wix_membership', 'wix_card_reminder', 'wix_pass', 'booking_moved'])
     expect(DUE_EMAILS.map((email) => email.kind).sort()).toEqual([...KINDS, ...theirs].sort())
   })
 
