@@ -2,7 +2,7 @@
 
 Brings the Wix customers, monthly plans, packages, future bookings and gift cards into our database. It sends no emails, tells Klaviyo and analytics nothing, and never touches Stripe.
 
-Run it from the paddock repo. Migration 055 must be applied before a real run; a dry run works without it.
+Run it from the paddock repo. Migration 055 must be applied before a real run; a dry run works without it. Migration 057 (the timetable from 20 December) goes before the real run too: the import finds its sessions by 057's times.
 
 | What | Command |
 |---|---|
@@ -45,6 +45,14 @@ These files hold real customer data. They stay outside both git repos.
 - If the club has a session of that type at that start with nobody on it, it becomes the 90-minute one, and the undo gives it its hour back. If somebody is on it, the booking joins them and the report says so.
 - Every other open session the 90-minute one runs into that day is closed, of any type and length (`Wix 90-minute session, HH:MM to HH:MM`). One with somebody on it, now or from the same run, is left open and listed. The undo reopens only the ones still closed for that reason.
 - `MOVES` in `plan.mjs`: the 60-minute bookings at a time the new timetable doesn't have, moved with the client's yes (3 January 17:00 to 17:30, and 18:15 to 18:45). Each is brought in at its new time. The Worker sends it the usual "Your booking has moved" email, once, when `wix_emails` is turned on, never before. Any other booking at a time with no session is a one-off, as before, listed for staff.
+
+## The eight special days (W114b)
+
+20, 21, 25, 26, 27, 28 and 31 December and 1 January copy Wix exactly (migration 057, WQ396): public sessions at Wix's public times, Private 60 min only at Wix's free private times, and no Private 120 min. There is one sauna, so the two never overlap.
+
+- What was already booked on Wix those days (the privates, the 90-minute sessions, the Winter Solstice and Women's Only specials) comes in as one-off sessions, as any booking at a time with no session does. 057 leaves those times empty, so they run into nothing.
+- A private booked on Wix at one of the free private times joins 057's Private 60 min session there (a booking joins the session of its type at its start), so no one-off is made for it.
+- The Winter Solstice special (21 December 15:45) is sold on Wix as two hours, and comes in as a 60-minute public session (15:45 to 16:45). 057 has nothing from 16:45 to 18:00 that day, so nothing is sold into the second hour.
 
 ## The rehearsal set
 
