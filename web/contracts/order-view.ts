@@ -215,10 +215,11 @@ export const orderViewPassSchema = z.strictObject({
 /**
  * W92b: a membership line that sold no membership of its own. `payment_date_change`: what moving a membership's
  * payment date cost (staff's Change payment date, W41), with the new date. `membership`: a membership sold at the
- * Paddock whose membership isn't on the account (older sales, before each membership named its line).
+ * Paddock whose membership isn't on the account (older sales, before each membership named its line). `plan_change`
+ * (W96): the difference for moving to a dearer plan, which `name` is.
  */
 export const orderViewMembershipChargeSchema = z.strictObject({
-  kind: z.enum(['membership', 'payment_date_change']),
+  kind: z.enum(['membership', 'payment_date_change', 'plan_change']),
   /** The plan's name ("Foal - Core"); null when the line names no plan. */
   name: z.string().nullable(),
   price: money,

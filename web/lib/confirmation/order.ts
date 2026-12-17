@@ -184,7 +184,7 @@ export function confirmationSections(order: OrderView, signedIn: boolean, forAcc
       title: c.name ?? COPY.membership,
       tag: c.refunded ? COPY.refunded : COPY.paid,
       meta: null,
-      rows: [{ key: 'charge', label: c.kind === 'payment_date_change' ? COPY.paymentDateChange : COPY.membership, status: null, value: pounds(c.price) }],
+      rows: [{ key: 'charge', label: c.kind === 'payment_date_change' ? COPY.paymentDateChange : c.kind === 'plan_change' ? COPY.changeOfPlan : COPY.membership, status: null, value: pounds(c.price) }],
       lines: c.kind === 'payment_date_change' && c.newPaymentDate ? [{ text: COPY.newPaymentDate(yearDayLine(c.newPaymentDate)), muted: true }] : [],
     })
   )

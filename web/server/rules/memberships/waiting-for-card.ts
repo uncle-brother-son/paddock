@@ -51,6 +51,7 @@ import { NoTimeLeft, sendOptions, type StripeTiming } from '@/server/stripe/dead
 import { readStripeFailure } from '@/server/stripe/outcome'
 import type { StepBy } from './left'
 import { londonDateOfSeconds, londonNoonSeconds } from './payment-date'
+import { SCHEDULED_JOIN } from './renews-on-sql'
 import { CARD_BEING_SET_UP_SQL, FIRST_PAYMENT_ACTION, NO_CARD_ACTION, NO_CARD_DAYS, NO_CARD_SINCE_SQL, OPEN_SQL, RECORDS, RENEWAL_MOMENT, STILL_OPEN, WAITING_SQL } from './waiting-sql'
 
 export const NO_CARD_ENDED_ACTION = 'membership.ended_no_card'
@@ -99,14 +100,16 @@ interface WaitingRow {
   open: boolean
 }
 
+/** W96: a change of plan waiting for this first payment (monthly to yearly) is what it takes: the subscription is made on it. */
 const WAITING_ROWS_SQL = `
-SELECT m.id, m.customer_id, m.plan_id, p.name AS plan_name, m.billing_frequency, m.next_renewal_date::text AS renewal,
-       CASE WHEN m.billing_frequency = 'yearly' THEN p.stripe_price_id_yearly ELSE p.stripe_price_id END AS price_id,
-       (CASE WHEN m.billing_frequency = 'yearly' THEN p.price_yearly ELSE p.price_monthly END)::numeric(10,2)::text AS amount,
+SELECT m.id, m.customer_id, p.id AS plan_id, p.name AS plan_name, COALESCE(s.to_billing, m.billing_frequency) AS billing_frequency, m.next_renewal_date::text AS renewal,
+       CASE WHEN COALESCE(s.to_billing, m.billing_frequency) = 'yearly' THEN p.stripe_price_id_yearly ELSE p.stripe_price_id END AS price_id,
+       (CASE WHEN COALESCE(s.to_billing, m.billing_frequency) = 'yearly' THEN p.price_yearly ELSE p.price_monthly END)::numeric(10,2)::text AS amount,
        c.stripe_customer_id, c.saved_payment_method_id, now() >= ${RENEWAL_MOMENT('m')} AS passed, ${OPEN_SQL('m')} AS open
   FROM customer_memberships m
   JOIN customers c ON c.id = m.customer_id
-  JOIN membership_plans p ON p.id = m.plan_id
+  ${SCHEDULED_JOIN('m', 's')}
+  JOIN membership_plans p ON p.id = COALESCE(s.to_plan_id, m.plan_id)
  WHERE m.customer_id = $1::uuid AND ($2::uuid IS NULL OR m.id = $2::uuid) AND ${WAITING_SQL('m')} AND m.next_renewal_date IS NOT NULL
  ORDER BY m.id`
 const LOCK_WAITING_SQL = `SELECT m.id FROM customer_memberships m WHERE m.customer_id = $1::uuid AND m.wix_order_id IS NOT NULL ORDER BY m.id FOR NO KEY UPDATE`

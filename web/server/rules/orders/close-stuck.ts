@@ -118,6 +118,7 @@ import { sortPlanStep } from '@/server/rules/catalog/plan-stripe'
 import { sortSanityDelete } from '@/server/rules/catalog/sanity-sync'
 import { INVOICE_PAID_AFTER_END_ENTITY, markInvoiceOwed, markInvoiceRefunded, readInvoicePaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
 import { closePaymentDateChange, PAYMENT_DATE_RECONCILE_ENTITY } from '@/server/rules/memberships/payment-date'
+import { closePlanChange, PLAN_CHANGE_RECONCILE_ENTITY } from '@/server/rules/memberships/plan-change'
 import { markRetryOwed, markRetryRefunded, PAID_AFTER_END_CLOSE_KIND, PAID_AFTER_END_OWED_KIND, PAYMENT_RETRY_RECONCILE_ENTITY } from '@/server/rules/memberships/retry-payment'
 
 export const CLOSE_ACTION = 'order.close'
@@ -1108,6 +1109,19 @@ export async function closeStuckItem(db: Db, input: CloseStuckInput, options: Cl
       details: { kind: 'held_payment_date', why, ...found },
     }))
     return answer('held_payment_date', input.orderId, closed.closed ? { closed: true, message: closed.message } : { closed: false, reason: closed.reason, message: closed.message })
+  }
+  // W96: a member's change of plan the automatic check left for a person, the same way. `orderId` is the change's id.
+  if (input.kind === 'held_plan_change') {
+    const closed = await closePlanChange(db, input.orderId, why, { actor: options.actor, requestId: options.requestId }, PROCESSING_MINUTES, (found) => ({
+      actorType: options.actor.type,
+      actorId: options.actor.id,
+      action: CLOSE_ACTION,
+      entityType: PLAN_CHANGE_RECONCILE_ENTITY,
+      entityId: input.orderId,
+      requestId: options.requestId,
+      details: { kind: 'held_plan_change', why, ...found },
+    }))
+    return answer('held_plan_change', input.orderId, closed.closed ? { closed: true, message: closed.message } : { closed: false, reason: closed.reason, message: closed.message })
   }
   // W47r-a (W47r review S1): a retry's payment taken after the subscription had ended, refunded in Stripe by a person.
   // Its refunds are read in Stripe first; nothing is sent. `orderId` is the retry's id.

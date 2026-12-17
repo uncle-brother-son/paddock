@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { BUILT_BENEATH, isBuiltAddress, NOT_BUILT_ADDRESSES } from './not-built'
-import { RESERVED_PRODUCT_SLUGS, RESERVED_SLUGS } from './reserved-slugs'
+import { OWN_ROUTES, RESERVED_PRODUCT_SLUGS } from './reserved-slugs'
 
 // Level 3, 25 Nov 2026: no background request to a page that isn't built. Loading /shop asked for /book, /account
 // and /shop/gift-card ahead of any press, each more than once, and none of them existed yet. W76: /shop/gift-card
@@ -15,8 +15,8 @@ const hasFolder = (address: string) => existsSync(inApp(address))
 /** W75: an address whose pages beneath it are built has a folder for them, and is built itself only once it has a page of its own. */
 const isBuilt = (address: string) => (BUILT_BENEATH.includes(address) ? existsSync(inApp(address, 'page.tsx')) : hasFolder(address))
 
-/** Every address the site keeps for itself: the reserved words, and under /shop the words no product can use. */
-const OWN_ADDRESSES = [...RESERVED_SLUGS.map((slug) => `/${slug}`), ...RESERVED_PRODUCT_SLUGS.map((slug) => `/shop/${slug}`)]
+/** Every address the site has a page at: its own routes, and under /shop the words no product can use. (The old site's, W96, have none.) */
+const OWN_ADDRESSES = [...OWN_ROUTES.map((slug) => `/${slug}`), ...RESERVED_PRODUCT_SLUGS.map((slug) => `/shop/${slug}`)]
 
 describe('the list of pages not built yet', () => {
   it.each(OWN_ADDRESSES)('%s is on it exactly while app/ has no folder for it', (address) => {

@@ -7,6 +7,7 @@ import { fixtures } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { DOWN_053, DOWN_053_STATEMENTS, SQL_053 } from './migration-053'
 import { DOWN_055 } from './migration-055'
+import { DOWN_056 } from './migration-056'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W104: migration 053 lets the email outbox hold W104's eighteen kinds (052's twenty-nine to forty-seven), makes the
@@ -84,8 +85,9 @@ describe('migration 053 (brief W104): the rest of the emails', () => {
   beforeAll(async () => {
     pg = await startRealPostgres()
     db = pg.connect()
-    // W110: 055's three kinds are the last in the check, and its switch is in 053's table. Taken out first, by its own
-    // Down, so this file holds 053 as it was applied.
+    // W110: 055's three kinds and W96's three (056) are the last in the check, and 055's switch is in 053's table. Taken out
+    // first, the latest first, each by its own Down, so this file holds 053 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_056))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_055))
     // Live's roles, and its default rights for a table postgres makes in public (read on 16 Dec 2026): the Worker's role may
     // change and delete, service_role may do anything. 053's own REVOKEs must hold against them.
@@ -125,6 +127,7 @@ describe('migration 053 (brief W104): the rest of the emails', () => {
     expect(EMAIL_KINDS.slice(0, 47)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_056))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_055))
       const saved = await catalog(fresh)
       expect(saved.constraints.find((one) => one.name === KIND_CHECK)?.definition).toBe(NEW_DEFINITION)

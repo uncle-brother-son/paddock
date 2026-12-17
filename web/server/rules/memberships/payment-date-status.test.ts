@@ -29,6 +29,9 @@ const normal = (sql: string): string => sql.replace(/\s+/g, ' ').trim()
 /** The old rule's 15-minute expiry on a pending change: the one clause W41 takes out. */
 const EXPIRY = " AND pdc_p.created_at > now() - interval '15 minutes'"
 
+/** W96's own column, after the old ones: a change of plan being paid for, or scheduled. */
+const PLAN_CHANGE_COLUMN = ", (SELECT min(pdc_c.status) FROM membership_plan_changes pdc_c WHERE pdc_c.membership_id = cm.id AND pdc_c.status IN ('charging', 'scheduled')) AS pdc_plan_change"
+
 const ALLOWED: PaymentDateFacts = {
   billing_frequency: 'monthly',
   subscription_status: 'active',
@@ -50,9 +53,9 @@ describe("the payment date button's refusal on the profile (brief W39 item 2)", 
     let compared = 0
     for (const { from, columns, join } of oldSql()) {
       const old = normal(columns)
-      // The old SQL with its 15-minute expiry taken out, and nothing else changed.
+      // The old SQL with its 15-minute expiry taken out, W96's column added at its end, and nothing else changed.
       expect(old.split(EXPIRY), from).toHaveLength(2)
-      expect(normal(PAYMENT_DATE_FACTS_COLUMNS_SQL), from).toBe(old.replace(EXPIRY, ''))
+      expect(normal(PAYMENT_DATE_FACTS_COLUMNS_SQL), from).toBe(old.replace(EXPIRY, '') + PLAN_CHANGE_COLUMN)
       expect(PAYMENT_DATE_FACTS_COLUMNS_SQL).not.toContain('15 minutes')
       expect(normal(PAYMENT_DATE_FACTS_JOIN_SQL), from).toBe(normal(join))
       compared += 1
@@ -75,6 +78,7 @@ describe("the payment date button's refusal on the profile (brief W39 item 2)", 
       pdc_last_done_new_date: '2026-12-20',
       pdc_last_done_on: '2026-11-01',
       pdc_pending: true,
+      pdc_plan_change: 'charging',
     }
     const steps: Array<[Partial<PaymentDateFacts>, string]> = [
       [{}, "Yearly memberships renew once a year, so the payment date can't be changed"],
@@ -88,7 +92,9 @@ describe("the payment date button's refusal on the profile (brief W39 item 2)", 
       [{ pdc_has_saved_card: true }, 'Changed on 1 Nov 2026. It can be changed again from 20 Dec 2026.'],
       [{ pdc_last_done_on: null }, 'It can be changed again from 20 Dec 2026.'],
       [{ pdc_last_done_new_date: '2026-12-09' }, 'A payment date change is already in progress for this membership'],
-      [{ pdc_pending: false }, ''],
+      [{ pdc_pending: false }, 'A change of plan is being paid for on this membership'],
+      [{ pdc_plan_change: 'scheduled' }, 'A change of plan is scheduled for this membership. Undo it first'],
+      [{ pdc_plan_change: null }, ''],
     ]
     let facts = everything
     for (const [change, words] of steps) {

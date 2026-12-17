@@ -6,8 +6,8 @@ import { z } from 'zod'
 //   GET /api/v1/customer/membership-payments            every payment for their memberships, newest first (a read)
 //   GET /api/v1/customer/membership-payments/:number    one payment Stripe took for a membership: its receipt (a read)
 //
-// Where each payment is: the first one and a payment date change were taken by an order (the order's own receipt has
-// them); a renewal, a renewal paid later by a retry, and a plan change were taken by Stripe on the membership's
+// Where each payment is: the first one, a payment date change and (W96) a change of plan were taken by an order (the
+// order's own receipt has them); a renewal, one paid later by a retry too, was taken by Stripe on the membership's
 // subscription, and only Stripe holds them (nothing here writes them down: the W94a report says why no table), so both
 // reads ask Stripe and write nothing. A failed attempt is no payment and is never listed.
 //
@@ -26,8 +26,9 @@ const paymentCardSchema = z.strictObject({ brand: z.string().nullable(), last4: 
 
 /**
  * What a payment was for: the membership's first payment; a renewal (also one that failed and was paid later, by Stripe's
- * own retry or the customer's or the club's press); a plan change Stripe charged for; a change of the payment date
- * (charged by an order, at the Paddock); `other`, anything else Stripe took for the subscription.
+ * own retry or the customer's or the club's press); a change of plan (the difference, charged by an order; or one made in
+ * Stripe itself, which charged for it); a change of the payment date (charged by an order, at the Paddock); `other`,
+ * anything else Stripe took for the subscription.
  */
 export const MEMBERSHIP_PAYMENT_KINDS = ['first', 'renewal', 'plan_change', 'payment_date_change', 'other'] as const
 

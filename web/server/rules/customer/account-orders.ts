@@ -23,6 +23,7 @@
 import 'server-only'
 import type { CustomerOrder, CustomerOrdersOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
+import { SOLD_BILLING_SQL } from '@/server/rules/memberships/renews-on-sql'
 import {
   GIFT_CARD_FULFILLED_SQL,
   ORDER_GIFT_CARDS_TAKEN_SQL,
@@ -126,7 +127,8 @@ interface OrderRow {
  * What each order bought, one line each, in the order page's order. A session booking is the order's that made it
  * (its first booking line): there it is the booking and its people; a later order with a booking line for it paid
  * towards it; an order that only added add-ons to it lists them. An event booking counts every place it bought. A
- * gift card is its value (never its code, L12).
+ * gift card is its value (never its code, L12). W96: a membership is the plan and billing the order sold, whatever it has
+ * changed to since.
  */
 const ORDER_ITEMS_SQL = `
 WITH bookings_of AS (
@@ -140,14 +142,15 @@ WITH bookings_of AS (
 SELECT i.order_id, i.kind, i.name, i.count, i.amount, i.billing
   FROM (
     SELECT l.order_id, 1 AS section, l.created_at AS at, l.id::text AS tie, NULL::timestamptz AS sub_at, 'membership' AS kind, mp.name,
-           1 AS count, NULL::text AS amount, m.billing_frequency AS billing
+           1 AS count, NULL::text AS amount, ${SOLD_BILLING_SQL('m')} AS billing
       FROM order_line_items l
       JOIN customer_memberships m ON m.order_line_item_id = l.id
-      JOIN membership_plans mp ON mp.id = m.plan_id
+      JOIN membership_plans mp ON mp.id = COALESCE(l.membership_plan_id, m.plan_id)
      WHERE l.order_id = ANY($1::uuid[]) AND l.item_type = 'membership'
     UNION ALL
     SELECT l.order_id, 1, l.created_at, l.id::text, NULL,
-           CASE WHEN EXISTS (SELECT 1 FROM membership_payment_date_changes d WHERE d.order_id = l.order_id) THEN 'payment_date_change' ELSE 'membership' END,
+           CASE WHEN EXISTS (SELECT 1 FROM membership_payment_date_changes d WHERE d.order_id = l.order_id) THEN 'payment_date_change'
+                WHEN EXISTS (SELECT 1 FROM membership_plan_changes pc WHERE pc.order_id = l.order_id) THEN 'plan_change' ELSE 'membership' END,
            COALESCE(mp.name, ''), 1, NULL, NULL
       FROM order_line_items l
       LEFT JOIN membership_plans mp ON mp.id = l.membership_plan_id

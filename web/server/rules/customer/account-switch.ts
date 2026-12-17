@@ -34,8 +34,13 @@
 // the press) are off unless ORDER_SWITCH names `customer_close`, and nothing else (a close changes no membership: WQ253).
 // Off, each answers ACCOUNT_PATH_OFF from its gate in the same way. The schedule finishes accounts already closed without
 // asking.
+//
+// W96: a customer's own change of plan (its quote and undo too) is off unless ORDER_SWITCH names `customer_memberships` and
+// `member_plan_changes` (the desk's kind for the same rule). Off, each answers ACCOUNT_PATH_OFF from its gate in the same way, and
+// the Membership page offers no Change plan. A charge already held is still settled.
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
+import { checkoutAllowed } from '@/server/http/rate-limit'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
 import { BOOKING_PAYMENT_WORDS, bookingPaymentRefusal } from './booking-payment-words'
@@ -44,6 +49,7 @@ import { ACCOUNT_CLOSE_WORDS, closeRefusal } from './close-words'
 import { CUSTOMER_EMAIL_WORDS, emailRefusal } from './email-words'
 import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
 import { CUSTOMER_PAYMENT_WORDS, paymentRefusal } from './payment-words'
+import { CUSTOMER_PLAN_CHANGE_WORDS, customerPlanChangeRefusal } from './plan-change-words'
 
 /** ACCOUNT_PATH_OFF when `customer_details` is off, else null. */
 export function customerDetailsPathOff(switchValue: string | undefined | null): ApiError | null {
@@ -72,6 +78,29 @@ export function customerMembershipsPathOff(switchValue: string | undefined | nul
 export async function customerMembershipsGate(): Promise<void> {
   const off = customerMembershipsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off
+}
+
+/** W96: the kinds a customer's own change of plan needs: their membership presses', and the desk's for the same rule. */
+export const CUSTOMER_PLAN_CHANGE_KINDS = ['customer_memberships', 'member_plan_changes'] as const
+
+/** ACCOUNT_PATH_OFF when either is off (`kinds`: the ones off, in that order), else null. */
+export function customerPlanChangesPathOff(switchValue: string | undefined | null): ApiError | null {
+  const on = kindsOn(switchValue)
+  const off = CUSTOMER_PLAN_CHANGE_KINDS.filter((kind) => !on.has(kind))
+  if (off.length === 0) return null
+  return customerPlanChangeRefusal('ACCOUNT_PATH_OFF', 'switched_off', { message: CUSTOMER_PLAN_CHANGE_WORDS.switchedOff, kinds: off })
+}
+
+/** W96: the quote's gate, as `customerDetailsGate`. */
+export async function customerPlanChangesGate(): Promise<void> {
+  const off = customerPlanChangesPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W96: the press's and the undo's: the switch first, then the press counted. */
+export async function customerPlanChangePressGate(request: Request): Promise<void> {
+  await customerPlanChangesGate()
+  if (!(await checkoutAllowed(request, 'plan_change'))) throw customerPlanChangeRefusal('RATE_LIMITED', 'too_many_tries', { message: CUSTOMER_PLAN_CHANGE_WORDS.tooManyTries })
 }
 
 /** W92h: the kinds the website's card presses need: their own, and the desk's for the same rule and card steps. */

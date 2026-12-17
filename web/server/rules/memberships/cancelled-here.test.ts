@@ -658,7 +658,8 @@ describe('item 3: Mark as owed, the second close of a paid-after-end line', () =
     // W57, a named difference: `plan_step` (a plan's Stripe step marked sorted) comes after it, last.
     // W66a, a named difference: `frequency_mismatch` (Q62) comes after that, last.
     // W70a, a named difference: `sanity_delete` (the W70 audit's L2) comes after that, last.
-    expect(stuckCloseKindSchema.options.slice(-4)).toEqual(['paid_after_end_owed', 'plan_step', 'frequency_mismatch', 'sanity_delete'])
+    // W96, a named difference: `held_plan_change` (a member's change of plan on hold) comes after that, last.
+    expect(stuckCloseKindSchema.options.slice(-5)).toEqual(['paid_after_end_owed', 'plan_step', 'frequency_mismatch', 'sanity_delete', 'held_plan_change'])
     expect([...INVOICE_LINE_CLOSING_STATES]).toEqual(['refunded', 'owed'])
   })
 

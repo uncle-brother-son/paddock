@@ -41,6 +41,8 @@ import { audit, type AuditEntry } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, type Db, type Queryable, type Tx } from '@/server/db'
 import { stripeIdempotencyKey } from '@/server/http/idempotency'
 import { CHECK_AFTER_MINUTES, leaveStepReplacing, membershipHasEnded, newestOf, openSteps, recordStepDone, ENDED_HERE_DETAIL, trySendStep, type LeftStep, type StepBy } from '@/server/rules/memberships/left'
+import { renewalMoment } from '@/server/rules/memberships/plan-change-scheduled'
+import { SCHEDULED_JOIN } from '@/server/rules/memberships/renews-on-sql'
 import { PROCESSING_MINUTES } from '@/server/rules/orders/pending-order'
 import type { StripeClient } from '@/server/stripe/client'
 import { NoTimeLeft, sendOptions, type StripeTiming } from '@/server/stripe/deadline'
@@ -526,24 +528,39 @@ export async function checkProduct(db: Db, stripe: StripeClient, due: ProductChe
 const LOCK_PLAN_SQL = 'SELECT id FROM membership_plans WHERE id = $1::uuid FOR NO KEY UPDATE'
 const CHANGE_CLOSED_SQL = `SELECT 1 FROM audit_log WHERE action = '${PLAN_CHANGE_ACTION}' AND entity_type = '${PLAN_ENTITY}' AND entity_id = $1 AND details->>'changeId' = $2 AND details->>'state' IN ('done', 'failed') LIMIT 1`
 
+/** A live member (`cm`), and (`s` its change of plan waiting for the renewal, W96) the plan and the frequency they renew on. */
+const LIVE_MEMBER_SQL = `cm.stripe_subscription_id IS NOT NULL AND cm.subscription_status IN (${LIVE_STATUSES.map((status) => `'${status}'`).join(', ')})`
+const RENEWS_ON_SQL = 'COALESCE(s.to_plan_id, cm.plan_id)'
+/** A membership with no frequency recorded renews monthly, as the legacy route had it. */
+const RENEWS_EVERY_SQL = "COALESCE(s.to_billing, cm.billing_frequency, 'monthly')"
+/** `cm` renews on the plan `plan` at `frequency`, as the price change counts and moves them: a part of a query on `customer_memberships cm`. */
+export const MEMBERS_RENEWING_SQL = (plan: string, frequency: Frequency): string =>
+  `(SELECT count(*)::int FROM customer_memberships cm ${SCHEDULED_JOIN('cm', 's')} WHERE ${RENEWS_ON_SQL} = ${plan} AND ${LIVE_MEMBER_SQL} AND ${RENEWS_EVERY_SQL} = '${frequency}')`
+
 /**
- * The live memberships on the plan whose price changes, locked in id order (after the plan's lock: LOCK_ORDER's
- * admin_row, then membership). A membership with no frequency recorded renews monthly, as the legacy route had it.
+ * Every live member the plan's price could be for, on it now or going to it, locked in id order (after the plan's lock:
+ * LOCK_ORDER's admin_row, then membership). W96: locked first and read after, in a statement of its own, so a change of plan
+ * made, undone or dropped while this waited is seen.
  */
-const LIVE_ON_PLAN_SQL = `
-SELECT id::text AS id, stripe_subscription_id, COALESCE(billing_frequency, 'monthly') AS frequency
-FROM customer_memberships
-WHERE plan_id = $1::uuid AND stripe_subscription_id IS NOT NULL
-  AND subscription_status IN (${LIVE_STATUSES.map((status) => `'${status}'`).join(', ')})
-  AND COALESCE(billing_frequency, 'monthly') = ANY($2::text[])
-ORDER BY id
+const LOCK_LIVE_ON_PLAN_SQL = `
+SELECT cm.id FROM customer_memberships cm
+WHERE ${LIVE_MEMBER_SQL}
+  AND (cm.plan_id = $1::uuid OR EXISTS (SELECT 1 FROM membership_plan_changes s WHERE s.membership_id = cm.id AND s.status = 'scheduled' AND s.to_plan_id = $1::uuid))
+ORDER BY cm.id
 FOR NO KEY UPDATE`
 
-/** How many live members are on each frequency of the plan (what Q53's words count). */
+/** The live memberships that renew on the plan whose price changes, at a changed frequency. `crosses`: from monthly to yearly, then. */
+const LIVE_ON_PLAN_SQL = `
+SELECT cm.id::text AS id, cm.stripe_subscription_id, ${RENEWS_EVERY_SQL} AS frequency, COALESCE(s.to_billing <> s.from_billing, false) AS crosses, cm.next_renewal_date::text AS next_renewal
+FROM customer_memberships cm ${SCHEDULED_JOIN('cm', 's')}
+WHERE ${RENEWS_ON_SQL} = $1::uuid AND ${LIVE_MEMBER_SQL} AND ${RENEWS_EVERY_SQL} = ANY($2::text[])
+ORDER BY cm.id`
+
+/** How many live members renew at each frequency of the plan (what Q53's words count). */
 const LIVE_COUNTS_SQL = `
-SELECT COALESCE(billing_frequency, 'monthly') AS frequency, count(*)::int AS members
-FROM customer_memberships
-WHERE plan_id = $1::uuid AND stripe_subscription_id IS NOT NULL AND subscription_status IN (${LIVE_STATUSES.map((status) => `'${status}'`).join(', ')})
+SELECT ${RENEWS_EVERY_SQL} AS frequency, count(*)::int AS members
+FROM customer_memberships cm ${SCHEDULED_JOIN('cm', 's')}
+WHERE ${RENEWS_ON_SQL} = $1::uuid AND ${LIVE_MEMBER_SQL}
 GROUP BY 1`
 
 /** The plan's newest change that is done (its id), for a move left after D2 by an order's T2. Null when none. */
@@ -582,7 +599,8 @@ export async function applyPriceChange(db: Db, change: PriceChange, made: Made, 
     await tx.query(LOCK_PLAN_SQL, [change.planId])
     if ((await tx.query(CHANGE_CLOSED_SQL, [change.planId, change.changeId])).length > 0) return null
     const changed = FREQUENCIES.filter((frequency) => change.prices[frequency] !== undefined)
-    const live = await tx.query<{ id: string; stripe_subscription_id: string; frequency: Frequency }>(LIVE_ON_PLAN_SQL, [change.planId, changed])
+    await tx.query(LOCK_LIVE_ON_PLAN_SQL, [change.planId])
+    const live = await tx.query<{ id: string; stripe_subscription_id: string; frequency: Frequency; crosses: boolean; next_renewal: string | null }>(LIVE_ON_PLAN_SQL, [change.planId, changed])
     const sets: string[] = []
     const values: unknown[] = []
     for (const frequency of changed) {
@@ -606,7 +624,9 @@ export async function applyPriceChange(db: Db, change: PriceChange, made: Made, 
     for (const membership of live) {
       const to = made.priceIds[membership.frequency] as string
       // W57a (W57 review S1): with the interval of the member's frequency, so the send never moves them across intervals.
-      const left = await leaveStepReplacing(tx, { membershipId: membership.id, subscriptionId: membership.stripe_subscription_id, kind: 'price', want: { price: to, interval: INTERVAL[membership.frequency] } }, by, { planId: change.planId, changeId: change.changeId }, true, open)
+      // W96: but for one going yearly at its renewal, whose step says so, with the renewal's moment (left.ts).
+      const crossing = membership.crosses && membership.next_renewal ? { from: 'month' as const, trialEnd: await renewalMoment(tx, membership.id, membership.stripe_subscription_id, membership.next_renewal) } : {}
+      const left = await leaveStepReplacing(tx, { membershipId: membership.id, subscriptionId: membership.stripe_subscription_id, kind: 'price', want: { price: to, interval: INTERVAL[membership.frequency], ...crossing } }, by, { planId: change.planId, changeId: change.changeId }, true, open)
       moveSteps.push(left.step)
       moved.push({
         actorType: by.actor.type,

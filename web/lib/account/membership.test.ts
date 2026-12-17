@@ -45,8 +45,8 @@ import { MEMBERSHIP_PRESSES, type MembershipPresses } from './presses'
  * Every press off (W92c's day: none built). W92g builds Cancel membership and Keep my membership, W92h Update card
  * (MEMBERSHIP_PRESSES).
  */
-const OFF: MembershipPresses = { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false }
-const ON: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
+const OFF: MembershipPresses = { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false, changePlan: false }
+const ON: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true, changePlan: true }
 
 /** A card as words, in the order the page draws them. */
 const wordsOf = (card: MembershipCardView) => ({
@@ -398,7 +398,7 @@ describe('the page', () => {
   })
 
   it('no press is offered until it is built: W92h’s Update card (on every card still running), W92g’s Cancel membership (on an active card) and Keep my membership (on a cancelling one); W92i’s pay now has no button of its own (Update card’s popup pays)', () => {
-    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: true })
+    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: true, changePlan: true })
     const kinds = (memberships: CustomerMembership[], presses: MembershipPresses) => memberships.map((membership) => membershipCard(membership, presses).actions.map((action) => action.kind))
     // ACTIVE, HERD_ACTIVE, PAYMENT_FAILED, HERD_PAYMENT_FAILED, CANCELLING, HERD_CANCELLING, ENDED.
     expect(kinds(EVERY_STATE.memberships, MEMBERSHIP_PRESSES)).toEqual([['update_card', 'cancel'], ['update_card', 'cancel'], ['update_card'], ['update_card'], ['update_card', 'keep'], ['update_card', 'keep'], []])

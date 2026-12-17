@@ -141,7 +141,7 @@ export async function quoteCustomerMembershipCancel(db: Db, membershipId: string
   try {
     const cancellable = await checkCancel(db, checkFound('cancel', facts, customerActor(customer)))
     const figures = figuresOf(cancellable, endOf(cancellable, await stripeSeenFor(cancellable, reading.stripe, reading.startedAt)))
-    return { membershipId, canCancel: true, billing: billingOf(cancellable), endsOn: figures.endsOn, paymentsLeft: figures.paymentsLeft, minimumTerm: minimumTermOf(cancellable), blocked: null }
+    return { membershipId, canCancel: true, billing: billingOf(cancellable), endsOn: figures.endsOn, paymentsLeft: figures.paymentsLeft, minimumTerm: minimumTermOf(cancellable), ...(figures.endsOn <= cancellable.today ? { endsToday: true as const } : {}), ...(cancellable.plan_scheduled ? { dropsPlanChange: true as const } : {}), blocked: null }
   } catch (err) {
     // Not theirs, not there, or held by an unpaid checkout: refused, in the same words for all three.
     if (!facts || !(err instanceof ApiError) || err.code === 'NOT_FOUND') throw forCustomer(err, 'cancel')

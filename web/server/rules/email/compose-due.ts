@@ -4,6 +4,7 @@
 //
 // Every one is ended with nothing sent when it is no longer so: the account closed, the membership ended, the date moved,
 // the pass or the gift card spent, voided or extended. A member's price still on its way to Stripe waits (`wait`).
+// W96: a change of plan's three are made here too, from the change's own row (plan-change-emails.ts writes theirs).
 // A guest's waiver reminder is compose.ts's (`waiverStillToSign`), beside the reminder it is made like; the club's own
 // emails are compose-club.ts's.
 import 'server-only'
@@ -13,6 +14,8 @@ import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { ORDER_TOKEN_DAYS, signLinkToken } from '@/server/http/link-token'
 import { openSteps } from '@/server/rules/memberships/left'
+import { RENEWAL_BILLING_SQL, RENEWAL_PLAN_NAME_SQL, RENEWAL_PRICE_SQL } from '@/server/rules/memberships/renews-on-sql'
+import { BEFORE_FIRST_PAYMENT_SQL, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
 import { readOrderView } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { MONTHS, yearDayLine } from '@/lib/dates'
@@ -72,6 +75,36 @@ export const DUE_WORDS = {
     startsOn: (day: string) => `You’ll pay the new price from your next payment, on ${day}.`,
     startsNext: 'You’ll pay the new price from your next payment.',
     nothingToDo: 'You don’t need to do anything. You can see or cancel your membership in your account at any time.',
+    button: 'View your membership',
+  },
+  planChange: {
+    changedSubject: 'Your membership plan has changed',
+    changedIntro: (name: string, from: string, to: string) => `Hi ${name}, we’ve changed your membership from ${from} to ${to}.`,
+    whatWeTook: 'What we’ve taken:',
+    charged: (amount: string) => `${amount}, the difference for the days left until your next payment.`,
+    notCharged: 'There was nothing to pay for the change.',
+    yourCredits: 'Your credits:',
+    unlimited: 'Unlimited sessions',
+    sessions: (left: number, until: string) => `${left === 1 ? '1 session' : `${left} sessions`} left to use before ${until}`,
+    addOns: (left: number) => (left === 1 ? '1 add-on credit left' : `${left} add-on credits left`),
+    peakStops: 'Your new plan doesn’t cover Peak sessions. Sessions you’ve already booked aren’t affected.',
+    nextPayment: 'Your next payment:',
+    firstPayment: 'Your first payment with us:',
+    firstPaymentWithCard: (amount: string) => `${amount}, once you’ve added a card`,
+    needsCard: 'Add a card in your account before then, so it goes through.',
+    scheduledSubject: 'Your membership plan is going to change',
+    scheduledIntro: (name: string, from: string, to: string, day: string) => `Hi ${name}, your membership will change from ${from} to ${to} on ${day}.`,
+    scheduledFirstIntro: (name: string, from: string, to: string) => `Hi ${name}, your membership will change from ${from} to ${to} with your first payment here.`,
+    whatHappens: 'What happens next:',
+    nothingNow: (plan: string) => `There’s nothing to pay now. You stay on ${plan} until then.`,
+    thenYouPay: { monthly: (amount: string) => `From then on you’ll pay ${amount} a month.`, yearly: (amount: string) => `From then on you’ll pay ${amount} a year.` },
+    joinsHerd: 'You’ll join the Herd that day.',
+    changedYourMind: 'Changed your mind?',
+    howToKeep: 'You can keep your current plan any time before then, in your account.',
+    undoneSubject: 'You’re keeping your current plan',
+    undoneIntro: (name: string, to: string, current: string) => `Hi ${name}, your change to ${to} won’t go ahead. You’re staying on ${current}.`,
+    paid: { monthly: (plan: string) => `${plan} (monthly)`, yearly: (plan: string) => `${plan} (yearly)` },
+    receipt: 'View your receipt',
     button: 'View your membership',
   },
   herd: {
@@ -161,14 +194,15 @@ const TODAY = "(now() AT TIME ZONE 'Europe/London')::date"
 // --- Memberships
 
 /**
- * A membership as it stands, with its plan's price for how it is paid, and its member's saved card. `to_renew`: a payment
+ * A membership as it stands, its member's saved card, and what its next payment is for (W96: a change of plan waiting for it
+ * counts): `price`, the plan (`renews_as`) and how often it is paid (`renews_billing`). `to_renew`: a payment
  * is still to come, after today; `ends_first`: it ends before that payment.
  */
 const MEMBER_SQL = `
 SELECT mp.name, c.first_name, (c.closed_at IS NOT NULL) AS closed, m.subscription_status, m.billing_frequency, m.is_herd,
        m.next_renewal_date::text AS next_renewal_date, (m.next_renewal_date > ${TODAY}) AS renewal_ahead,
        COALESCE(m.cancel_effective_date < m.next_renewal_date, false) AS ends_first,
-       (CASE WHEN m.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text AS price,
+       ${RENEWAL_PRICE_SQL('m')} AS price, ${RENEWAL_PLAN_NAME_SQL('m')} AS renews_as, ${RENEWAL_BILLING_SQL('m')} AS renews_billing,
        COALESCE(mp.addons_included, 0) AS addons_included, c.saved_card_brand, c.saved_card_last4
   FROM customer_memberships m
   JOIN membership_plans mp ON mp.id = m.plan_id
@@ -186,6 +220,8 @@ interface MemberRow {
   renewal_ahead: boolean | null
   ends_first: boolean
   price: string | null
+  renews_as: string
+  renews_billing: string | null
   addons_included: number
   saved_card_brand: string | null
   saved_card_last4: string | null
@@ -246,7 +282,7 @@ async function membershipRenewalSoon(db: Queryable, row: OutboxRow, config: Emai
   if (await priceWithStripe(db, row.subject_id)) return PRICE_WITH_STRIPE
   const words = DUE_WORDS.renewalSoon
   const day = yearDayLine(facts.on)
-  const intro = words.intro(greeting(m.first_name), m.name, day)
+  const intro = words.intro(greeting(m.first_name), m.renews_as, day)
   const card = m.saved_card_last4 ? cardWords({ brand: m.saved_card_brand, last4: m.saved_card_last4 }) : null
   return made(to, words.subject(day), {
     site: config.site,
@@ -335,14 +371,156 @@ async function membershipPriceChanged(db: Queryable, row: OutboxRow, config: Ema
   if ((await db.query(LATER_MOVE_SQL, [row.subject_id, facts.moved])).length > 0) return skip('changed_again')
   if (await priceWithStripe(db, row.subject_id)) return PRICE_WITH_STRIPE
   const words = DUE_WORDS.priceChange
-  const each = words.each[m.billing_frequency === 'yearly' ? 'yearly' : 'monthly']
-  const intro = words.intro(greeting(m.first_name), m.name, facts.from && Number(facts.from) !== Number(m.price) ? each(pounds(facts.from)) : null, each(pounds(m.price)))
+  const each = words.each[m.renews_billing === 'yearly' ? 'yearly' : 'monthly']
+  const intro = words.intro(greeting(m.first_name), m.renews_as, facts.from && Number(facts.from) !== Number(m.price) ? each(pounds(facts.from)) : null, each(pounds(m.price)))
   return made(to, words.subject, {
     site: config.site,
     preview: intro,
     title: words.subject,
     paragraphs: [intro],
     sections: [{ label: words.whenItStarts, lines: [m.renewal_ahead && m.next_renewal_date ? words.startsOn(yearDayLine(m.next_renewal_date)) : words.startsNext, words.nothingToDo] }],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  })
+}
+
+// --- W96: a change of plan
+
+/**
+ * A change of plan (`$2`) of the membership `$1`, and how the membership stands now. `stands`: it is still on the plan the change
+ * put it on; `kept`: still on the one it would have left. The credits are the ones running today.
+ */
+const PLAN_CHANGE_SQL = `
+SELECT pc.status, pc.end_reason, pc.amount::text AS amount, pc.effective_date::text AS on, pc.order_id, pc.from_billing, pc.to_billing,
+       fp.name AS from_name, tp.name AS to_name, (fp.level = 'all_access' AND tp.level = 'core') AS peak_stops,
+       (m.plan_id = pc.to_plan_id AND COALESCE(m.billing_frequency, 'monthly') = pc.to_billing) AS stands,
+       (m.plan_id = pc.from_plan_id AND COALESCE(m.billing_frequency, 'monthly') = pc.from_billing) AS kept,
+       EXISTS (SELECT 1 FROM membership_plan_changes s WHERE s.membership_id = m.id AND s.status = 'scheduled' AND s.id <> pc.id) AS another_scheduled,
+       (pc.to_billing = 'yearly' AND pc.from_billing = 'monthly' AND NOT m.is_herd AND m.herd_override IS NULL) AS joins_herd,
+       ${WAITING_SQL('m')} AS waiting, ${BEFORE_FIRST_PAYMENT_SQL('m')} AS before_first_payment,
+       mcc.is_unlimited, mcc.credits_remaining AS sessions, (mcc.period_end + 1)::text AS credits_until, (m.addon_credits_remaining + m.bonus_addon_credits) AS addons
+  FROM membership_plan_changes pc
+  JOIN customer_memberships m ON m.id = pc.membership_id
+  JOIN membership_plans fp ON fp.id = pc.from_plan_id
+  JOIN membership_plans tp ON tp.id = pc.to_plan_id
+  LEFT JOIN membership_current_credits mcc ON mcc.membership_id = m.id
+ WHERE pc.membership_id = $1::uuid AND pc.id = $2::uuid`
+
+interface PlanChangeRow {
+  status: string
+  end_reason: string | null
+  amount: string
+  on: string
+  order_id: string | null
+  from_billing: 'monthly' | 'yearly'
+  to_billing: 'monthly' | 'yearly'
+  from_name: string
+  to_name: string
+  peak_stops: boolean | null
+  stands: boolean
+  kept: boolean
+  another_scheduled: boolean
+  joins_herd: boolean
+  waiting: boolean
+  before_first_payment: boolean
+  is_unlimited: boolean | null
+  sessions: number | null
+  credits_until: string | null
+  addons: number
+}
+
+async function planChangeOf(db: Queryable, row: OutboxRow): Promise<{ m: MemberRow; to: string; c: PlanChangeRow; from: string; into: string } | Composed> {
+  const found = await memberOf(db, row)
+  const facts = row.details.planChange
+  if (!('m' in found)) return found
+  if (!facts) return skip('no_row')
+  const [c] = await db.query<PlanChangeRow>(PLAN_CHANGE_SQL, [row.subject_id, facts.changeId])
+  if (!c) return skip('no_row')
+  // Between monthly and yearly the plan's name alone may not say what changes.
+  const named = (plan: string, billing: 'monthly' | 'yearly'): string => (c.from_billing === c.to_billing ? plan : DUE_WORDS.planChange.paid[billing](plan))
+  return { ...found, c, from: named(c.from_name, c.from_billing), into: named(c.to_name, c.to_billing) }
+}
+
+/** What comes next, when it is known: a first payment here (a member from Wix), or the next renewal. */
+function nextPaymentSection(m: MemberRow, c: PlanChangeRow): NonNullable<GenericEmailProps['sections']> {
+  const words = DUE_WORDS.planChange
+  if (!m.price || m.ends_first || m.subscription_status === 'cancelled') return []
+  const ahead = m.renewal_ahead && m.next_renewal_date ? DUE_WORDS.renewalSoon.paymentOn(pounds(m.price), yearDayLine(m.next_renewal_date)) : null
+  if (c.before_first_payment) return [{ label: words.firstPayment, lines: ahead ? [ahead, ...(c.waiting ? [words.needsCard] : [])] : [words.firstPaymentWithCard(pounds(m.price))] }]
+  return ahead && m.subscription_status === 'active' ? [{ label: words.nextPayment, lines: [ahead] }] : []
+}
+
+/** A plan changed: it happened, and money may have been taken for it, so it is told of whatever has changed since. */
+async function planChanged(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const found = await planChangeOf(db, row)
+  if (!('c' in found)) return found
+  const { m, to, c, from, into } = found
+  const charged = someMoney(c.amount)
+  if (c.status !== 'done') return skip('not_made')
+  if (m.subscription_status === 'cancelled' && !charged) return skip('membership_cancelled')
+  const words = DUE_WORDS.planChange
+  const intro = words.changedIntro(greeting(m.first_name), from, into)
+  const credits = [
+    ...(c.is_unlimited ? [words.unlimited] : c.sessions !== null && c.credits_until ? [words.sessions(c.sessions, yearDayLine(c.credits_until))] : []),
+    ...(m.is_herd && c.addons > 0 ? [words.addOns(c.addons)] : []),
+    ...(c.peak_stops ? [words.peakStops] : []),
+  ]
+  // Its next payment isn't said while Stripe is still to be sent the new price.
+  const next = c.stands && !(await priceWithStripe(db, row.subject_id)) ? nextPaymentSection(m, c) : []
+  return made(to, words.changedSubject, {
+    site: config.site,
+    preview: intro,
+    title: words.changedSubject,
+    paragraphs: [intro],
+    sections: [
+      { label: words.whatWeTook, lines: [charged ? words.charged(pounds(c.amount)) : words.notCharged] },
+      ...(c.stands && m.subscription_status !== 'cancelled' && credits.length > 0 ? [{ label: words.yourCredits, lines: credits }] : []),
+      ...next,
+    ],
+    button: charged && c.order_id ? { label: words.receipt, href: `${config.site}/account/orders/${c.order_id}` } : { label: words.button, href: `${config.site}/account/membership` },
+  })
+}
+
+/** A change of plan waiting for the renewal. Not once that day has come, nor when it has been undone or replaced since. */
+async function planChangeScheduled(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const found = await planChangeOf(db, row)
+  if (!('c' in found)) return found
+  const { m, to, c, from, into } = found
+  if (c.status !== 'scheduled' || !m.price) return skip('not_scheduled')
+  if (!m.renewal_ahead && !c.before_first_payment) return skip('too_late')
+  if (await priceWithStripe(db, row.subject_id)) return PRICE_WITH_STRIPE
+  const words = DUE_WORDS.planChange
+  const name = greeting(m.first_name)
+  const intro = m.renewal_ahead ? words.scheduledIntro(name, from, into, yearDayLine(c.on)) : words.scheduledFirstIntro(name, from, into)
+  return made(to, words.scheduledSubject, {
+    site: config.site,
+    preview: intro,
+    title: words.scheduledSubject,
+    paragraphs: [intro],
+    sections: [
+      { label: words.whatHappens, lines: [words.nothingNow(from), words.thenYouPay[c.to_billing](pounds(m.price)), ...(c.joins_herd ? [words.joinsHerd] : [])] },
+      { label: words.changedYourMind, lines: [words.howToKeep] },
+    ],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  })
+}
+
+/** A change of plan that won't happen, undone by the member or the desk. Not when another has been chosen since. */
+async function planChangeUndone(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const found = await planChangeOf(db, row)
+  if (!('c' in found)) return found
+  const { m, to, c, from, into } = found
+  if (c.status !== 'undone' || c.end_reason !== 'undone') return skip('not_undone')
+  if (m.subscription_status === 'cancelled') return skip('membership_cancelled')
+  if (!c.kept || c.another_scheduled) return skip('changed_again')
+  if (await priceWithStripe(db, row.subject_id)) return PRICE_WITH_STRIPE
+  const words = DUE_WORDS.planChange
+  const intro = words.undoneIntro(greeting(m.first_name), into, from)
+  return made(to, words.undoneSubject, {
+    site: config.site,
+    preview: intro,
+    title: words.undoneSubject,
+    paragraphs: [intro],
+    sections: nextPaymentSection(m, c),
     button: { label: words.button, href: `${config.site}/account/membership` },
   })
 }
@@ -612,6 +790,9 @@ export const DUE_COMPOSERS = {
   card_expiring: cardExpiring,
   payment_date_changed: paymentDateChanged,
   membership_price_changed: membershipPriceChanged,
+  membership_plan_changed: planChanged,
+  membership_plan_change_scheduled: planChangeScheduled,
+  membership_plan_change_undone: planChangeUndone,
   herd_joined: herdJoined,
   refund_confirmation: refundConfirmation,
   store_credit_added: storeCreditAdded,

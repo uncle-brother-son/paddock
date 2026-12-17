@@ -62,6 +62,8 @@ describe("step F's switch kind (brief W36 item 2)", () => {
       'website_flows',
       'customer_close',
       'booking_reminders',
+      // W96: a member's change of plan.
+      'member_plan_changes',
     ])
     expect([...kindsOn('membership_changes')]).toEqual(['membership_changes'])
     expect([...kindsOn(' Membership_Changes ,')]).toEqual(['membership_changes'])
@@ -243,7 +245,8 @@ describe("the payment retry's own kind (brief W47r item 1)", () => {
     // W92k, a named difference: a ninth (`website_flows`, a booking change paid for in the customer's browser; same file).
     // W92o, a named difference: a tenth (`customer_close`, the account's Close my account and Download my data; same file).
     // W92p, a named difference: an eleventh (`booking_reminders`, the booking reminders; orders/order-switch.ts).
-    expect(ORDER_KINDS.slice(14)).toEqual(['plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows', 'customer_close', 'booking_reminders'])
+    // W96, a named difference: a twelfth (`member_plan_changes`, a member's change of plan; orders/order-switch.ts).
+    expect(ORDER_KINDS.slice(14)).toEqual(['plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows', 'customer_close', 'booking_reminders', 'member_plan_changes'])
     expect([...kindsOn(' Payment_Retries ,')]).toEqual(['payment_retries'])
     for (const typo of ['payment_retry', 'payments_retries', 'payment-retries', 'paymentretries', 'retries', 'retry_payment', 'payment_date_changes', 'membership_changes']) expect(kindsOn(typo).has('payment_retries'), typo).toBe(false)
   })
@@ -260,7 +263,8 @@ describe("the payment retry's own kind (brief W47r item 1)", () => {
     // in the customer's browser (`website_flows`, off until the lead turns it on). W92o: and the account's Close my account
     // and Download my data (`customer_close`, off until the lead turns it on). W92p: and the booking reminders
     // (`booking_reminders`, off until the lead turns it on).
-    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_SINCE_W43.split(','), 'customer_cancels', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows', 'customer_close', 'booking_reminders'].sort())
+    // W96: and a member's change of plan (`member_plan_changes`, off until the lead turns it on).
+    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_SINCE_W43.split(','), 'customer_cancels', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows', 'customer_close', 'booking_reminders', 'member_plan_changes'].sort())
     for (const value of [undefined, null, '', '   ', LIVE_TODAY, LIVE_SINCE_W43, everyOtherKind]) {
       expect(paymentRetriesOn(value), String(value)).toBe(false)
       expect(paymentRetryPathOff(value), String(value)).toMatchObject({

@@ -275,6 +275,9 @@ export const ACCOUNT_ORDERS_COPY = {
   paymentDateChange: 'payment date change',
   /** Not drawn: "Membership payment date change", with no plan named. */
   aPaymentDateChange: 'Membership payment date change',
+  /** Not drawn (W96): the difference paid to move to a dearer plan; and with no plan named. */
+  changeOfPlanTo: (name: string): string => `Change of plan to ${name}`,
+  aChangeOfPlan: 'Change of plan',
   /** Not drawn: money a later order paid towards a booking another order made ("Payment towards Contrast Therapy"). */
   paymentTowards: (name: string): string => `Payment towards ${name}`,
 
@@ -590,6 +593,78 @@ export const ACCOUNT_MEMBERSHIP_CANCEL_COPY = {
   cancelled: (day: string): string => `Membership cancelled. It ends on ${day}`,
   kept: 'Membership kept',
   /** Stripe's answer wasn't clear: the Worker's words after the toast's own ("Membership kept. We’re confirming this…"). */
+  withConfirming: (toast: string, confirming: string): string => `${toast}. ${confirming}`,
+  /** W96, not drawn: a change of plan was waiting for the renewal. */
+  planChangeDropped: 'Your change of plan won’t go ahead.',
+} as const
+
+/**
+ * W96 (WQ278 to WQ284, WQ366): changing plan online. Figma draws none of it, so every word is a draft for Wayne. A refusal is
+ * the Worker's own words (server/rules/customer/plan-change-words.ts), shown as they come.
+ */
+export const ACCOUNT_PLAN_CHANGE_COPY = {
+  // --- The Membership card.
+  changePlan: 'Change plan',
+  /** The summary's row for a change still to come: "Changes to Foal - Core | 27 December 2026". */
+  changesTo: (plan: string): string => `Changes to ${plan}`,
+  keepCurrent: 'Keep current plan',
+
+  // --- The popup's first step: the plans.
+  title: 'Change plan',
+  youHave: (plan: string): string => `You’re on ${plan}.`,
+  howPaid: 'How you pay',
+  plans: 'Plans',
+  each: { monthly: (price: string): string => `${price} a month`, yearly: (price: string): string => `${price} a year` },
+  sessionsEach: (count: number): string => (count === 1 ? '1 session a month' : `${count} sessions a month`),
+  unlimitedSessions: 'Unlimited sessions',
+  noOthers: 'There are no other plans to change to just now.',
+  goOn: 'Continue',
+
+  // --- The second: what it would do.
+  newPlan: 'New plan',
+  starts: 'Starts',
+  today: 'Today',
+  /** A member from Wix whose payment day has come: their first payment here is taken once they add a card. */
+  withFirstPayment: 'With your first payment here',
+  toPayNow: 'To pay now',
+  nothing: 'Nothing',
+  /** "5 left until 27 December". */
+  leftUntil: (left: number, day: string): string => `${left} left until ${day}`,
+  firstPayment: 'First payment here',
+  onceCardAdded: (amount: string): string => `${amount}, once you add a card`,
+  peakStopsNow: 'Your new plan doesn’t cover Peak sessions, so you won’t be able to book them with your credits from today. Sessions you’ve already booked aren’t affected.',
+  peakStopsFrom: (day: string): string => `Your new plan doesn’t cover Peak sessions, so you won’t be able to book them with your credits from ${day}. Sessions you’ve already booked aren’t affected.`,
+  peakStopsWithFirstPayment:
+    'Your new plan doesn’t cover Peak sessions, so you won’t be able to book them with your credits once it starts. Sessions you’ve already booked aren’t affected.',
+  difference: 'You only pay the difference for the days left until your next payment.',
+  fromCard: (last4: string | null): string => (last4 ? `We’ll take it from your card ending ${last4}.` : 'We’ll take it from your saved card.'),
+  untilThen: (plan: string): string => `You stay on ${plan} until then, and can change your mind any time before.`,
+  joinsHerd: 'You’ll join the Herd the day it starts.',
+  replaces: (plan: string): string => `This takes the place of your change to ${plan}.`,
+  payAndChange: (amount: string): string => `Pay ${amount} and change plan`,
+  changeNow: 'Change plan now',
+  schedule: 'Change at next payment',
+  back: 'Back',
+  keepPlan: 'Keep current plan',
+
+  // --- What went wrong, and what is on its way.
+  checking: 'Checking the plans',
+  changing: 'Changing your plan',
+  noPlans: 'We couldn’t check the plans just now. Please try again.',
+  noFigures: 'We couldn’t check that plan just now. Please try again.',
+  tryAgain: 'Try again',
+  /** Sent again, it keeps its key: the Worker answers what it did, never a second payment. */
+  noAnswer: 'We couldn’t confirm the change just now. Please press the button again: you won’t pay twice.',
+  /** The quote gave no words (the Worker always gives some). */
+  cannotChange: 'We couldn’t change your plan online. Please get in touch and we’ll help.',
+
+  // --- Keep current plan, on the card (sent at once), and the toasts.
+  keeping: 'Keeping your current plan',
+  keepNoAnswer: 'We couldn’t confirm keeping your plan just now. Please try again.',
+  changed: (plan: string): string => `You’re now on ${plan}`,
+  scheduled: (plan: string, day: string): string => `Your plan will change to ${plan} on ${day}`,
+  scheduledFirst: (plan: string): string => `Your plan will change to ${plan} with your first payment here`,
+  kept: 'You’re keeping your current plan',
   withConfirming: (toast: string, confirming: string): string => `${toast}. ${confirming}`,
 } as const
 

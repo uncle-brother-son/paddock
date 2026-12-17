@@ -6197,7 +6197,7 @@ describe('staff app helpers', () => {
         /\{live \? \(\s+<>\s+\{sub\.addon_credits_remaining\}\s+\{sub\.bonus_addon_credits \? \(\s+<span className="text-xs text-muted-foreground"> \(\+\{sub\.bonus_addon_credits\} bonus\)<\/span>\s+\) : null\}\s+<\/>\s+\) : \(\s+<span className="text-xs text-muted-foreground">—<\/span>\s+\)\}/
       )
       // Change payment date: its own rule, not `live` (a "Payment overdue" row is live but has no button).
-      expect(source).toContain("{membershipOffersPaymentDateChange(status) && sub.billing_frequency === 'monthly' ? (\n                    <ChangePaymentDateDialog")
+      expect(source).toMatch(/\{membershipOffersPaymentDateChange\(status\) && sub\.billing_frequency === 'monthly' \? \(\n\s+<ChangePaymentDateDialog/)
       expect(source.match(/<ChangePaymentDateDialog /g)).toHaveLength(1)
       // Each figure appears once, behind the rule.
       expect(source.match(/formatDate\(sub\.next_renewal_date\)/g)).toHaveLength(1)

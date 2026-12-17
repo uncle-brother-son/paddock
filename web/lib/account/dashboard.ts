@@ -145,7 +145,8 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
       return {
         key: `payment-failed-${item.membershipId}`,
         kind: item.kind,
-        title: COPY.membershipPaymentFailed,
+        // W96 (W111): one from Wix with no card yet had nothing tried, so nothing failed: the Membership card's "Card needed".
+        title: item.paymentFailed.noCardYet ? MEMBERSHIP.cardNeeded : COPY.membershipPaymentFailed,
         // The Membership card's first line (what wasn't taken, Stripe's next try); its bookings to pay are items of their own.
         message: failedPaymentLines(item.paymentFailed, presses.membership, opens.mode)[0] ?? '',
         // WQ230 (W92i3), the Membership card's rule (WQ228): the button reads what its press opens: "Add card" when no

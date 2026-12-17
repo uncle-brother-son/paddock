@@ -153,6 +153,12 @@ import { ApiError } from '@/server/http/errors'
  * migration 049 applied; off, the schedule owes no reminder and reads nothing for them, and the link's press answers
  * `off` (the page says reminders aren't being sent just now) with nothing written. A reminder already owed is still sent. It turns nothing else on, and no other kind turns it on. An event's new
  * time (W92p item 4) and the desk's cancel and move emails ask no kind: they are owed once 049 (and 044, 046) are applied.
+ *
+ * W96 (WQ278 to WQ284, WQ366): `member_plan_changes` is a member's change of plan, at the desk and online: its quote, the
+ * change and its undo (server/rules/memberships/plan-change.ts). Not `plan_changes`, which is the catalogue's own prices. The
+ * website's also needs `customer_memberships`. Off until the lead adds it, with migration 056 applied; off, all of them are
+ * refused before anything is read. It stops new changes only: a charge on hold is still settled, a step left is still sent,
+ * and a change already scheduled still happens on its day.
  */
 export const ORDER_KINDS = [
   'no_stripe',
@@ -180,6 +186,7 @@ export const ORDER_KINDS = [
   'website_flows',
   'customer_close',
   'booking_reminders',
+  'member_plan_changes',
 ] as const
 export type OrderKind = (typeof ORDER_KINDS)[number]
 
@@ -193,7 +200,7 @@ export type OrderKind = (typeof ORDER_KINDS)[number]
  */
 export function orderKind(
   input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>
-): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships' | 'customer_cards' | 'customer_payments' | 'customer_email' | 'website_flows' | 'customer_close' | 'booking_reminders'> {
+): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships' | 'customer_cards' | 'customer_payments' | 'customer_email' | 'website_flows' | 'customer_close' | 'booking_reminders' | 'member_plan_changes'> {
   if (input.membershipPlanId) return 'membership'
   const method = input.payment?.method
   if (method === 'reader') return 'reader'

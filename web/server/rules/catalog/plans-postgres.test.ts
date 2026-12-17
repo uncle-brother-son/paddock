@@ -72,6 +72,8 @@ async function changeMade(stripe: FakeStripe, to = '45.00') {
   return { change, made: made.value }
 }
 
+/** D2 has the plan and its members locked (a statement of its own since W96) and has read them; nothing is written yet. */
+const MEMBERS_READ = (sql: string) => sql.startsWith('SELECT cm.id::text AS id, cm.stripe_subscription_id')
 const D2_PLAN_WRITE = (sql: string) => sql.startsWith('UPDATE membership_plans SET price_monthly')
 const stepKinds = async (membership: string) =>
   (await first.query<{ kind: string }>("SELECT details->>'kind' AS kind FROM audit_log WHERE action = 'membership.step_left' AND entity_id = $1 AND details->>'state' = 'left' ORDER BY 1", [membership])).map((row) => row.kind)
@@ -81,7 +83,7 @@ describe("a plan price change's D2 takes turns with step F's actions on the same
     const stripe = new FakeStripe({ idTag: 'r1' })
     const m = await member(stripe)
     const { change, made } = await changeMade(stripe)
-    const held = holdingAfter(first, (sql) => sql.startsWith('SELECT id::text AS id, stripe_subscription_id'))
+    const held = holdingAfter(first, MEMBERS_READ)
     const d2 = applyPriceChange(held.db, change, made, by())
     const holder = await held.holding
     const cancel = outcomeOf(cancelMembership(second, m.membership, { actor: { channel: 'staff', id: staffId, canIssueRefunds: true }, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe }))
@@ -207,7 +209,7 @@ describe("a plan price change's D2 and a payment date change finishing (its £21
     const { m, newDate, press } = await dateChangeReady(stripe)
     const { change, made } = await changeMade(stripe)
     // The date change stopped before its finish, by Stripe's charge: D2 takes the member there.
-    const held = holdingAfter(second, (sql) => sql.startsWith('SELECT id::text AS id, stripe_subscription_id'))
+    const held = holdingAfter(second, MEMBERS_READ)
     const charged = deferred()
     const charge = stripe.paymentIntents.create
     Object.assign(stripe.paymentIntents, {

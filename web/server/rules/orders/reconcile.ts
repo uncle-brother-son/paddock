@@ -182,6 +182,19 @@ import {
   type ChangeOutcome,
 } from '@/server/rules/memberships/payment-date'
 import { PAYMENT_DATE_NEW_WORDS } from '@/server/rules/memberships/failure-messages'
+import {
+  failPlanChange,
+  finishUpgrade,
+  PLAN_CHANGE_METADATA,
+  PLAN_CHANGE_RECONCILE_ENTITY,
+  PLAN_CHANGES_DUE_SQL,
+  planPaymentMatches,
+  readPlanChange,
+  refundPlanChange,
+  sendPrice,
+  type PlanChangeOutcome,
+} from '@/server/rules/memberships/plan-change'
+import { PLAN_CHANGE_WORDS } from '@/server/rules/memberships/plan-change-words'
 import { PAYMENT_RETRIES_DUE_SQL, PAYMENT_RETRY_RECONCILE_ENTITY, settlePaymentRetry } from '@/server/rules/memberships/retry-payment'
 
 /** Q14: a pending order or flow younger than this may still have staff at the reader. */
@@ -327,8 +340,9 @@ export interface ReconcileItem {
    * W36: `step` is a membership's Stripe step left after its database change (memberships/left.ts).
    * W41: `date_change` is a membership's payment date change still pending (memberships/payment-date.ts).
    * W47r: `payment_retry` is a membership payment tried again from the desk, still open (memberships/retry-payment.ts).
+   * W96: `member_plan` is a member's change of plan whose charge is held (memberships/plan-change.ts).
    */
-  kind: 'order' | 'flow' | 'refund' | 'claim' | 'step' | 'date_change' | 'payment_retry' | 'plan'
+  kind: 'order' | 'flow' | 'refund' | 'claim' | 'step' | 'date_change' | 'payment_retry' | 'plan' | 'member_plan'
   id: string
   outcome: ItemOutcome
   reason?: string
@@ -501,7 +515,7 @@ const sameMode = (recorded: boolean | undefined, key: boolean | null): boolean =
 // --- The run
 
 /** What a non-refund item's `order.reconcile` rows are written against. */
-type ReconcileEntity = 'order' | 'reader_payment' | 'refund_claim' | 'membership_step' | 'plan_change' | typeof PAYMENT_DATE_RECONCILE_ENTITY | typeof PAYMENT_RETRY_RECONCILE_ENTITY
+type ReconcileEntity = 'order' | 'reader_payment' | 'refund_claim' | 'membership_step' | 'plan_change' | typeof PAYMENT_DATE_RECONCILE_ENTITY | typeof PAYMENT_RETRY_RECONCILE_ENTITY | typeof PLAN_CHANGE_RECONCILE_ENTITY
 
 interface Run {
   db: Db
@@ -1162,6 +1176,76 @@ async function reconcilePaymentDateChange(run: Run, changeId: string): Promise<R
   // never sent, and the refunding mark says so, so the Orders page's line doesn't say Stripe refused it.
   if (!checked.ok) return answer(await refundAndFail(run.db, run.stripe, started, paid.id, PAYMENT_DATE_NEW_WORDS.recheckFailed(checked.message), by, run.timing, undefined, run.options.requestId, true), paid.id)
   return answer(await moveAndFinish(run.db, run.stripe, started, paid.id, by, run.timing, 'reconcile', run.options.requestId), paid.id)
+}
+
+/**
+ * W96: an upgrade whose charge is held past the window (memberships/plan-change.ts). Never charges. As a payment date change:
+ * the payments naming it are listed, and with none paid the record is failed, nothing having been taken. With one paid:
+ * - a refund of its own, or its `refunding` mark: the refund is recorded (sent first, with none there) and the record failed;
+ * - a refund nobody here made: left for a person;
+ * - else the press's P2, but first the subscription is read: one that has renewed since, or is ending, was paid up to a day that
+ *   has gone, so the change no longer fits and the charge is given back. P2 asks the same of the membership, under its locks.
+ */
+async function reconcileMemberPlanChange(run: Run, changeId: string): Promise<ReconcileItem> {
+  const kind = 'member_plan' as const
+  const change = await readPlanChange(run.db, changeId)
+  if (change?.status !== 'charging') return { kind, id: changeId, outcome: 'settled_elsewhere', detail: change?.status ?? 'gone' }
+  const s = change.started
+  if (!s) return left(kind, changeId, 'unexpected_state')
+  if (change.refundRefused) return left(kind, changeId, 'refund_refused', change.paymentIntentId ?? undefined)
+  const started = { ...change, started: s }
+  const by = { actor: run.options.actor, requestId: run.options.requestId }
+  const answer = (outcome: PlanChangeOutcome, paymentIntentId: string): ReconcileItem => {
+    if (outcome.kind === 'done') return outcome.already ? { kind, id: changeId, outcome: 'settled_elsewhere', detail: 'done' } : { kind, id: changeId, outcome: 'finalised', detail: paymentIntentId }
+    if (outcome.kind === 'failed') return { kind, id: changeId, outcome: 'undone', detail: outcome.detail }
+    if (outcome.kind === 'not_open') return { kind, id: changeId, outcome: 'settled_elsewhere', detail: outcome.status }
+    return left(kind, changeId, outcome.reason, outcome.detail)
+  }
+
+  const found = await findIntents(run.stripe, run.timing, { customer: s.stripeCustomerId, since: change.createdAt, matches: (intent) => intent.metadata?.[PLAN_CHANGE_METADATA] === change.id })
+  if (found.kind === 'unclear') return left(kind, changeId, 'unclear', found.detail)
+  if (found.intents.length === 0 && !sameMode(s.livemode ?? undefined, run.stripe.keyLivemode)) return left(kind, changeId, 'other_mode')
+  const succeeded = found.intents.filter((intent) => intent.status === 'succeeded')
+  if (succeeded.length > 1) return left(kind, changeId, 'several_payments', succeeded.map((intent) => intent.id).join(', '))
+  const paid = succeeded[0]
+  if (!paid) {
+    const stillGoing = found.intents.filter((intent) => !NOTHING_TAKEN.has(intent.status))
+    const each = (intents: Stripe.PaymentIntent[]): string => intents.map((intent) => `${intent.id} ${intent.status}`).join(', ')
+    if (stillGoing.length > 0) return left(kind, changeId, paymentStillGoingReason(stillGoing.map((intent) => intent.status)), each(stillGoing))
+    const why = found.intents.length === 0 ? 'Stripe has no payment for this change of plan: nothing was charged' : `Stripe's payments for this change of plan took nothing: ${each(found.intents)}`
+    try {
+      const failed = await failPlanChange(run.db, change, by, { at: 'reconcile', message: `${why}. The plan has not changed.` })
+      return failed ? { kind, id: changeId, outcome: 'undone', detail: why } : { kind, id: changeId, outcome: 'settled_elsewhere', detail: 'ended' }
+    } catch (err) {
+      return left(kind, changeId, 'fail_failed', err instanceof Error ? err.message : String(err))
+    }
+  }
+  if (!planPaymentMatches(paid, s)) return left(kind, changeId, 'amount_mismatch', `${paid.id}: ${paid.amount_received} ${paid.currency} taken, ${pence(s.amount)} gbp asked`)
+
+  const refunds = await refundsOf(run.stripe, run.timing, paid.id)
+  if (refunds.kind === 'unclear') return left(kind, changeId, 'unclear', refunds.detail)
+  const own = refunds.refunds.find((refund) => refund.metadata?.[PLAN_CHANGE_METADATA] === change.id)
+  if (refunds.refunds.length > 0 && !own && !change.refunding) return left(kind, changeId, 'refunded_elsewhere', refunds.refunds.map((refund) => `${refund.id} ${String(refund.status)}`).join(', '))
+  const giveBack = async (why: string, known?: { refundId: string; status: string | null; amountPence: number | null }): Promise<ReconcileItem> =>
+    answer(await refundPlanChange(run.db, run.stripe, started, paid.id, why, by, run.timing, known, run.options.requestId), paid.id)
+  if (own || change.refunding) {
+    const known = own && own.status !== 'failed' && own.status !== 'canceled' ? { refundId: own.id, status: own.status, amountPence: own.amount } : undefined
+    return giveBack(change.refunding?.why ?? PLAN_CHANGE_WORDS.noLongerFits, known)
+  }
+
+  let subscription: Stripe.Subscription
+  try {
+    subscription = await run.stripe.subscriptions.retrieve(s.subscriptionId, undefined, sendOptions(run.timing))
+  } catch (err) {
+    const failure = readStripeFailure(err)
+    return failure.code === 'resource_missing' ? giveBack(PLAN_CHANGE_WORDS.noLongerFits) : left(kind, changeId, 'unclear', failure.message)
+  }
+  const running = (subscription.status === 'active' || subscription.status === 'trialing') && !subscription.cancel_at && !subscription.cancel_at_period_end
+  if (!running || subscription.items.data[0]?.current_period_end !== s.renewalAt) return giveBack(PLAN_CHANGE_WORDS.noLongerFits)
+  const outcome = await finishUpgrade(run.db, run.stripe, started, paid.id, by, run.timing, 'reconcile', run.options.requestId)
+  // The price in Stripe straight away, as the press does. If not, the step is left, and a later run's.
+  if (outcome.kind === 'done') await sendPrice(run.db, () => run.stripe, outcome.left, by, run.timing)
+  return answer(outcome, paid.id)
 }
 
 /**
@@ -2064,7 +2148,9 @@ const entityTypeOf = (kind: ReconcileItem['kind']): ReconcileEntity =>
             ? PAYMENT_RETRY_RECONCILE_ENTITY
             : kind === 'plan'
               ? 'plan_change'
-              : 'reader_payment'
+              : kind === 'member_plan'
+                ? PLAN_CHANGE_RECONCILE_ENTITY
+                : 'reader_payment'
 
 /** W25: what a left row carries for the close (a claim's `parts`, a card flow's `payments`), as one comparable string. */
 function recordKey(record: { parts?: unknown; payments?: unknown } | undefined): string {
@@ -2145,6 +2231,8 @@ export async function reconcile(db: Db, stripeClient: StripeClient, options: Rec
   const watchedPayments = await db.query<WatchedPayment>(WATCHED_PAYMENTS_DUE_SQL, [options.paymentWatchDays ?? PAYMENT_WATCH_DAYS])
   // W41: payment date changes still pending past the window.
   const paymentDates = await db.query<{ id: string }>(PAYMENT_DATE_CHANGES_DUE_SQL, [window])
+  // W96: members' changes of plan still being charged for past the window.
+  const memberPlans = await db.query<{ id: string }>(PLAN_CHANGES_DUE_SQL, [window])
   // W47r: payments tried again from the desk, still open. W47r-a: held by the press, or (with no `held` row) past the window.
   const paymentRetries = await db.query<{ id: string }>(PAYMENT_RETRIES_DUE_SQL, [window])
   const refundCancels = await refundCancelsDue(db, SUBSCRIPTIONS_LEFT_SQL)
@@ -2266,6 +2354,7 @@ export async function reconcile(db: Db, stripeClient: StripeClient, options: Rec
     // W41 (F-plan 4.10 item 1): payment date changes held, each one of the run's items inside its budget. With the
     // rest that is waiting on a customer's money, before the put-backs and the steps.
     ...paymentDates.map((due) => ({ kind: 'date_change' as const, id: due.id, go: () => reconcilePaymentDateChange(run, due.id) })),
+    ...memberPlans.map((due) => ({ kind: 'member_plan' as const, id: due.id, go: () => reconcileMemberPlanChange(run, due.id) })),
     // W47r: payments tried again from the desk, held. Reads only. With the date changes: a member's money may have moved.
     ...paymentRetries.map((due) => ({ kind: 'payment_retry' as const, id: due.id, go: () => reconcilePaymentRetry(run, due.id) })),
     // W13c (L3): a subscription left live, which Stripe would bill again next month. W14b (W13c review L4): last, so

@@ -334,6 +334,7 @@ describe("the banner's words (frontend/utils/stuckList.ts)", () => {
     // W91a (brief item 1), named differences: the kinds the banner heads with their own counts (`STUCK_KINDS`,
     // `STUCK_KIND_WORDS`, `stuckKindCounts`, the heading of the payments still watched), what a warning line is about
     // (`warningAbout`) and the order it names (`warningOrderName`).
+    // W96, a named difference: `planChangeLabel`, the heading of a member's change of plan on hold.
     expect(Object.keys(helpers).sort()).toEqual([
       'NOTHING_STUCK_LINE',
       'STUCK_KINDS',
@@ -347,6 +348,7 @@ describe("the banner's words (frontend/utils/stuckList.ts)", () => {
       'oldestAgeMinutes',
       'paymentDateLabel',
       'paymentRetryLabel',
+      'planChangeLabel',
       'planLineLabel',
       'reconcileLine',
       'stepLabel',
@@ -395,7 +397,7 @@ describe("the banner's words (frontend/utils/stuckList.ts)", () => {
     expect(closeDialogText('held_claim')).toContain('that failed later waits while this is open')
     // W58b (the W35 audit's row 27): a hint per close kind; the old one only where it fits.
     const { closeReasonHint } = helpers
-    const kinds = ['held_order', 'changed_elsewhere', 'subscription_left', 'late_refund', 'held_flow', 'held_claim', 'refund_watch', 'left_step', 'held_payment_date', 'payment_watch', 'retry_paid_after_end', 'paid_after_end_owed', 'plan_step', 'frequency_mismatch', 'sanity_delete']
+    const kinds = ['held_order', 'changed_elsewhere', 'subscription_left', 'late_refund', 'held_flow', 'held_claim', 'refund_watch', 'left_step', 'held_payment_date', 'payment_watch', 'retry_paid_after_end', 'paid_after_end_owed', 'plan_step', 'frequency_mismatch', 'sanity_delete', 'held_plan_change']
     // W66a (Wayne's Q62): a membership whose subscription renews at another interval in Stripe: its own heading, Mark
     // sorted with its own words, counted with the membership changes.
     expect(stepLabel({ what: 'frequency_mismatch', state: 'refused', customerName: 'Mo Member' }, day)).toBe('Membership renews at a different interval in Stripe · Mo Member')
@@ -1036,7 +1038,7 @@ describe('W91a: the screens, read as source (the order panel and the banner)', (
     const lists = (source: string) => [...source.matchAll(/\{(data\?\.\w+\??\.map|expiredPayments\.map|watchingPayments\.map|warningsAbout\('\w+'\)\.map)/g)].map((found) => found[1])
     expect(lists(group('STUCK_KIND_WORDS.cardPayments.heading'))).toEqual(['data?.checkout.map', 'data?.flows.map', 'expiredPayments.map'])
     expect(lists(group('STUCK_KIND_WORDS.cardRefunds.heading'))).toEqual(['data?.claims?.map', 'data?.refunds.map', 'data?.watched?.map'])
-    expect(lists(group('STUCK_KIND_WORDS.memberships.heading'))).toEqual(['data?.paymentDates?.map', 'data?.paymentRetries?.map', 'data?.steps?.map', 'data?.plans?.map'])
+    expect(lists(group('STUCK_KIND_WORDS.memberships.heading'))).toEqual(['data?.paymentDates?.map', 'data?.planChanges?.map', 'data?.paymentRetries?.map', 'data?.steps?.map', 'data?.plans?.map'])
     expect(lists(group('STUCK_KIND_WORDS.subscriptions.heading'))).toEqual(["warningsAbout('subscription').map"])
     expect(lists(group('STUCK_KIND_WORDS.emails.heading'))).toEqual(["warningsAbout('email').map"])
     expect(lists(group('STUCK_KIND_WORDS.warnings.heading'))).toEqual(["warningsAbout('payment').map"])

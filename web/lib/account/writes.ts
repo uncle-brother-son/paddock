@@ -74,6 +74,16 @@ import {
   type CustomerEventCancelOutput,
   type CustomerEventCancelQuote,
 } from '@/contracts/customer-cancels'
+import {
+  planChangeOutputSchema,
+  planChangeQuoteSchema,
+  planChangeUndoOutputSchema,
+  type PlanBilling,
+  type PlanChangeInput,
+  type PlanChangeOutput,
+  type PlanChangeQuote,
+  type PlanChangeUndoOutput,
+} from '@/contracts/plan-change'
 import { newPressKey } from '@/lib/press-key'
 
 import type { AccountRead } from './api'
@@ -125,6 +135,14 @@ import type { AccountRead } from './api'
 // one the page names. The close sends the code typed and what the page showed, as it came (Q18). Once an account has
 // closed, its login is no customer's: a close sent again after no answer is refused as that (`notLinked`), not answered
 // again. Whether a copy of their data is on its way is a GET; asking for one is a press with nothing in its body.
+//
+// W96: Change plan (contracts/plan-change.ts). Its quote is a GET (no key): the plans, and with one named what it would do.
+// The press sends the plan and the figures shown, as they came (`confirmed`, R7), with its key; Keep current plan names the
+// change it undoes.
+
+/** The plan quote's address with the plan asked about; as it is with none. */
+const planAsked = (address: string, target: { planId: string; billing: PlanBilling } | null): string =>
+  target ? `${address}?${new URLSearchParams({ planId: target.planId, billing: target.billing }).toString()}` : address
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -140,6 +158,10 @@ export const ACCOUNT_WRITE_ADDRESS = {
   membershipCancelQuote: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/cancel/quote`,
   membershipCancel: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/cancel`,
   membershipKeep: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/keep`,
+  planChangeQuote: (membershipId: string, target: { planId: string; billing: PlanBilling } | null): string =>
+    planAsked(`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/plan-change/quote`, target),
+  planChange: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/plan-change`,
+  planChangeUndo: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/plan-change/undo`,
   cardSetup: '/api/v1/customer/card/setup',
   cardSave: '/api/v1/customer/card',
   paymentRetryQuote: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`,
@@ -279,6 +301,12 @@ export type AccountWrites = {
   membershipCancel: (login: string, key: string, membershipId: string, confirmed: CustomerMembershipCancelFigures) => Promise<AccountWrite<CustomerMembershipCancelOutput>>
   /** W92g: Keep my membership (a cancel still to come undone). */
   membershipKeep: (login: string, key: string, membershipId: string) => Promise<AccountWrite<CustomerMembershipKeepOutput>>
+  /** W96: the plans the membership could change to, and what `target` would do now. A read: no key. */
+  planChangeQuote: (login: string, membershipId: string, target: { planId: string; billing: PlanBilling } | null) => Promise<AccountWrite<PlanChangeQuote>>
+  /** W96: the change, with the figures the quote gave (sent back as they came, R7). */
+  planChange: (login: string, key: string, membershipId: string, input: PlanChangeInput) => Promise<AccountWrite<PlanChangeOutput>>
+  /** W96: Keep current plan (a change still to come undone). */
+  planChangeUndo: (login: string, key: string, membershipId: string, changeId: string) => Promise<AccountWrite<PlanChangeUndoOutput>>
   /** W92h: a card-save for the popup's card fields or wallet button: its client secret, for Stripe's own form. */
   cardSetup: (login: string, key: string) => Promise<AccountWrite<CustomerCardSetupOutput>>
   /** W92h: the card that card-save left, saved as the customer's card (its id as Stripe's form answered it). */
@@ -335,6 +363,9 @@ export const ACCOUNT_WRITES: AccountWrites = {
   membershipCancelQuote: (login, membershipId) => askFor(ACCOUNT_WRITE_ADDRESS.membershipCancelQuote(membershipId), login, customerMembershipCancelQuoteSchema),
   membershipCancel: (login, key, membershipId, confirmed) => press(ACCOUNT_WRITE_ADDRESS.membershipCancel(membershipId), { confirmed }, login, key, customerMembershipCancelOutputSchema),
   membershipKeep: (login, key, membershipId) => press(ACCOUNT_WRITE_ADDRESS.membershipKeep(membershipId), {}, login, key, customerMembershipKeepOutputSchema),
+  planChangeQuote: (login, membershipId, target) => askFor(ACCOUNT_WRITE_ADDRESS.planChangeQuote(membershipId, target), login, planChangeQuoteSchema),
+  planChange: (login, key, membershipId, input) => press(ACCOUNT_WRITE_ADDRESS.planChange(membershipId), input, login, key, planChangeOutputSchema),
+  planChangeUndo: (login, key, membershipId, changeId) => press(ACCOUNT_WRITE_ADDRESS.planChangeUndo(membershipId), { changeId }, login, key, planChangeUndoOutputSchema),
   cardSetup: (login, key) => press(ACCOUNT_WRITE_ADDRESS.cardSetup, {}, login, key, customerCardSetupOutputSchema),
   cardSave: (login, key, setupIntentId) => press(ACCOUNT_WRITE_ADDRESS.cardSave, { setupIntentId }, login, key, customerCardSaveOutputSchema),
   paymentRetryQuote: (login, membershipId) => askFor(ACCOUNT_WRITE_ADDRESS.paymentRetryQuote(membershipId), login, customerPaymentRetryQuoteSchema),

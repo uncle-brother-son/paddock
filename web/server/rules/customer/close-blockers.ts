@@ -17,7 +17,7 @@
 //    owed, or a place they paid for at an event the club has called off, which staff refund one booking at a time (S4);
 //  - a payment of theirs still being taken: a checkout nobody has finished, or a change to a booking;
 //  - a payment of theirs that staff have to settle, which may have to go back (S5): one Stripe took after their membership
-//    had ended, one for a new payment date or a failed renewal that got no clear answer, or a subscription an undone order
+//    had ended, one for a new payment date, a change of plan (W96) or a failed renewal that got no clear answer, or a subscription an undone order
 //    left at Stripe. Staff's own lists of them (orders/stuck-list.ts), from the moment the payment starts.
 // And nothing to sort out, only to wait for: the seven days after a change of the account's email (email-wait.ts, WQ254).
 //
@@ -30,6 +30,7 @@ import type { AccountCloseBlocker, AccountCloseQuote } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { INVOICES_PAID_AFTER_END_LISTED_SQL } from '@/server/rules/memberships/paid-after-end'
 import { PAYMENT_DATE_CHANGES_LISTED_SQL } from '@/server/rules/memberships/payment-date'
+import { PLAN_CHANGES_LISTED_SQL } from '@/server/rules/memberships/plan-change'
 import { PAYMENT_RETRIES_LISTED_SQL } from '@/server/rules/memberships/retry-payment'
 import { notSeenEndedSql } from '@/server/rules/memberships/still-live'
 import { ORDER_OWED_TOTAL_SQL } from '@/server/rules/orders/money-owed'
@@ -132,6 +133,7 @@ SELECT 1 FROM customers c
    AND (EXISTS (SELECT 1 FROM (${INVOICES_PAID_AFTER_END_LISTED_SQL}) l WHERE l.customer_id = c.id)
      OR EXISTS (SELECT 1 FROM (${PAYMENT_RETRIES_LISTED_SQL}) l WHERE l.customer_id = c.id)
      OR EXISTS (SELECT 1 FROM (${PAYMENT_DATE_CHANGES_LISTED_SQL}) l WHERE l.customer_id = c.id)
+     OR EXISTS (SELECT 1 FROM (${PLAN_CHANGES_LISTED_SQL}) l WHERE l.customer_id = c.id)
      OR EXISTS (SELECT 1 FROM (${SUBSCRIPTIONS_LEFT_SQL}) l WHERE l.stripe_customer_id = c.stripe_customer_id))`
 
 interface MembershipRow {

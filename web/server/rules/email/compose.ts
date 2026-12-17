@@ -76,6 +76,7 @@ import { dataFileOf, dataHeldOn, type HeldData } from '@/server/rules/customer/d
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { openSteps } from '@/server/rules/memberships/left'
+import { RENEWAL_PRICE_SQL, SOLD_BILLING_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { calendarFacts, calendarRevisionSql, eventRevisionSql, readOrderView } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
@@ -811,13 +812,13 @@ async function giftCard(db: Queryable, row: OutboxRow, config: EmailConfig): Pro
 
 /** A membership this order sold, with its plan, its price, and the customer's saved card (which renews it). */
 const MEMBERSHIP_SQL = `
-SELECT mp.name, m.billing_frequency, l.unit_price::text AS price, to_char(m.next_renewal_date, 'YYYY-MM-DD') AS next_renewal_date,
+SELECT mp.name, ${SOLD_BILLING_SQL('m')} AS billing_frequency, l.unit_price::text AS price, to_char(m.next_renewal_date, 'YYYY-MM-DD') AS next_renewal_date,
        mp.is_unlimited, mp.sessions_included, COALESCE(mp.addons_included, 0) AS addons_included, m.subscription_status,
        c.first_name, c.saved_card_brand, c.saved_card_last4, mp.sanity_plan_id
   FROM customer_memberships m
-  JOIN membership_plans mp ON mp.id = m.plan_id
   JOIN customers c ON c.id = m.customer_id
   LEFT JOIN order_line_items l ON l.id = m.order_line_item_id
+  JOIN membership_plans mp ON mp.id = COALESCE(l.membership_plan_id, m.plan_id)
  WHERE m.id = $1::uuid`
 
 async function membershipWelcome(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
@@ -1240,8 +1241,7 @@ async function takenOffBooking(db: Queryable, row: OutboxRow, config: EmailConfi
 /** The membership a W92g row is about, as it is now: its plan, the customer's name, where it stands, its next payment. */
 const MEMBERSHIP_NOW_SQL = `
 SELECT mp.name, c.first_name, m.subscription_status, m.cancel_effective_date::text AS cancel_effective_date,
-       m.next_renewal_date::text AS next_renewal_date,
-       (CASE WHEN m.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text AS price
+       m.next_renewal_date::text AS next_renewal_date, ${RENEWAL_PRICE_SQL('m')} AS price
   FROM customer_memberships m
   JOIN membership_plans mp ON mp.id = m.plan_id
   JOIN customers c ON c.id = m.customer_id

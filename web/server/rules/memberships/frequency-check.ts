@@ -37,6 +37,8 @@ import type { StripeClient } from '@/server/stripe/client'
 import { NoTimeLeft, sendOptions, type StripeTiming } from '@/server/stripe/deadline'
 import { readStripeFailure } from '@/server/stripe/outcome'
 import { LEFT_STEP_WORDS } from './failure-messages'
+import { openSteps } from './left'
+import { GOING_YEARLY_SQL } from './renews-on-sql'
 
 /**
  * One row per run that read any: which memberships (`<membershipId>|<subscriptionId>`) it read (`details.read`), and
@@ -55,6 +57,8 @@ export const FREQUENCY_LOOK_BACK_HOURS = 48
 export const MAX_FREQUENCY_READS_PER_RUN = 5
 
 const LIVE = `cm.subscription_status IN ('active', 'past_due') AND COALESCE(cm.stripe_subscription_id, '') <> ''`
+/** W96: one going from monthly to yearly at its renewal isn't checked until then: its row and Stripe differ on purpose. */
+const CHECKED = `${LIVE} AND NOT ${GOING_YEARLY_SQL('cm')}`
 const KEY = `(cm.id::text || '|' || cm.stripe_subscription_id)`
 /** A note's list of keys, by its field: nothing when it has none. */
 const KEYS_OF = (field: 'read' | 'tried'): string => `jsonb_array_elements_text(CASE WHEN jsonb_typeof(n.details->'${field}') = 'array' THEN n.details->'${field}' ELSE '[]'::jsonb END)`
@@ -79,14 +83,14 @@ WITH looked AS MATERIALIZED (
 SELECT cm.id::text AS membership_id, cm.stripe_subscription_id AS subscription_id, COALESCE(cm.billing_frequency, 'monthly') AS frequency
 FROM customer_memberships cm
 LEFT JOIN looked l ON l.key = ${KEY}
-WHERE ${LIVE}
+WHERE ${CHECKED}
   AND (l.read_at IS NULL OR l.read_at <= now() - interval '${FREQUENCY_READ_HOURS} hours')
 ORDER BY l.looked_at NULLS FIRST, cm.id
 LIMIT $1::int`
 
 const LOCK_SQL = 'SELECT id FROM customer_memberships WHERE id::text = $1 FOR NO KEY UPDATE'
 /** Read in its own statement, after the lock: the row's frequency while it is still live with this subscription. */
-const STILL_SQL = `SELECT COALESCE(cm.billing_frequency, 'monthly') AS frequency FROM customer_memberships cm WHERE cm.id::text = $1 AND cm.stripe_subscription_id = $2 AND ${LIVE}`
+const STILL_SQL = `SELECT COALESCE(cm.billing_frequency, 'monthly') AS frequency FROM customer_memberships cm WHERE cm.id::text = $1 AND cm.stripe_subscription_id = $2 AND ${CHECKED}`
 
 /** W66a (Q62): a person has marked the listing in row `l` as sorted. */
 const SORTED = `EXISTS (
@@ -188,6 +192,8 @@ export async function checkFrequency(db: Db, stripe: StripeClient, due: Frequenc
     await tx.query(LOCK_SQL, [due.membershipId])
     const [still] = await tx.query<{ frequency: string }>(STILL_SQL, [due.membershipId, due.subscriptionId])
     if (!still || still.frequency !== due.frequency) return { kind: 'read', detail: 'no longer live with this subscription and frequency: not listed' }
+    // W96: its price is still on its way to Stripe (that change undone, say): the step is listed, and the next day's read looks again.
+    if ((await openSteps(tx)).some((step) => step.subscriptionId === due.subscriptionId && step.kind === 'price')) return { kind: 'read', detail: 'its price is still being changed in Stripe: not listed' }
     if ((await tx.query(LISTED_SQL, [due.membershipId, due.subscriptionId, due.frequency, seen])).length > 0) return { kind: 'read', detail: 'listed already' }
     const listingId = crypto.randomUUID()
     await audit.record(tx, {

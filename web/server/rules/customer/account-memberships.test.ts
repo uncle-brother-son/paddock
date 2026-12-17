@@ -553,6 +553,8 @@ describe('W92c: GET memberships', () => {
       'card',
       'paymentFailed',
       'offers',
+      // W96: the change of plan waiting for the renewal.
+      'scheduledPlan',
       'waitingForCard',
     ])
     replayStripe.current = failedRenewal().stripe

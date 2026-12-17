@@ -93,3 +93,18 @@ export function paymentRetryPathOff(switchValue: string | undefined | null): Api
     ? null
     : new ApiError('MEMBERSHIP_PATH_OFF', MEMBERSHIP_PATH_OFF_MESSAGE, { details: { reason: 'membership_path_off', message: MEMBERSHIP_PATH_OFF_MESSAGE, kinds: [...PAYMENT_RETRY_KINDS] } })
 }
+
+/** W96: a member's change of plan, its quote and its undo, at the desk. Off unless the ORDER_SWITCH secret names it. */
+export const MEMBER_PLAN_CHANGE_KINDS = ['member_plan_changes'] as const satisfies readonly OrderKind[]
+
+/** W96: whether `member_plan_changes` is on. No other kind says anything about it, either way. */
+export function memberPlanChangesOn(switchValue: string | undefined | null): boolean {
+  return kindsOn(switchValue).has('member_plan_changes')
+}
+
+/** W96: MEMBERSHIP_PATH_OFF (the same code and words, naming its own kind) when `member_plan_changes` is off, else null. Reconcile never asks. */
+export function memberPlanChangePathOff(switchValue: string | undefined | null): ApiError | null {
+  return memberPlanChangesOn(switchValue)
+    ? null
+    : new ApiError('MEMBERSHIP_PATH_OFF', MEMBERSHIP_PATH_OFF_MESSAGE, { details: { reason: 'membership_path_off', message: MEMBERSHIP_PATH_OFF_MESSAGE, kinds: [...MEMBER_PLAN_CHANGE_KINDS] } })
+}

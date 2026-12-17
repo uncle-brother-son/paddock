@@ -4,7 +4,7 @@ import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
 import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
-import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
+import { cardMovePathOff, membershipChangePathOff, memberPlanChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
 import { accountClosePathOff, customerCardsPathOff, customerDetailsPathOff, customerEmailPathOff, customerMembershipsPathOff, customerPaymentsPathOff, websiteFlowsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { queueDueReminders } from '@/server/rules/email/reminders'
@@ -72,6 +72,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
     const run = await queueDueReminders(db, { orderSwitch: on })
     return !run.ran && asked.length === 0 ? 'paused' : null
   },
+  // W96 (056): a member's change of plan, from the desk and the website (which needs customer_memberships too), and its undo.
+  member_plan_changes: (on) => memberPlanChangePathOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -99,6 +101,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   website_flows: 'ACCOUNT_PATH_OFF',
   customer_close: 'ACCOUNT_PATH_OFF',
   booking_reminders: 'paused',
+  member_plan_changes: 'MEMBERSHIP_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {

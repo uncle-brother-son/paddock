@@ -12,7 +12,7 @@ import type { Queryable } from '@/server/db'
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, changedElsewhereWords, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
 import { CHANGED_SINCE_MESSAGE } from './failure-messages'
 import { isWorkerCardFlow, isWorkerFlow, isWorkerWebsiteFlow, type FlowSnapshot } from './reader-flow'
-import type { StuckCloseTarget, StuckPlanOutput } from '@/contracts'
+import type { StuckCloseTarget, StuckPlanChangeOutput, StuckPlanOutput } from '@/contracts'
 import { planStuckLines } from '@/server/rules/catalog/plan-stripe'
 import { sanityDeletesListed } from '@/server/rules/catalog/sanity-sync'
 import { PROCESSING_MINUTES as RECONCILE_WINDOW_MINUTES, WORKER_PENDING_METHODS_SQL } from './pending-order'
@@ -26,6 +26,8 @@ import { LEFT_STEP_WORDS, paymentDateStuckWords, PAYMENT_RETRY_STUCK_WORDS, PAYM
 import { WATCHED_PAYMENT_WORDS, WATCHED_PAYMENTS_LISTED_SQL, type ListedWatchedPayment } from './payment-watch'
 import { PAYMENT_DATE_CHANGES_LISTED_SQL, PAYMENT_DATE_CLOSE_REASONS, PAYMENT_DATE_REFUND_WATCH_STEP, paymentDateListedReason, type ListedPaymentDateChange } from '@/server/rules/memberships/payment-date'
 import { INVOICES_PAID_AFTER_END_LISTED_SQL, type ListedInvoicePaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
+import { PLAN_CHANGE_CLOSE_REASONS, PLAN_CHANGE_REFUND_WATCH_STEP, PLAN_CHANGES_LISTED_SQL, planChangeListedReason, type ListedPlanChange } from '@/server/rules/memberships/plan-change'
+import { PLAN_CHANGE_STUCK_WORDS } from '@/server/rules/memberships/plan-change-words'
 import { formatIsoDate } from '@/server/rules/memberships/payment-date-status'
 import { emailNotSentWords, givenUpEmails } from '@/server/rules/email/outbox'
 import { PAID_AFTER_END, PAID_AFTER_END_CLOSE_KIND, PAID_AFTER_END_OWED_KIND, PAYMENT_RETRIES_LISTED_SQL, paymentRetryListedReason, type ListedPaymentRetry } from '@/server/rules/memberships/retry-payment'
@@ -207,6 +209,9 @@ export const WATCH_WORDS = {
   /** W41 (FB3): the refund of a payment date change's part-month charge, after Stripe refused to move the date. */
   paymentDateFailed: (amount: number, paymentIntentId: string): string =>
     `An automatic refund of ${pounds(amount)} (payment ${paymentIntentId}) for a payment date change that Stripe refused was accepted by Stripe and then failed, so the customer has paid for a change that didn't happen and has not had the money back. Refund that payment in Stripe by hand (or tell a manager if Stripe won't). ${MARK_SORTED}`,
+  /** W96: the refund of an upgrade's charge, after the membership changed while the card was being charged. */
+  planChangeFailed: (amount: number, paymentIntentId: string): string =>
+    `An automatic refund of ${pounds(amount)} (payment ${paymentIntentId}) for a change of plan that wasn't made was accepted by Stripe and then failed, so the customer has paid for a change that didn't happen and has not had the money back. Refund that payment in Stripe by hand (or tell a manager if Stripe won't). ${MARK_SORTED}`,
   compensationFailed: (amount: number, paymentIntentId: string): string =>
     `An automatic refund of ${pounds(amount)} (payment ${paymentIntentId}) for an order that couldn't be completed was accepted by Stripe and then failed, so the customer has not had the money back. Refund that payment in Stripe by hand (or tell a manager if Stripe won't). ${MARK_SORTED}`,
   /** W32a (W32 review S3): a late payment's automatic refund (its order or change was already cancelled). */
@@ -223,6 +228,7 @@ export const WATCH_WORDS = {
 export function watchWords(watch: Pick<WatchDetails, 'on' | 'amount' | 'refundId' | 'paymentIntentId' | 'step'>, state: 'failed' | 'expired', owed: number): string {
   if (state === 'expired') return WATCH_WORDS.expired(watch.amount, watch.refundId)
   if (watch.on === 'compensation' && watch.step === PAYMENT_DATE_REFUND_WATCH_STEP) return WATCH_WORDS.paymentDateFailed(watch.amount, watch.paymentIntentId)
+  if (watch.on === 'compensation' && watch.step === PLAN_CHANGE_REFUND_WATCH_STEP) return WATCH_WORDS.planChangeFailed(watch.amount, watch.paymentIntentId)
   if (watch.on === 'compensation') return watch.step === LATE_REFUND_STEP ? WATCH_WORDS.lateFailed(watch.amount, watch.paymentIntentId) : WATCH_WORDS.compensationFailed(watch.amount, watch.paymentIntentId)
   if (!(owed > 0)) return WATCH_WORDS.goneFailed(watch.amount, watch.paymentIntentId)
   if (watch.on === 'booking') return WATCH_WORDS.bookingFailed(watch.amount, watch.refundId)
@@ -466,6 +472,8 @@ export interface StuckListOutput {
   paymentRetries: StuckPaymentRetry[]
   /** W57: membership plans' own lines (catalog/plan-stripe.ts, planStuckLines). W70a: and catalog/sanity-sync.ts's (sanityDeletesListed). */
   plans: StuckPlanOutput[]
+  /** W96: members' changes of plan whose charge is held (memberships/plan-change.ts). */
+  planChanges: StuckPlanChangeOutput[]
   alert: { at: string; words: string } | null
 }
 
@@ -673,6 +681,10 @@ FROM (
   SELECT cm.customer_id, NULL::uuid FROM membership_payment_date_changes pd JOIN customer_memberships cm ON cm.id = pd.membership_id
   WHERE $1::text = 'compensation' AND pd.id::text = $2::text
   UNION ALL
+  -- W96: nor has an upgrade that wasn't made.
+  SELECT cm.customer_id, NULL::uuid FROM membership_plan_changes pc JOIN customer_memberships cm ON cm.id = pc.membership_id
+  WHERE $1::text = 'compensation' AND pc.id::text = $2::text
+  UNION ALL
   SELECT eb.customer_id, eb.event_id FROM event_bookings eb WHERE $1::text = 'event_booking' AND eb.id::text = $2::text
 ) s
 JOIN customers c ON c.id = s.customer_id
@@ -800,6 +812,7 @@ export async function stuckList(db: Queryable, { olderThanMinutes = RECONCILE_WI
   const subscriptionsLeft = await db.query<{ entity_id: string; at: unknown; subscription_id: string; state: string; found: string | null; missing?: boolean | null }>(SUBSCRIPTIONS_LEFT_SQL)
   // W41: payment date changes still pending past the window.
   const paymentDates = await db.query<ListedPaymentDateChange>(PAYMENT_DATE_CHANGES_LISTED_SQL, [olderThanMinutes, null])
+  const planChanges = await db.query<ListedPlanChange>(PLAN_CHANGES_LISTED_SQL, [olderThanMinutes, null])
   // W47r: payments tried again from the desk, still open. W47r-a: the ones a run reads (held by the press, or past the window).
   const paymentRetries = await db.query<ListedPaymentRetry>(PAYMENT_RETRIES_LISTED_SQL, [olderThanMinutes])
   // W47r-b: invoices paid after their subscription had ended, listed by the paid write and not yet marked refunded.
@@ -829,7 +842,7 @@ export async function stuckList(db: Queryable, { olderThanMinutes = RECONCILE_WI
       on: watch.on,
       bookingId: watch.on === 'booking' ? watch.subjectId : null,
       // W41: a payment date change's compensation refund names its change, not an order.
-      orderId: watch.on === 'order' || (watch.on === 'compensation' && watch.step !== PAYMENT_DATE_REFUND_WATCH_STEP) ? watch.subjectId : watch.orderId,
+      orderId: watch.on === 'order' || (watch.on === 'compensation' && watch.step !== PAYMENT_DATE_REFUND_WATCH_STEP && watch.step !== PLAN_CHANGE_REFUND_WATCH_STEP) ? watch.subjectId : watch.orderId,
       eventBookingId: watch.on === 'event_booking' ? watch.subjectId : null,
       eventId: subject?.event_id ?? null,
       customerName: subject ? `${subject.first_name} ${subject.last_name}`.trim() : null,
@@ -1053,6 +1066,24 @@ export async function stuckList(db: Queryable, { olderThanMinutes = RECONCILE_WI
         // W58b (the W45 audit's row 42): a move never sent (the check found the subscription no longer allowed it).
         words: paymentDateStuckWords(reason, row.not_sent === true) ?? wordsFor(reason),
         ...(PAYMENT_DATE_CLOSE_REASONS.has(reason) ? { close: { kind: 'held_payment_date' as const, orderId: row.id } } : {}),
+      }
+    }),
+    planChanges: planChanges.map((row): StuckPlanChangeOutput => {
+      const reason = planChangeListedReason(row)
+      const createdAt = iso(row.created_at)
+      return {
+        changeId: row.id,
+        membershipId: row.membership_id,
+        customerId: row.customer_id,
+        customerName: `${row.first_name} ${row.last_name}`.trim(),
+        toPlan: row.to_plan,
+        amount: Number.parseFloat(row.amount),
+        paymentIntentId: row.stripe_payment_intent_id,
+        createdAt,
+        ageMinutes: ageMinutes(createdAt),
+        reason,
+        words: PLAN_CHANGE_STUCK_WORDS[reason] ?? wordsFor(reason),
+        ...(PLAN_CHANGE_CLOSE_REASONS.has(reason) ? { close: { kind: 'held_plan_change' as const, orderId: row.id } } : {}),
       }
     }),
     // W36 (F-plan 4.10): memberships' Stripe steps left to do. Only one Stripe has refused for good can be closed by hand.

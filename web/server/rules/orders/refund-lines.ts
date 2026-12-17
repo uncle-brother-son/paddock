@@ -167,6 +167,7 @@ interface OrderRow {
   payment_status: string
   stripe_payment_intent_id: string | null
   refund_owed_amount: string
+  /** The order is what a payment date change, or (W96) a dearer plan, cost: its line sold no membership. */
   date_change: boolean
 }
 
@@ -184,7 +185,7 @@ interface LineRow {
 
 const ORDER_SQL = `
 SELECT o.id, o.customer_id, o.payment_status, o.stripe_payment_intent_id, o.refund_owed_amount::text AS refund_owed_amount,
-       EXISTS (SELECT 1 FROM membership_payment_date_changes d WHERE d.order_id = o.id) AS date_change
+       (EXISTS (SELECT 1 FROM membership_payment_date_changes d WHERE d.order_id = o.id) OR EXISTS (SELECT 1 FROM membership_plan_changes pc WHERE pc.order_id = o.id)) AS date_change
 FROM orders o WHERE o.id = $1::uuid`
 
 const LINE_COLUMNS = `id, item_type, quantity, line_total::text AS line_total, discount_amount::text AS discount_amount,
@@ -260,7 +261,8 @@ async function passFor(db: Queryable, lineId: string): Promise<PassFound | null>
 /**
  * A line that sells a membership (W29). A payment date change charge (changeMembershipPaymentDate) is recorded as its
  * own order with one membership line, but it sold no membership: on such an order the line is a plain one, with no
- * cancel and no membership change, and the new date stays (the old function's rule, word for word).
+ * cancel and no membership change, and the new date stays (the old function's rule, word for word). W96: nor did the order of
+ * a change to a dearer plan: refunding it gives the money back, and the new plan stays until it is changed again.
  */
 const sellsMembership = (order: Pick<OrderRow, 'date_change'>, line: Pick<LineRow, 'item_type'>): boolean => line.item_type === 'membership' && !order.date_change
 

@@ -52,6 +52,8 @@
 //    Migration 053 lets the table hold the eighteen.
 //  - W110: the members and pass holders who came from Wix are told so by three of their own (wix-emails.ts, from the same
 //    schedule). Those, and every other email about a membership or pass from Wix, wait unclaimed until Wayne turns them on.
+//  - W96: a change of plan owes the member one email, written in the change's own transaction (plan-change-emails.ts): made,
+//    scheduled, or a scheduled one undone. Migration 056 lets the table hold the three.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -75,6 +77,7 @@ import type { AccountClosedFacts } from './close-emails'
 import type { CardExpiringFacts, ExpiryFacts, ExtensionFacts, PaymentDateFacts, PriceChangeFacts, RefundFacts, RenewalSoonFacts, StoreCreditFacts } from './due-emails'
 import type { MembershipCancelFacts } from './membership-emails'
 import type { BookingsToPayFacts, PaymentFailedFacts, RenewedFacts } from './payment-emails'
+import type { PlanChangeEmailFacts } from './plan-change-emails'
 import { EMAIL_GIVEN } from './sql'
 import { WIX_HOLD_SQL, type CardReminderFacts } from './wix-emails'
 
@@ -140,6 +143,10 @@ export const EMAIL_KINDS = [
   'wix_membership',
   'wix_card_reminder',
   'wix_pass',
+  // W96: migration 056 adds these three, last and in this order.
+  'membership_plan_changed',
+  'membership_plan_change_scheduled',
+  'membership_plan_change_undone',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -210,6 +217,8 @@ export interface OutboxRow {
     newBooking?: NewBookingFacts
     /** W110: the payment day a `wix_card_reminder` is about. */
     cardReminder?: CardReminderFacts
+    /** W96: the change of plan one of its three is about. */
+    planChange?: PlanChangeEmailFacts
   }
   attempts: number
   created_at: string
@@ -551,6 +560,9 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   wix_membership: 'the “Your membership has moved” email',
   wix_card_reminder: 'the reminder to add a card for a membership',
   wix_pass: 'the “Your sessions have moved” email',
+  membership_plan_changed: 'the customer’s change of plan email',
+  membership_plan_change_scheduled: 'the customer’s change of plan is booked in email',
+  membership_plan_change_undone: 'the customer’s change of plan is off email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

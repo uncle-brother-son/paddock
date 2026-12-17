@@ -673,6 +673,17 @@ describe('what is in it', () => {
       },
       async (seedDb) => void (await seedDb.query("UPDATE customer_memberships SET subscription_status = 'past_due' WHERE id = $1", [ID.membership]))
     ))
+
+  it('W96 (W111): a member from Wix past their payment day with no card is "Card needed" in both files, as their Membership card says: nothing was tried, so nothing failed', () =>
+    scene(
+      async () => {
+        const { held, page } = await filesFor(MO)
+        expect(held.memberships).toMatchObject([{ name: 'Core', status: 'card_needed' }])
+        expect(part(wordsOf(page), FILE.memberships).slice(0, 2)).toEqual(['Core - Monthly', `${FILE.status}: Card needed`])
+      },
+      async (seedDb) =>
+        void (await seedDb.query("UPDATE customer_memberships SET subscription_status = 'past_due', stripe_subscription_id = NULL, wix_order_id = 'wix-order-mo' WHERE id = $1", [ID.membership]))
+    ))
 })
 
 // --- The two files, and the email they go with

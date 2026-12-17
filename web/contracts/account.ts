@@ -99,6 +99,14 @@ export const waitingForCardSchema = z.object({
 })
 export type WaitingForCard = z.infer<typeof waitingForCardSchema>
 
+/** W96: a change of plan waiting for the renewal (`on`). Only with one. And why "Change plan" can't be pressed now; null, it can. */
+const planChangeStatus = {
+  scheduled_plan_change: z
+    .object({ changeId: z.string(), planId: z.string(), name: z.string(), billing: z.enum(['monthly', 'yearly']), price: z.string().nullable(), on: dateText })
+    .optional(),
+  plan_change_blocked: z.string().nullable().optional(),
+}
+
 // --- GET /api/v1/staff/memberships (getSubscriptions)
 
 export const membershipListInputSchema = z.object({ search: z.string().optional() })
@@ -133,6 +141,7 @@ export const membershipListRowSchema = z.object({
   refunded: z.boolean().optional(),
   /** W110: waiting for a card; null for every other membership. */
   waiting_for_card: waitingForCardSchema.nullable().optional(),
+  ...planChangeStatus,
 })
 export type MembershipListRow = z.infer<typeof membershipListRowSchema>
 export const membershipListOutputSchema = z.array(membershipListRowSchema)
@@ -373,6 +382,7 @@ export const customerMembershipRowSchema = z.object({
   refunded: z.boolean().optional(),
   /** W110: waiting for a card; null for every other membership. */
   waiting_for_card: waitingForCardSchema.nullable().optional(),
+  ...planChangeStatus,
 })
 export type CustomerMembershipRow = z.infer<typeof customerMembershipRowSchema>
 

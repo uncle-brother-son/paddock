@@ -62,3 +62,5 @@ export * from './contact'
 export * from './club-emails'
 // W106: the footer's newsletter sign-up, last, for the same reason.
 export * from './newsletter'
+// W96: a member's change of plan, last, for the same reason.
+export * from './plan-change'

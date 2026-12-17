@@ -370,9 +370,9 @@ export const customerOrderItemSchema = z.strictObject({
    * made (at the Paddock: a guest added, a payment taken by card, a move to a dearer session); `add_on`: an add-on it
    * added to a booking another order made, or one bought on its own; `membership`: a membership it sold (or a
    * membership line whose membership isn't on the account); `payment_date_change`: the charge for moving a
-   * membership's payment date.
+   * membership's payment date; `plan_change` (W96): the difference for moving to a dearer plan, by its new name.
    */
-  kind: z.enum(['membership', 'payment_date_change', 'session_pass', 'booking', 'booking_payment', 'event', 'product', 'add_on', 'gift_card']),
+  kind: z.enum(['membership', 'payment_date_change', 'session_pass', 'booking', 'booking_payment', 'event', 'product', 'add_on', 'gift_card', 'plan_change']),
   /** The session's, event's, product's, add-on's, plan's or pass's name; empty for a gift card. */
   name: z.string(),
   /** A booking's people (and an event booking's places bought), a product's or add-on's quantity; 1 for the rest. */
@@ -603,9 +603,14 @@ export const customerMembershipSchema = z.strictObject({
    * W92fg-fixes (the W92g report's noticed 1): what W40's own rule lets the customer start. `cancel`: running (`active`),
    * with a next renewal date, not set to end (W40's standing checks, `cancelOffered` in memberships/cancel.ts); a passing
    * reason (a payment date being changed, the renewal day, a change still with Stripe) is the quote's to say. A paused
-   * membership, or one with no status, reads as active but offers no Cancel.
+   * membership, or one with no status, reads as active but offers no Cancel. `changePlan` (W96): running, with no end set,
+   * and plan changes switched on; why one can't be made just now is its quote's to say.
    */
-  offers: z.strictObject({ cancel: z.boolean() }),
+  offers: z.strictObject({ cancel: z.boolean(), changePlan: z.literal(true).optional() }),
+  /** W96: the plan it changes to at its next renewal, `on`; `nextPayment` is already that plan's price. Only with one scheduled. */
+  scheduledPlan: z
+    .strictObject({ changeId: z.string(), planId: z.string(), name: z.string(), billing: z.enum(['monthly', 'yearly']), price: money.nullable(), on: z.string() })
+    .optional(),
   /**
    * W110: a membership from Wix with no card here yet (memberships/waiting-for-card.ts): it runs until `nextPayment`'s day,
    * and that payment needs a card. `settingUp`: one was added, and is still being set up. Only while it waits (`card` is
@@ -906,6 +911,10 @@ export const customerMembershipCancelQuoteSchema = z.strictObject({
   paymentsLeft: z.array(customerMembershipPaymentLeftSchema),
   /** Monthly: the minimum term (2 months) and whether it is complete, as the Membership page reads it. Null for yearly. */
   minimumTerm: z.strictObject({ months: z.number().int(), complete: z.boolean() }).nullable(),
+  /** W96 (W111): `endsOn` is today, so there is no time left to change their mind. */
+  endsToday: z.literal(true).optional(),
+  /** W96: a change of plan is waiting for the renewal, and goes with the cancel. */
+  dropsPlanChange: z.literal(true).optional(),
   blocked: customerMembershipCancelBlockedSchema.nullable(),
 })
 export type CustomerMembershipCancelQuote = z.infer<typeof customerMembershipCancelQuoteSchema>

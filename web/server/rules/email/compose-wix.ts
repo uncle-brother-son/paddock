@@ -4,6 +4,7 @@
 import 'server-only'
 import { createElement } from 'react'
 import type { Queryable } from '@/server/db'
+import { RENEWAL_PLAN_NAME_SQL, RENEWAL_PRICE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { CARD_BY_SQL, NO_CARD_SINCE_SQL, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
 import { yearDayLine } from '@/lib/dates'
 import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
@@ -69,7 +70,7 @@ const made = async (to: string, subject: string, props: GenericEmailProps): Prom
 const MEMBER_SQL = `
 SELECT mp.name, c.first_name, (c.closed_at IS NOT NULL) AS closed, ${WAITING_SQL('m')} AS waiting, (m.subscription_status = 'past_due') AS overdue, mp.is_unlimited,
        (m.subscription_status = 'active' AND m.cancel_effective_date >= ${TODAY}) AS ending, (m.cancel_effective_date)::text AS last_day,
-       m.next_renewal_date::text AS renewal, (m.next_renewal_date - ${TODAY})::int AS days, mp.price_monthly::numeric(10,2)::text AS price,
+       m.next_renewal_date::text AS renewal, (m.next_renewal_date - ${TODAY})::int AS days, ${RENEWAL_PRICE_SQL('m')} AS price, ${RENEWAL_PLAN_NAME_SQL('m')} AS renews_as,
        (SELECT p.credits_remaining FROM membership_current_credits p WHERE p.membership_id = m.id) AS sessions_left,
        ${CARD_BY_SQL(`COALESCE(${NO_CARD_SINCE_SQL('m')}, now())`)}::text AS card_by
   FROM customer_memberships m
@@ -89,6 +90,8 @@ interface MemberRow {
   renewal: string
   days: number
   price: string
+  /** W96: the plan that payment is for: the one they have, or the one they go to with it. */
+  renews_as: string
   sessions_left: number | null
   /** W110b: the last day a card keeps it: its three days' own, or, before they start, what they would be from now. */
   card_by: string
@@ -142,7 +145,7 @@ export async function wixCardReminder(db: Queryable, row: OutboxRow, config: Ema
   const words = WIX_WORDS.reminder
   const day = yearDayLine(m.renewal)
   const today = m.days === 0
-  const intro = today ? words.todayIntro(greeting(m.first_name), m.name, pounds(m.price)) : words.intro(greeting(m.first_name), m.name, pounds(m.price), day)
+  const intro = today ? words.todayIntro(greeting(m.first_name), m.renews_as, pounds(m.price)) : words.intro(greeting(m.first_name), m.renews_as, pounds(m.price), day)
   return made(to, today ? words.todaySubject : words.subject(day), {
     site: config.site,
     preview: intro,

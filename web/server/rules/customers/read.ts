@@ -13,7 +13,7 @@ import type {
   StoreCreditTransactionRow,
 } from '@/contracts'
 import type { Queryable } from '@/server/db'
-import { CUSTOMER_MEMBERSHIP_COLUMNS, customerMemberships } from '@/server/rules/memberships/list'
+import { CUSTOMER_MEMBERSHIP_COLUMNS, customerMemberships, type MembershipReadOptions } from '@/server/rules/memberships/list'
 import { likeContaining } from '@/server/rules/admin/like'
 
 // W40: the profile's membership rows are read by memberships/list.ts, with the Subscriptions list. The column list is
@@ -176,9 +176,9 @@ ORDER BY e.starts_at DESC NULLS LAST, eb.created_at DESC, eb.id`
  * passes, booking history (latest session first), store credit balance and last 100 movements, and event bookings
  * (latest event first). A customer that doesn't exist has empty lists and a balance of '0'.
  */
-export async function getCustomerDetail(db: Queryable, customerId: string): Promise<CustomerDetailOutput> {
+export async function getCustomerDetail(db: Queryable, customerId: string, options: MembershipReadOptions = {}): Promise<CustomerDetailOutput> {
   const [memberships, sessionPasses, bookingHistory, balance, storeCreditHistory, eventBookings] = await Promise.all([
-    customerMemberships(db, customerId),
+    customerMemberships(db, customerId, options),
     db.query<CustomerSessionPassRow>(PASSES_SQL, [customerId]),
     db.query<CustomerBookingHistoryRow>(BOOKINGS_SQL, [customerId]),
     db.query<{ store_credit_balance: string }>(BALANCE_SQL, [customerId]),

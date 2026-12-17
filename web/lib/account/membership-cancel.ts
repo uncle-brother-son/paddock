@@ -70,13 +70,14 @@ function paymentsLeftWords(payments: readonly CustomerMembershipPaymentLeft[]): 
 /**
  * The note, as drawn: "Your 2-month minimum term is complete, so there are no more payments. Bookings from 12 November
  * will need paying for or cancelling. You can change your mind any time before then." Not drawn: inside the minimum term
- * (G20), why the payments are still due; a yearly membership, "There are no more payments."
+ * (G20), why the payments are still due; a yearly membership, "There are no more payments." W96: nothing of changing their
+ * mind when it ends today (a member from Wix past their payment day: W111), and that a change of plan still to come goes too.
  */
 function noteOf(quote: CustomerMembershipCancelQuote, endsOn: string): string {
   const term = quote.minimumTerm
   const count = quote.paymentsLeft.length
   const first = count > 0 ? (term ? WORDS.termNotComplete(term.months, count) : null) : term?.complete ? WORDS.termComplete(term.months) : WORDS.noMorePayments
-  return [...(first ? [first] : []), WORDS.bookingsFrom(dayMonthLine(endsOn)), WORDS.changeYourMind].join(' ')
+  return [...(first ? [first] : []), ...(quote.dropsPlanChange ? [WORDS.planChangeDropped] : []), WORDS.bookingsFrom(dayMonthLine(endsOn)), ...(quote.endsToday ? [] : [WORDS.changeYourMind])].join(' ')
 }
 
 export function membershipQuoteView(quote: CustomerMembershipCancelQuote): MembershipQuoteView {

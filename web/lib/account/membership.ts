@@ -3,8 +3,9 @@ import { dayMonthLine, shortDayMonthLine, whenLine, yearDayLine } from '@/lib/da
 import { pounds } from '@/lib/shop/money'
 
 import { cardTurnOf, type CardPopupMode, type CardPopupTurn } from './card'
+import { firstPaymentDueOf, scheduledPlanRow } from './plan-change'
 import type { MembershipPresses } from './presses'
-import { ACCOUNT_MEMBERSHIP_COPY as COPY } from './words'
+import { ACCOUNT_MEMBERSHIP_COPY as COPY, ACCOUNT_PLAN_CHANGE_COPY } from './words'
 
 // W92c: what the account's Membership page draws (MembershipCard, Figma 1104:19510, and its seven states), made from
 // the Worker's read (contracts/customer-account.ts) and nothing else. Words only: every figure and day is the Worker's,
@@ -31,8 +32,13 @@ export type MembershipPeriodView = { key: string; title: string | null; tag: str
  * no card for the membership (the W92h report's noticed 5), and, on a failed payment, the one that also offers to pay the
  * renewal (WQ224). WQ228 (W92i2): its words say the same: "Add card" when it opens Add card, "Update card (••••1234)"
  * otherwise (its `kind` stays `update_card`: it is the same press).
+ *
+ * W96 (not drawn): Change plan, and with a change still to come, Keep current plan (its undo: `changeId`).
  */
-export type MembershipActionView = { kind: 'cancel' | 'keep' | 'rejoin'; words: string; primary: boolean } | { kind: 'update_card'; words: string; primary: boolean; opens: CardPopupTurn }
+export type MembershipActionView =
+  | { kind: 'cancel' | 'keep' | 'rejoin' | 'change_plan'; words: string; primary: boolean }
+  | { kind: 'keep_plan'; words: string; primary: boolean; changeId: string }
+  | { kind: 'update_card'; words: string; primary: boolean; opens: CardPopupTurn }
 
 /**
  * A MembershipCard: its title and StatusTag; under them, the day the credits reset; a failed payment's note (G7); the
@@ -172,6 +178,8 @@ function rowsOf(membership: CustomerMembership): MembershipRowView[] {
   }
   const next = membership.nextPayment
   const running: Array<MembershipRowView | null> = [
+    // W96: the plan it changes to comes before the next payment, which is already that plan's price.
+    membership.scheduledPlan ? scheduledPlanRow(membership.scheduledPlan, membership, firstPaymentDueOf(membership)) : null,
     // W110b: one from Wix whose day has come with no card says it is due.
     next ? { key: 'next', label: membership.waitingForCard?.due ? COPY.paymentDue : COPY.nextPayment, value: COPY.paymentOn(pounds(next.amount), yearDayLine(next.on)) } : null,
     membership.endsOn ? { key: 'ends', label: COPY.membershipEnds, value: yearDayLine(membership.endsOn) } : null,
@@ -200,6 +208,10 @@ function actionsOf(membership: CustomerMembership, presses: MembershipPresses, r
     // WQ228: the button reads what its press opens: "Add card" when no card is saved, "Update card (••••1234)" when one is.
     const words = opens.mode === 'add' ? COPY.addCard : COPY.updateCard(membership.card?.last4 ?? null)
     actions.push({ kind: 'update_card', words, primary: membership.status === 'payment_failed' || membership.waitingForCard?.settingUp === false, opens })
+  }
+  if (presses.changePlan && membership.offers.changePlan) {
+    actions.push({ kind: 'change_plan', words: ACCOUNT_PLAN_CHANGE_COPY.changePlan, primary: false })
+    if (membership.scheduledPlan) actions.push({ kind: 'keep_plan', words: ACCOUNT_PLAN_CHANGE_COPY.keepCurrent, primary: false, changeId: membership.scheduledPlan.changeId })
   }
   if (membership.status === 'cancelling') {
     if (presses.keepMembership) actions.push({ kind: 'keep', words: COPY.keepMembership, primary: false })

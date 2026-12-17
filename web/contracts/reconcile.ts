@@ -66,8 +66,9 @@ export const reconcileItemSchema = z.object({
    * (server/rules/memberships/retry-payment.ts). The run only reads Stripe for it.
    * W57: `plan` is a membership plan's Stripe side (server/rules/catalog/plan-stripe.ts): a price change held, a plan
    * half made, an old price to archive or the product on or off sale. Last, so the older values keep their order.
+   * W96: `member_plan` is a member's change of plan whose charge is held (server/rules/memberships/plan-change.ts). Last.
    */
-  kind: z.enum(['order', 'flow', 'refund', 'claim', 'step', 'date_change', 'payment_retry', 'plan']),
+  kind: z.enum(['order', 'flow', 'refund', 'claim', 'step', 'date_change', 'payment_retry', 'plan', 'member_plan']),
   id: z.string(),
   outcome: z.enum(['finalised', 'undone', 'settled_elsewhere', 'refund_pending', 'refund_confirmed', 'refund_failed', 'left']),
   reason: z.string().optional(),
@@ -174,6 +175,12 @@ export const stuckCloseKindSchema = z.enum([
    * changed. `orderId` is the line's id (`lineId`). Last, so the older values keep their order.
    */
   'sanity_delete',
+  /**
+   * W96: a member's change of plan whose charge the automatic check has left for a person (`planChanges` on the list):
+   * recorded as not made, with what Stripe last showed, so the membership can be changed again. Nothing is sent to
+   * Stripe. `orderId` is the change's id. Last, so the older values keep their order.
+   */
+  'held_plan_change',
 ])
 export type StuckCloseKind = z.infer<typeof stuckCloseKindSchema>
 
@@ -376,6 +383,24 @@ export const stuckPaymentDateSchema = z.object({
 })
 export type StuckPaymentDateOutput = z.infer<typeof stuckPaymentDateSchema>
 
+/** W96: a member's change of plan still being charged for past the window: held for the automatic check, or for a person (`close`). */
+export const stuckPlanChangeSchema = z.object({
+  changeId: z.string(),
+  membershipId: z.string(),
+  customerId: z.string(),
+  customerName: z.string(),
+  /** The plan asked for. */
+  toPlan: z.string(),
+  amount: z.number(),
+  paymentIntentId: z.string().nullable(),
+  createdAt: z.string(),
+  ageMinutes: z.number(),
+  reason: z.string(),
+  words: z.string(),
+  close: stuckCloseTargetSchema.optional(),
+})
+export type StuckPlanChangeOutput = z.infer<typeof stuckPlanChangeSchema>
+
 /**
  * W47r: a past-due membership's payment tried again from the desk ("Try the payment again now") that got no clear
  * answer: held for the automatic check, which only reads Stripe (it never charges) until Stripe says how the payment
@@ -513,6 +538,8 @@ export const stuckListOutputSchema = z.object({
    * types still reads an older Worker's list, and an older staff app reads this one as before.
    */
   plans: z.array(stuckPlanSchema).optional(),
+  /** W96: members' changes of plan held. Optional, as `plans`. */
+  planChanges: z.array(stuckPlanChangeSchema).optional(),
   alert: z.object({ at: z.string(), words: z.string() }).nullable(),
 })
 export type StuckListOutput = z.infer<typeof stuckListOutputSchema>

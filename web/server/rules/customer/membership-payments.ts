@@ -13,13 +13,16 @@
 // What is listed, newest first:
 // - the first payment: the order that sold the membership took it (W13: the subscription's first invoice is made with
 //   a coupon for what the order took), so it is that order's membership line, and opens the order's receipt;
-// - a payment date change (W41): an order too, opening its receipt;
+// - a payment date change (W41), and the difference charged for a change of plan (W96): orders too, opening their receipts;
 // - every invoice of the membership's subscription that Stripe shows paid by a payment it took (a PaymentIntent that
 //   succeeded): a renewal (a failed one paid later, by Stripe's own retry or a press, is the same invoice: one
-//   payment), a plan change, anything else Stripe charged for it; and the first invoice too, when no paid order sold
+//   payment), a change of plan made in Stripe itself, anything else Stripe charged for it; and the first invoice too, when no paid order sold
 //   the membership (an older sale) and Stripe took money for it. Each opens its own receipt, by the invoice's number.
 // A failed attempt is no payment (its invoice isn't paid), and nor is a paid invoice with nothing taken (one a coupon
 // or the customer's balance paid, W41's £0 one) or one marked paid in Stripe with no payment of Stripe's.
+//
+// W96: each payment is named by the plan it paid for, not the one the member has now: an order's by its line, a renewal's by the
+// changes of plan finished before its invoice was made (`planAt`).
 //
 // Whose: the token's customer, while their account is open (a closed account has none), and only their memberships an
 // unpaid order didn't sell (WQ103, as the Membership page). Stripe is asked only for those memberships' subscriptions,
@@ -57,32 +60,49 @@ SELECT m.id, mp.name, m.billing_frequency, m.stripe_subscription_id, c.first_nam
  ORDER BY m.start_date, m.created_at, m.id`
 
 /**
- * The payments orders took for the memberships: the line that sold each, and each payment date change's line, on an
- * order of the customer's that was paid. Its card when it took one (the order read's own test and card, orders/
+ * The payments orders took for the memberships: the line that sold each, and each payment date change's and change of
+ * plan's line (W96), on an order of the customer's that was paid. Its card when it took one (the order read's own test and card, orders/
  * order-view.ts), and whether the line has been given back since.
  */
 const ORDER_PAYMENTS_SQL = `
 WITH mine AS (
-  SELECT m.id, m.order_line_item_id, mp.name
+  SELECT m.id, m.order_line_item_id, m.plan_id
     FROM customer_memberships m
     JOIN customers c ON c.id = m.customer_id
-    JOIN membership_plans mp ON mp.id = m.plan_id
    WHERE ${MINE_SQL}
 ), taken AS (
-  SELECT 'first' AS kind, mine.name, mine.order_line_item_id AS line_id FROM mine WHERE mine.order_line_item_id IS NOT NULL
+  SELECT 'first' AS kind, mine.plan_id, mine.order_line_item_id AS line_id FROM mine WHERE mine.order_line_item_id IS NOT NULL
   UNION ALL
-  SELECT 'payment_date_change', mine.name, l.id
+  SELECT 'payment_date_change', mine.plan_id, l.id
     FROM mine
     JOIN membership_payment_date_changes d ON d.membership_id = mine.id AND d.order_id IS NOT NULL
     JOIN order_line_items l ON l.order_id = d.order_id AND l.item_type = 'membership'
+  UNION ALL
+  SELECT 'plan_change', mine.plan_id, l.id
+    FROM mine
+    JOIN membership_plan_changes pc ON pc.membership_id = mine.id AND pc.order_id IS NOT NULL
+    JOIN order_line_items l ON l.order_id = pc.order_id AND l.item_type = 'membership'
 )
-SELECT t.kind, t.name, o.id AS order_id, extract(epoch FROM o.created_at)::float8 AS paid_at, l.line_total::text AS amount,
+SELECT t.kind, mp.name, o.id AS order_id, extract(epoch FROM o.created_at)::float8 AS paid_at, l.line_total::text AS amount,
        CASE WHEN ${ORDER_PAID_BY_CARD_SQL} THEN o.reader_payment->'card' END AS card,
        CASE WHEN l.refunded_at IS NOT NULL THEN 'full' WHEN l.card_refunded_amount > 0 THEN 'part' ELSE 'none' END AS refund
   FROM taken t
   JOIN order_line_items l ON l.id = t.line_id
+  JOIN membership_plans mp ON mp.id = COALESCE(l.membership_plan_id, t.plan_id)
   JOIN orders o ON o.id = l.order_id
  WHERE o.customer_id = $1::uuid AND ${ORDER_WAS_PAID_SQL}`
+
+/** W96: the changes of plan made to those memberships, the first first. `on`: a renewal's day; `finished_at`: the moment, in Stripe's seconds. */
+const PLAN_CHANGES_SQL = `
+SELECT pc.membership_id, pc.kind, pc.effective_date::text AS on, extract(epoch FROM pc.finished_at)::float8 AS finished_at,
+       fp.name AS from_name, pc.from_billing, tp.name AS to_name, pc.to_billing
+  FROM membership_plan_changes pc
+  JOIN customer_memberships m ON m.id = pc.membership_id
+  JOIN customers c ON c.id = m.customer_id
+  JOIN membership_plans fp ON fp.id = pc.from_plan_id
+  JOIN membership_plans tp ON tp.id = pc.to_plan_id
+ WHERE ${MINE_SQL} AND pc.status = 'done'
+ ORDER BY pc.finished_at, pc.created_at, pc.id`
 
 interface MembershipRow {
   id: string
@@ -94,8 +114,19 @@ interface MembershipRow {
   first_by_order: boolean
 }
 
+interface PlanChangeRow {
+  membership_id: string
+  kind: 'upgrade' | 'same_price' | 'waiting' | 'renewal'
+  on: string
+  finished_at: number
+  from_name: string
+  from_billing: string
+  to_name: string
+  to_billing: string
+}
+
 interface OrderPaymentRow {
-  kind: 'first' | 'payment_date_change'
+  kind: 'first' | 'payment_date_change' | 'plan_change'
   name: string
   order_id: string
   paid_at: number
@@ -214,6 +245,21 @@ function clientOf(make: () => StripeClient): StripeClient {
   }
 }
 
+/**
+ * W96: the plan and billing an invoice made at `created` (Stripe's seconds) was for. A change waiting for the renewal counts from
+ * that renewal's London day, whenever it was written here; any other, from its own moment.
+ */
+function planAt(row: MembershipRow, changes: readonly PlanChangeRow[], created: number): { name: string; billing: string | null } {
+  const mine = changes.filter((change) => change.membership_id === row.id)
+  const first = mine[0]
+  let plan = first ? { name: first.from_name, billing: first.from_billing as string | null } : { name: row.name, billing: row.billing_frequency }
+  for (const change of mine) {
+    const counts = change.kind === 'renewal' ? londonDateOfSeconds(created) >= change.on : created >= Number(change.finished_at)
+    if (counts) plan = { name: change.to_name, billing: change.to_billing }
+  }
+  return plan
+}
+
 /** A listed payment, with the moment it was paid (Stripe's seconds) for the order of the list. */
 type Dated = { at: number; payment: MembershipPayment }
 
@@ -240,6 +286,7 @@ export async function listMembershipPayments(db: Queryable, customerId: string, 
 
   const subscribed = memberships.filter((row) => row.stripe_subscription_id !== null)
   if (subscribed.length > 0) {
+    const changes = await db.query<PlanChangeRow>(PLAN_CHANGES_SQL, [customerId])
     const stripe = clientOf(options.stripe)
     const timing = stripeTiming(options.startedAt, options.now ?? Date.now)
     try {
@@ -258,7 +305,7 @@ export async function listMembershipPayments(db: Queryable, customerId: string, 
             payment: {
               kind,
               paidOn: londonDateOfSeconds(at),
-              name: row.name,
+              name: planAt(row, changes, invoice.created).name,
               amount: poundsOfPence(invoice.amount_paid),
               card: took.card,
               refund: refundOf(took.refunded, invoice.amount_paid),
@@ -310,12 +357,13 @@ export async function readMembershipReceipt(db: Queryable, customerId: string, n
   }
   if (!found?.taken) throw notFound()
   const { row, invoice, kind, taken } = found
+  const plan = planAt(row, await db.query<PlanChangeRow>(PLAN_CHANGES_SQL, [customerId]), invoice.created)
   return {
     number,
     kind,
     paidOn: londonDateOfSeconds(invoice.status_transitions?.paid_at ?? invoice.created),
-    name: row.name,
-    billing: billingOf(row.billing_frequency),
+    name: plan.name,
+    billing: billingOf(plan.billing),
     period: periodOf(invoice),
     amount: poundsOfPence(invoice.amount_paid),
     card: taken.card,

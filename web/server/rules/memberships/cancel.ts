@@ -50,6 +50,12 @@
 // W92fg2 (F-2, the W92fg-s3 review): the read before Stripe writes nothing, so a database failure there, its COMMIT
 // unanswered included, is a definite refusal on both channels (`readBeforeM1`): the website's `notWritten`, staff's
 // CONFLICT `try_again`. M1 answers its own as before (`inM1`).
+//
+// W96: a change of plan waiting for the renewal goes with the cancel (plan-change-scheduled.ts, `dropScheduledForCancel`): the
+// membership keeps the plan it has until it ends, and any payment still to come is at that plan's price. M1 ends it and leaves
+// the old price as a second Stripe step. The end is sent first: refused, M1 is put back with the change and its price, which was
+// never sent. Then the price; not confirmed, the cancel stands and that step stays left (briefs/W96-logs/cancel-proof.log: Stripe
+// takes the two in either order, for a change to yearly too). A cancel undone doesn't bring the change back.
 import 'server-only'
 import type { MembershipCancelOutput } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -63,6 +69,7 @@ import { stripeTiming } from '@/server/stripe/deadline'
 import { MEMBERSHIP_CANCEL_DIALOG_WORDS, MEMBERSHIP_CANCEL_NEW_WORDS, MEMBERSHIP_CANCEL_WORDS } from './failure-messages'
 import { leaveStepReplacing, newestOf, recordStepDone, stepEndEntry, stepStillBeingSent, trySendStep, type LeftStep, type OpenStep, type StepBy } from './left'
 import { formatIsoDate } from './payment-date-status'
+import { dropScheduledForCancel, restoreScheduled, takeBackPriceStep, type DroppedChange } from './plan-change-scheduled'
 import { dayBefore, endAtRenewal, londonDateOf, readStripeTerm, type StripeTerm } from './renewal-moments'
 import { CARD_BEING_SET_UP_SQL, WAITING_SQL } from './waiting-sql'
 
@@ -198,6 +205,9 @@ export interface MembershipFacts {
   cancel_effective_date: string | null
   today: string
   payment_date_changing: boolean
+  /** W96: a change of plan being paid for; one waiting for the renewal. */
+  plan_changing: boolean
+  plan_scheduled: boolean
   /** W92g: the plan's price for the membership's billing (money text), as the account's Membership page reads it; null when the plan has none. */
   price: string | null
   /** W92g (WQ103): an unpaid checkout holds it (its own line on an order still being paid, or whose payment failed). */
@@ -222,6 +232,8 @@ SELECT cm.id, cm.customer_id, cm.start_date::text AS start_date, cm.next_renewal
        (now() AT TIME ZONE 'Europe/London')::date::text AS today,
        EXISTS (SELECT 1 FROM membership_payment_date_changes p
                WHERE p.membership_id = cm.id AND p.status = 'pending') AS payment_date_changing,
+       EXISTS (SELECT 1 FROM membership_plan_changes pc WHERE pc.membership_id = cm.id AND pc.status = 'charging') AS plan_changing,
+       EXISTS (SELECT 1 FROM membership_plan_changes pc WHERE pc.membership_id = cm.id AND pc.status = 'scheduled') AS plan_scheduled,
        (SELECT (CASE WHEN cm.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text
           FROM membership_plans mp WHERE mp.id = cm.plan_id) AS price,
        EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
@@ -255,6 +267,8 @@ interface Recorded {
   step: LeftStep | null
   /** Steps still open that this press's step replaced: left again if this press is put back. */
   replaced: OpenStep[]
+  /** W96: the change of plan a cancel dropped, and its price step. */
+  dropped: DroppedChange | null
 }
 
 const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
@@ -357,6 +371,10 @@ export async function checkCancel(q: Queryable, facts: MembershipFacts): Promise
   }
   // W110: its first payment is being set up in Stripe, so whether there is a subscription to end isn't known yet.
   if (facts.card_being_set_up) throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
+  // W96: a change of plan whose charge is with Stripe, or whose price its own press may still be sending.
+  if (facts.plan_changing || (facts.plan_scheduled && facts.stripe_subscription_id && (await stepStillBeingSent(q, facts.stripe_subscription_id, 'price')))) {
+    throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
+  }
   return { ...facts, next_renewal_date: nextRenewalDate }
 }
 
@@ -368,6 +386,8 @@ export async function checkUndo(q: Queryable, facts: MembershipFacts): Promise<M
   // W41 (brief item 4): a pending payment date change holds the membership against an undo too. One can only meet a
   // scheduled cancel that arrived after its P1 (the webhook copying a cancel made in Stripe, or a legacy cancel).
   if (facts.payment_date_changing) throw accountRefusal('CONFLICT', 'undo_cancel', 'payment_date_changing', MEMBERSHIP_CANCEL_NEW_WORDS.paymentDateChanging)
+  // W96: the same for a change of plan whose charge is with Stripe.
+  if (facts.plan_changing) throw accountRefusal('CONFLICT', 'undo_cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
   if (facts.stripe_subscription_id && (await stepStillBeingSent(q, facts.stripe_subscription_id, 'cancel_at'))) {
     throw accountRefusal('CONFLICT', 'undo_cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
   }
@@ -445,6 +465,7 @@ async function record(tx: Tx, action: Action, facts: MembershipFacts, end: Cance
   const left = facts.stripe_subscription_id
     ? await leaveStepReplacing(tx, { membershipId: facts.id, subscriptionId: facts.stripe_subscription_id, kind: 'cancel_at', want: { cancelAt } }, by(options))
     : null
+  const dropped = action === 'cancel' ? await dropScheduledForCancel(tx, facts.id, by(options)) : null
   await audit.record(tx, {
     actorType: options.actor.channel,
     actorId: options.actor.id,
@@ -461,7 +482,7 @@ async function record(tx: Tx, action: Action, facts: MembershipFacts, end: Cance
       stepId: left?.step.id ?? null,
     },
   })
-  return { membership, end, before: facts.cancel_effective_date, after, step: left?.step ?? null, replaced: left?.replaced ?? [] }
+  return { membership, end, before: facts.cancel_effective_date, after, step: left?.step ?? null, replaced: left?.replaced ?? [], dropped }
 }
 
 /**
@@ -503,7 +524,23 @@ async function putBack(db: Db, action: Action, recorded: Recorded & { step: Left
         },
       },
     ])
+    // W96: the change of plan it dropped is back too, with its price. Not when the membership is set to end all the same (above).
+    const { dropped } = recorded
+    if (restored && dropped) {
+      await restoreScheduled(tx, dropped.change, by(options), stripeSaid)
+      if (dropped.left) await takeBackPriceStep(tx, dropped.left, by(options), stripeSaid)
+    }
   })
+}
+
+/** W96: the old price of a dropped change of plan, once the end is in Stripe. Answers what is still to do: the step is listed, and the automatic check's. */
+async function sendDroppedPrice(db: Db, dropped: DroppedChange | null, options: CancelOptions): Promise<Pick<MembershipCancelOutput, 'left'>> {
+  if (!dropped?.left) return {}
+  const { step } = dropped.left
+  const answer = await trySendStep(options.stripe(), step, stripeTiming(options.startedAt))
+  if (answer.kind !== 'done') return { left: { stepId: step.id, message: MEMBERSHIP_CANCEL_NEW_WORDS.left } }
+  await recordStepDone(db, step, by(options), answer.detail).catch(() => false)
+  return {}
 }
 
 /**
@@ -519,7 +556,7 @@ async function sendToStripe(db: Db, action: Action, recorded: Recorded, options:
   if (answer.kind === 'done') {
     // If the row can't be written the step stays open: reconcile reads Stripe, finds it done, and writes it then.
     await recordStepDone(db, step, by(options), answer.detail).catch(() => false)
-    return { stripeUpdated: true }
+    return { stripeUpdated: true, ...(await sendDroppedPrice(db, recorded.dropped, options)) }
   }
   if (answer.kind === 'unclear') return { stripeUpdated: false, left: { stepId: step.id, message: MEMBERSHIP_CANCEL_NEW_WORDS.left } }
   const stripeSaid = answer.message.trim() || MEMBERSHIP_CANCEL_WORDS.stripeFailed

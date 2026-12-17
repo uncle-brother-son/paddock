@@ -599,7 +599,7 @@ describe("W70a (the W70 audit's L2; H-plan 4.3): a plan deleted in Sanity that a
   const closeRows = (lineId: string) =>
     database.db.query<{ actor_id: string | null; entity_type: string; details: Record<string, unknown> }>("SELECT actor_id, entity_type, details FROM audit_log WHERE action = 'order.close' AND entity_id = $1", [lineId])
 
-  it('the line names the plan and says what to do, with Mark sorted; the contract carries it; the kind is the last of the close kinds and of what a plan line is', async () => {
+  it('the line names the plan and says what to do, with Mark sorted; the contract carries it; the kind keeps its place in the close kinds (W96’s came after it)', async () => {
     const { id } = await kept('All Access')
     const [refusal] = await refusals(id)
     const lines = await linesOf(id)
@@ -611,7 +611,7 @@ describe("W70a (the W70 audit's L2; H-plan 4.3): a plan deleted in Sanity that a
     )
     const parsed = stuckListOutputSchema.parse(JSON.parse(JSON.stringify(await stuckList(database.db))))
     expect(parsed.plans?.find((line) => line.planId === id)?.what).toBe('sanity_delete')
-    expect(stuckCloseKindSchema.options.at(-1)).toBe('sanity_delete')
+    expect(stuckCloseKindSchema.options.slice(-2)).toEqual(['sanity_delete', 'held_plan_change'])
     // Still listed once the members have moved: only taking it off sale, or a person, ends it.
     await priceChange(id, 'done')
     expect(await linesOf(id)).toHaveLength(1)

@@ -235,7 +235,7 @@ const countKinds = (rows) => rows.reduce((into, row) => ({ ...into, [row.kind]: 
 
 /**
  * What has happened to a row since it was imported that must not be thrown away: money taken or given here, a Stripe
- * subscription, or (a real person's) sign-in. `b`, `m`, `p`, `g`, `s`, `c` the row itself.
+ * subscription, a change of plan (W96), or (a real person's) sign-in. `b`, `m`, `p`, `g`, `s`, `c` the row itself.
  */
 const IN_USE = {
   booking: `
@@ -246,7 +246,7 @@ const IN_USE = {
   membership: `
     (m.stripe_subscription_id IS NOT NULL OR EXISTS (SELECT 1 FROM bookings x WHERE x.redeemed_membership_id = m.id) OR EXISTS (SELECT 1 FROM addon_order_lines x WHERE x.redeemed_membership_id = m.id)
      OR EXISTS (SELECT 1 FROM membership_payment_date_changes x WHERE x.membership_id = m.id)
-     OR EXISTS (SELECT 1 FROM audit_log x WHERE x.entity_type = 'membership' AND x.entity_id = m.id::text AND x.action = 'membership.first_payment'))`,
+     OR EXISTS (SELECT 1 FROM audit_log x WHERE x.entity_type = 'membership' AND x.entity_id = m.id::text AND x.action IN ('membership.first_payment', 'membership.plan_change')))`,
   pass: 'EXISTS (SELECT 1 FROM bookings x WHERE x.redeemed_session_pass_id = p.id)',
   gift_card: "(EXISTS (SELECT 1 FROM gift_card_redemptions x WHERE x.gift_card_id = g.id) OR EXISTS (SELECT 1 FROM store_credit_transactions x WHERE x.gift_card_id = g.id) OR g.remaining_balance <> (r.details->>'balance')::numeric)",
   session: 'EXISTS (SELECT 1 FROM bookings x WHERE x.session_id = s.id)',

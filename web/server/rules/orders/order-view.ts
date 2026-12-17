@@ -31,12 +31,16 @@
 // (CHANGE_STORE_CREDIT_SQL), though the order itself holds the card's money alone.
 //
 // W94b (WQ263): and the VAT included in it, for the receipt (`totals.vatIncluded`: ORDER_VATABLE_PENCE_SQL, then vat.ts).
+//
+// W96: the order that sold a membership goes on saying the plan and billing it sold, whatever the member has changed to
+// since; and the order of a change of plan is a membership charge of its own kind.
 import 'server-only'
 import type { OrderView, OrderViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
+import { SOLD_BILLING_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { eventRevisionSql } from '@/server/rules/email/sql'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { londonIso } from '@/server/rules/shop/events'
@@ -211,14 +215,14 @@ SELECT l.id, l.item_type, l.quantity, l.line_total::text AS line_total, (l.refun
  WHERE l.order_id = $1::uuid AND l.item_type IN ('product', 'gift_card')
  ORDER BY l.created_at, l.id`
 
-/** A membership this order sold, by its row (written or patched by T2, which names its line). */
+/** A membership this order sold, by its row (written or patched by T2, which names its line), on the plan it was sold on (W96). */
 const MEMBERSHIPS_SQL = `
-SELECT mp.name, mp.level, mp.sanity_plan_id, m.billing_frequency, l.unit_price::text AS price, m.subscription_status,
+SELECT mp.name, mp.level, mp.sanity_plan_id, ${SOLD_BILLING_SQL('m')} AS billing_frequency, l.unit_price::text AS price, m.subscription_status,
        to_char(m.start_date, 'YYYY-MM-DD') AS start_date, to_char(m.next_renewal_date, 'YYYY-MM-DD') AS next_renewal_date,
        mp.is_unlimited, mp.sessions_included, COALESCE(mp.addons_included, 0) AS addons_included
   FROM order_line_items l
   JOIN customer_memberships m ON m.order_line_item_id = l.id
-  JOIN membership_plans mp ON mp.id = m.plan_id
+  JOIN membership_plans mp ON mp.id = COALESCE(l.membership_plan_id, m.plan_id)
  WHERE l.order_id = $1::uuid AND l.item_type = 'membership'
  ORDER BY l.created_at, l.id`
 
@@ -234,13 +238,14 @@ SELECT pt.name, pt.level, pt.sanity_pass_type_id, l.unit_price::text AS price, C
 
 /**
  * W92b: the membership lines that sold no membership of their own (no membership names the line): a payment date
- * change (its row names the order), or a sale at the Paddock whose membership isn't on the account. Never the change's
+ * change or a change of plan (W96; its row names the order), or a sale at the Paddock whose membership isn't on the account. Never the change's
  * staff fields (who, the override reason, any failure words).
  */
 const MEMBERSHIP_CHARGES_SQL = `
 SELECT mp.name, l.line_total::text AS price, (l.refunded_at IS NOT NULL) AS refunded,
        (SELECT to_char(d.new_renewal_date, 'YYYY-MM-DD') FROM membership_payment_date_changes d
-         WHERE d.order_id = l.order_id ORDER BY d.created_at DESC, d.id LIMIT 1) AS new_payment_date
+         WHERE d.order_id = l.order_id ORDER BY d.created_at DESC, d.id LIMIT 1) AS new_payment_date,
+       EXISTS (SELECT 1 FROM membership_plan_changes pc WHERE pc.order_id = l.order_id) AS plan_change
   FROM order_line_items l
   LEFT JOIN membership_plans mp ON mp.id = l.membership_plan_id
  WHERE l.order_id = $1::uuid AND l.item_type = 'membership'
@@ -454,7 +459,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       renewalCard,
     })),
     membershipCharges: membershipCharges.map((charge) => ({
-      kind: charge.new_payment_date === null ? 'membership' : 'payment_date_change',
+      kind: charge.plan_change ? 'plan_change' : charge.new_payment_date === null ? 'membership' : 'payment_date_change',
       name: charge.name,
       price: charge.price,
       refunded: charge.refunded,
@@ -596,6 +601,7 @@ interface MembershipChargeRow {
   price: string
   refunded: boolean
   new_payment_date: string | null
+  plan_change: boolean
 }
 
 interface StandaloneAddOnRow {

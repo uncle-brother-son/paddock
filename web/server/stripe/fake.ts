@@ -1524,7 +1524,9 @@ export class FakeStripe implements StripeClient {
           // modelled that charge: it fails loudly, so a send without the Worker's interval guard can't pass a test.
           const intervalOf = (priceId: string): string => (this.pricesById.get(priceId)?.['recurring'] as { interval: string } | null | undefined)?.interval ?? 'month'
           const from = sub.items.data[0]?.price.id
-          if (from !== undefined && intervalOf(from) !== intervalOf(item.price)) {
+          // W96: but not with the renewal's own `trial_end` in the same request: nothing is charged before it (the test clock's
+          // run, briefs/W96-logs/clock-proof.log), and the period was set to end then, above.
+          if (from !== undefined && intervalOf(from) !== intervalOf(item.price) && params.trial_end === undefined) {
             throw new Error(`The fake has not modelled a price switch across intervals (${intervalOf(from)} to ${intervalOf(item.price)}): Stripe would restart the period and charge at once.`)
           }
           for (const one of sub.items.data) one.price = { id: item.price }

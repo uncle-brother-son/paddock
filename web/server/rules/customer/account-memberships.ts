@@ -24,7 +24,8 @@
 // - The end: W40's end date (`membershipEnd`), the day after the last day; a membership refunded with no last day
 //   ended on the day its line was refunded.
 // - The next payment: the plan's price for the billing (renewals are charged at it: a promo takes off the first
-//   payment only, and a price change moves every member at their next renewal, W57), on `next_renewal_date`.
+//   payment only, and a price change moves every member at their next renewal, W57), on `next_renewal_date`. W96: with a
+//   change of plan waiting for that renewal, the plan and billing it changes to (memberships/renews-on-sql.ts).
 // - A failed payment (G7, WQ194): the unpaid renewal's day (`next_renewal_date` stays on it until it is paid); what is
 //   still to pay and the next try from Stripe (two reads: the subscription, then its newest invoice), and the bookings
 //   its credits paid for that now wait for a payment (`membership_mark_payment_failed` flagged them).
@@ -35,6 +36,7 @@ import type { CustomerMembership, CustomerMembershipNextTry, CustomerMembershipP
 import type { Queryable } from '@/server/db'
 import { cancelOffered, MINIMUM_TERM_MONTHS, membershipEnd } from '@/server/rules/memberships/cancel'
 import { londonDateOfSeconds } from '@/server/rules/memberships/payment-date'
+import { RENEWAL_PRICE_SQL, SCHEDULED_CHANGE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { CARD_BEING_SET_UP_SQL, CARD_BY_SQL, NO_CARD_SINCE_SQL, RENEWAL_MOMENT, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
 import { LONDON_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import type { StripeClient } from '@/server/stripe/client'
@@ -81,7 +83,7 @@ SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
        ${LONDON_NOW_SQL}::date::text AS today,
        mp.is_unlimited, COALESCE(mp.addons_included, 0) AS addons_included, m.addon_credits_remaining, m.bonus_addon_credits,
        m.is_herd, (m.herd_override IS NULL) AS herd_by_rule, (${HERD_FROM_SQL})::text AS herd_from,
-       (CASE WHEN m.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text AS price,
+       ${RENEWAL_PRICE_SQL('m')} AS price, ${SCHEDULED_CHANGE_SQL('m')} AS scheduled_plan,
        c.saved_card_brand, c.saved_card_last4, ${WAITING_SQL('m')} AS waiting, ${CARD_BEING_SET_UP_SQL('m')} AS setting_up,
        COALESCE(now() >= ${RENEWAL_MOMENT('m')}, false) AS renewal_come, ${CARD_BY_SQL(NO_CARD_SINCE_SQL('m'))}::text AS card_by,
        m.stripe_subscription_id, c.stripe_customer_id,
@@ -143,7 +145,9 @@ interface MembershipFacts {
   is_herd: boolean
   herd_by_rule: boolean
   herd_from: string | null
+  /** What the next renewal takes. */
   price: string | null
+  scheduled_plan: CustomerMembership['scheduledPlan'] | null
   saved_card_brand: string | null
   saved_card_last4: string | null
   /** W110: from Wix, with no card here yet; and one is being set up. */
@@ -166,6 +170,8 @@ export interface MembershipsReadOptions {
   startedAt: number
   /** The clock (tests). */
   now?: () => number
+  /** W96: the switch lets a customer change plan (customer/account-switch.ts, `customerPlanChangesPathOff`). */
+  planChanges?: boolean
 }
 
 /** Whole pence as pounds and pence ("4500" to "45.00"): Stripe's amounts are whole pence. */
@@ -271,7 +277,11 @@ function minimumTermComplete(row: MembershipFacts): boolean {
   return membershipEnd({ startDate: row.start_date, nextRenewalDate: row.next_renewal_date, billingFrequency: row.billing_frequency }).endDate === row.next_renewal_date
 }
 
-function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): CustomerMembership {
+/** W96: whether Change plan is offered: running, with a day to pay next and no end set. Anything passing is the quote's to say. */
+const planChangeOffered = (row: MembershipFacts): boolean =>
+  row.last_day === null && row.next_renewal_date !== null && (row.subscription_status === 'active' || (row.waiting && row.subscription_status === 'past_due'))
+
+function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null, planChanges: boolean): CustomerMembership {
   const status = statusOf(row)
   const ended = status === 'ended'
   const billing = row.billing_frequency === 'yearly' ? 'yearly' : 'monthly'
@@ -319,7 +329,8 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
           }
         : null,
     // W92fg-fixes (the W92g report's noticed 1): W40's own standing checks, so a paused or status-less one offers none.
-    offers: { cancel: !ended && cancelOffered({ subscription_status: row.subscription_status, cancel_effective_date: row.last_day, next_renewal_date: row.next_renewal_date }) },
+    offers: { cancel: !ended && cancelOffered({ subscription_status: row.subscription_status, cancel_effective_date: row.last_day, next_renewal_date: row.next_renewal_date }), ...(planChanges && planChangeOffered(row) ? { changePlan: true as const } : {}) },
+    ...(row.scheduled_plan && !ended ? { scheduledPlan: row.scheduled_plan } : {}),
     ...(row.waiting ? { waitingForCard: { settingUp: row.setting_up, ...(status === 'active' && row.renewal_come && !row.setting_up ? { due: true as const } : {}) } } : {}),
   }
 }
@@ -347,7 +358,7 @@ export async function listCustomerMemberships(db: Queryable, customerId: string,
       if (stripe === undefined) stripe = clientOf(options.stripe)
       stripeSays = stripe ? await readNextTry(stripe, row, stripeTiming(options.startedAt, now), now()) : UNKNOWN
     }
-    memberships.push(membershipOf(row, stripeSays))
+    memberships.push(membershipOf(row, stripeSays, options.planChanges === true))
   }
   return { memberships: inPageOrder(memberships) }
 }

@@ -25,6 +25,7 @@
 // subject's row locks, never before them), and the watch is read as ended under it, so the money is put back once.
 import 'server-only'
 import { PAYMENT_DATE_RECONCILE_ENTITY, PAYMENT_DATE_REFUND_WATCH_STEP } from '@/server/rules/memberships/payment-date'
+import { PLAN_CHANGE_RECONCILE_ENTITY, PLAN_CHANGE_REFUND_WATCH_STEP } from '@/server/rules/memberships/plan-change'
 import { audit, type AuditEntry } from '@/server/audit'
 import type { Db, Tx } from '@/server/db'
 import type { StripeClient } from '@/server/stripe/client'
@@ -59,6 +60,8 @@ const lockRefund = (tx: Tx, refundId: string): Promise<unknown> => tx.query('SEL
 
 /** What the subject's own row is on: a compensation's order; W32a: a late refund's order or flow (`reader_payment`). */
 const subjectEntity = (watch: WatchDetails): string =>
+  // W96: and an upgrade's that wasn't made, its change.
+  watch.on === 'compensation' && watch.step === PLAN_CHANGE_REFUND_WATCH_STEP ? PLAN_CHANGE_RECONCILE_ENTITY :
   // W41: a payment date change's compensation refund names its change (memberships/payment-date.ts), which has no order.
   watch.on === 'compensation' ? (watch.step === PAYMENT_DATE_REFUND_WATCH_STEP ? PAYMENT_DATE_RECONCILE_ENTITY : (watch.late ?? 'order')) : watch.on
 

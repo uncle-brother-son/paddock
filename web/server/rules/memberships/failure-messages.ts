@@ -237,6 +237,9 @@ export const PAYMENT_DATE_REFUSALS = {
   /** After a change, until its new date arrives. `changedOn` is null when the day it was changed isn't known. */
   changedRecently: (changedOn: string | null, from: string): string => `${changedOn ? `Changed on ${changedOn}. ` : ''}It can be changed again from ${from}.`,
   inProgress: 'A payment date change is already in progress for this membership',
+  /** W96. */
+  planChanging: 'A change of plan is being paid for on this membership',
+  planScheduled: 'A change of plan is scheduled for this membership. Undo it first',
   noMonthlyPrice: 'The plan has no monthly price',
 } as const
 

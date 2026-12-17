@@ -58,8 +58,10 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  *
  * W106: the footer's newsletter sign-up (`newsletter`, POST shop/newsletter), guarded as the Contact form is
  * (server/rules/klaviyo/newsletter.ts).
+ *
+ * W96: a member's own change of plan, and its undo (`plan_change`): a dearer one is a payment Stripe is asked for.
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export', 'contact', 'newsletter'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export', 'contact', 'newsletter', 'plan_change'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

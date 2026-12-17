@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isReservedSlug, RESERVED_SLUGS, slugProblem } from './reserved-slugs'
+import { OLD_ADDRESSES } from '../seo/old-addresses'
+import { isReservedSlug, OLD_SITE_SLUGS, OWN_ROUTES, RESERVED_SLUGS, slugProblem } from './reserved-slugs'
 import { checkSlug } from '../../../studio/lib/checks'
 
 // Brief W72, item 3 (WQ26): one list, read by the site and by the Studio.
@@ -11,7 +12,21 @@ const schema = (file: string) => readFileSync(path.join(STUDIO, 'schemaTypes', f
 
 describe('the reserved words', () => {
   it('are the ten of WQ26', () => {
-    expect([...RESERVED_SLUGS]).toEqual(['shop', 'events', 'blog', 'info', 'checkout', 'account', 'auth', 'waiver', 'book', 'api'])
+    expect([...OWN_ROUTES]).toEqual(['shop', 'events', 'blog', 'info', 'checkout', 'account', 'auth', 'waiver', 'book', 'api'])
+  })
+
+  it("W96 (W111): and the old site's eighteen", () => {
+    expect([...OLD_SITE_SLUGS]).toEqual([
+      'gallery', 'loyalty', 'referral', 'my-rewards', 'safety', 'contrast-therapy', 'about-2', 'book-online', 'plan-customization', 'gift-card',
+      'coming-soon-01', 'optin-form', 'payment-request-page', 'sms-privacy-policy', 'sms-terms-and-conditions', 'members-area', 'profile', 'reminders',
+    ])
+    expect([...RESERVED_SLUGS]).toEqual([...OWN_ROUTES, ...OLD_SITE_SLUGS])
+  })
+
+  it('W96: every old address that is sent on, and is one a page could have, is on the list (a page there would never be seen)', () => {
+    const single = OLD_ADDRESSES.map(([from]) => from.slice(1)).filter((from) => /^[a-z0-9-]+$/.test(from))
+    expect(single.length).toBeGreaterThan(10)
+    expect(single.filter((slug) => !isReservedSlug(slug))).toEqual([])
   })
 
   it.each([...RESERVED_SLUGS])("%s is refused as a page's slug, by the site and by the Studio", (word) => {
@@ -37,8 +52,7 @@ describe('the reserved words', () => {
     expect(slugProblem(slug, 'product')).not.toBeNull()
   })
 
-  it('gift-card is free anywhere else, and so is a longer product slug', () => {
-    expect(checkSlug('gift-card', 'page')).toBe(true)
+  it("gift-card is free as an info page's slug, and so is a longer product slug", () => {
     expect(checkSlug('gift-card', 'info')).toBe(true)
     expect(checkSlug('gift-card-holder', 'product')).toBe(true)
   })

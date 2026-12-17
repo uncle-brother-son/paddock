@@ -490,7 +490,7 @@ describe('the detail (getCustomerDetail)', () => {
           })
           expect(Object.keys(mo['memberships']?.[0] ?? {}).some((name) => name.startsWith('pdc_'))).toBe(false)
           expect(Object.keys(mo['memberships']?.[0] ?? {}).sort()).toEqual(
-            [...CUSTOMER_MEMBERSHIP_COLUMNS, 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override'].sort()
+            [...CUSTOMER_MEMBERSHIP_COLUMNS, 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override', 'plan_change_blocked'].sort()
           )
           // W40 (W35 row 10): the rows are read by memberships/list.ts now, and say whether the membership was refunded.
           expect(mo['memberships']?.[0]?.['refunded']).toBe(false)

@@ -2038,9 +2038,10 @@ describe('the membership reads (brief W40 item 5; W35 row 10)', () => {
       expect(answer.status).toBe(200)
       const mo = answer.data?.find((row) => row['id'] === ID.membership)
       expect(Object.keys(mo ?? {}).sort()).toEqual(
-        [...MEMBERSHIP_LIST_COLUMNS, 'first_name', 'last_name', 'email', 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override'].sort()
+        [...MEMBERSHIP_LIST_COLUMNS, 'first_name', 'last_name', 'email', 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override', 'plan_change_blocked'].sort()
       )
-      expect(Object.keys(mo ?? {}).sort()).toEqual(Object.keys(membershipListRowSchema.shape).sort())
+      // W96, a named difference: `scheduled_plan_change` is there only with a change of plan waiting for the renewal.
+      expect([...Object.keys(mo ?? {}), 'scheduled_plan_change'].sort()).toEqual(Object.keys(membershipListRowSchema.shape).sort())
       expect(mo).toMatchObject({
         customer_id: ID.member,
         first_name: 'Mo',
@@ -2092,7 +2093,7 @@ describe('the membership reads (brief W40 item 5; W35 row 10)', () => {
     await onASeed(async () => {
       const mo = (await profile(ID.member)).data?.memberships[0]
       expect(Object.keys(mo ?? {}).sort()).toEqual(
-        [...CUSTOMER_MEMBERSHIP_COLUMNS, 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override'].sort()
+        [...CUSTOMER_MEMBERSHIP_COLUMNS, 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override', 'plan_change_blocked'].sort()
       )
       expect(mo).toMatchObject({ id: ID.membership, stripe_subscription_id: MO_SUBSCRIPTION, refunded: false, next_renewal_date: '2026-12-10' })
       // A cancel shows on both reads at once, with the payment date button refused for it.

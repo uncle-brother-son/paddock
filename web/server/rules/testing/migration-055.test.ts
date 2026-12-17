@@ -5,6 +5,7 @@ import type { Db } from '@/server/db'
 import { fixtures, insert } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { DOWN_055, SQL_055 } from './migration-055'
+import { DOWN_056 } from './migration-056'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W110: migration 055, what the import from Wix needs. Written but NOT applied to live; the lead applies it, after
@@ -49,6 +50,9 @@ describe('migration 055 (brief W110): the import from Wix', () => {
   beforeAll(async () => {
     pg = await startRealPostgres()
     db = pg.connect()
+    // W96: 056 changes the credit job and the email kinds again, and the saved schema carries it. Taken out first, by its own
+    // Down, so this file holds 055 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_056))
     await pg.admin.unsafe(`${LIVE_ROLES_SQL}
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO paddock_worker;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
@@ -86,6 +90,7 @@ describe('migration 055 (brief W110): the import from Wix', () => {
   it('the saved schema carries it; its Down takes it away; applied again it is the saved schema', async () => {
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_056))
       const saved = await catalog(fresh)
       expect(await catalog()).toEqual(saved)
       await runDown()

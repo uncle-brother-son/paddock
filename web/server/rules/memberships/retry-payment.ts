@@ -153,6 +153,8 @@ interface Facts {
   saved_card_brand: string | null
   bookings_waiting: number | string
   date_change_pending: boolean
+  /** W96: a change of plan's charge is with Stripe. */
+  plan_changing: boolean
   /** W110: from Wix, with no card here yet. */
   waiting_for_card: boolean
 }
@@ -168,6 +170,7 @@ SELECT cm.id, cm.customer_id, cm.subscription_status, cm.stripe_subscription_id,
        (SELECT count(*)::int FROM bookings b
         WHERE b.redeemed_membership_id = cm.id AND b.redemption_source = 'membership_credit' AND b.status = 'payment_needed') AS bookings_waiting,
        EXISTS (SELECT 1 FROM membership_payment_date_changes p WHERE p.membership_id = cm.id AND p.status = 'pending') AS date_change_pending,
+       EXISTS (SELECT 1 FROM membership_plan_changes pc WHERE pc.membership_id = cm.id AND pc.status = 'charging') AS plan_changing,
        ${WAITING_SQL('cm')} AS waiting_for_card
 FROM customer_memberships cm
 JOIN membership_plans mp ON mp.id = cm.plan_id
@@ -220,7 +223,7 @@ async function cardAndTurnRefusal(db: Queryable, row: Ready, defaultPaymentMetho
   const steps = await openSteps(db)
   if (steps.some((step) => step.kind === 'payment_method' && step.customerId === row.customer_id)) return no('CONFLICT', 'card_step_open', PAYMENT_RETRY_REFUSALS.cardStepOpen)
   if (row.date_change_pending) return no('CONFLICT', 'payment_date_changing', PAYMENT_RETRY_REFUSALS.paymentDateChanging)
-  if (steps.some((step) => step.subscriptionId === row.stripe_subscription_id)) return no('CONFLICT', 'step_open', PAYMENT_RETRY_REFUSALS.stepOpen)
+  if (row.plan_changing || steps.some((step) => step.subscriptionId === row.stripe_subscription_id)) return no('CONFLICT', 'step_open', PAYMENT_RETRY_REFUSALS.stepOpen)
   if ((await db.query(OPEN_RETRIES_SQL, [row.id])).length > 0) return no('CONFLICT', 'retry_held', PAYMENT_RETRY_REFUSALS.retryHeld)
   return null
 }

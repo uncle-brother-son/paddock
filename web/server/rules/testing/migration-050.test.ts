@@ -12,6 +12,7 @@ import { DOWN_052 } from './migration-052'
 import { DOWN_053 } from './migration-053'
 import { DOWN_054 } from './migration-054'
 import { DOWN_055 } from './migration-055'
+import { DOWN_056 } from './migration-056'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -234,8 +235,9 @@ describe('migration 050 (brief W92z2): no sign-in by password, unused rights tak
   beforeAll(async () => {
     pg = await startRealPostgres()
     // W102: 051's table and its two kinds, the last in the check, are in the saved schema too (migration-051.test.ts holds
-    // that), and W103's 052, W104's 053, W106's 054 and W110's 055 after it. Taken out first, the latest first, each by its own Down, so this file
+    // that), and W103's 052, W104's 053, W106's 054, W110's 055 and W96's 056 after it. Taken out first, the latest first, each by its own Down, so this file
     // holds 050 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_056))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_055))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_054))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_053))
@@ -315,6 +317,7 @@ describe('migration 050 (brief W92z2): no sign-in by password, unused rights tak
     expect(EMAIL_KINDS.slice(0, 24)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_056))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_055))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_054))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_053))

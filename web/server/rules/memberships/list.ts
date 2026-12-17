@@ -7,13 +7,25 @@
 // (order_line_items.refunded_at, stamped by the refund pipeline). The screens show "Refunded" for it in place of
 // "Cancelled". A membership with no order line (made before lines were recorded) is never `refunded`.
 //
+// W96: a change of plan waiting for the renewal (`scheduled_plan_change`, only with one), and, when the caller says whether plan
+// changes are switched on, why "Change plan" is greyed (`plan_change_blocked`; null, it isn't).
+//
 // Read-only. Named fields: never `cm.*`. The Subscriptions list is not sent the Stripe subscription's id or the
 // order line (the old list sent neither); the profile is sent the subscription's id, as before.
 import 'server-only'
 import type { CustomerMembershipRow, MembershipListInput, MembershipListRow } from '@/contracts'
 import type { Queryable } from '@/server/db'
+import { MEMBERSHIP_PATH_OFF_MESSAGE } from './failure-messages'
 import { PAYMENT_DATE_FACTS_COLUMNS_SQL, PAYMENT_DATE_FACTS_JOIN_SQL, paymentDateStatus, type PaymentDateFacts } from './payment-date-status'
+import { membershipRefusal, STANDING_FACTS_SQL, type StandingFacts } from './plan-change-options'
+import { PLAN_CHANGE_REFUSALS } from './plan-change-words'
+import { SCHEDULED_CHANGE_SQL } from './renews-on-sql'
 import { WAITING_FOR_CARD_SQL } from './waiting-sql'
+
+/** W96: `planChanges`: whether they are switched on. Not said, the rows don't have `plan_change_blocked`. */
+export interface MembershipReadOptions {
+  planChanges?: boolean
+}
 
 const iso = (value: unknown): string => (value instanceof Date ? value.toISOString() : String(value))
 
@@ -71,6 +83,7 @@ const SHARED_COLUMNS_SQL = `
        mcc.credits_remaining AS current_period_credits_remaining,
        ${REFUNDED_SQL},
        ${WAITING_FOR_CARD_SQL('cm')} AS waiting_for_card,
+       ${SCHEDULED_CHANGE_SQL('cm')} AS plc_scheduled, ${STANDING_FACTS_SQL} AS plc_facts,
        ${PAYMENT_DATE_FACTS_COLUMNS_SQL}`
 const FROM_SQL = `
 FROM customer_memberships cm
@@ -80,14 +93,27 @@ LEFT JOIN membership_current_credits mcc ON mcc.membership_id = cm.id
 ${PAYMENT_DATE_FACTS_JOIN_SQL}`
 
 /** A row as it is read: the facts the payment date refusal needs ride along, and are left out of what is sent. */
-type Read<Row> = Omit<Row, 'payment_date_changed_at' | 'payment_date_change_blocked' | 'payment_date_change_needs_override'> & PaymentDateFacts
+type Read<Row> = Omit<Row, 'payment_date_changed_at' | 'payment_date_change_blocked' | 'payment_date_change_needs_override'> &
+  PaymentDateFacts & { plc_scheduled: MembershipListRow['scheduled_plan_change'] | null; plc_facts: StandingFacts }
 
-/** A row as it is sent: the facts turned into the button's refusal and left out; `also` are fields read only for the facts. */
-function sent<Row extends object>(row: Read<Row>, times: readonly string[], also: readonly string[] = []): Row {
+/** W96: why "Change plan" is greyed. A change still being sent to Stripe isn't said here: the quote says it. */
+function planChangeBlocked(facts: StandingFacts, on: boolean): string | null {
+  if (!on) return MEMBERSHIP_PATH_OFF_MESSAGE
+  const reason = membershipRefusal(facts)
+  return reason ? PLAN_CHANGE_REFUSALS[reason] : null
+}
+
+/** A row as it is sent: the facts turned into the buttons' refusals and left out; `also` are fields read only for the facts. */
+function sent<Row extends object>(row: Read<Row>, options: MembershipReadOptions, times: readonly string[], also: readonly string[] = []): Row {
   const kept: Record<string, unknown> = {}
-  for (const [name, value] of Object.entries(row)) if (!name.startsWith('pdc_') && !also.includes(name)) kept[name] = value
+  for (const [name, value] of Object.entries(row)) if (!name.startsWith('pdc_') && !name.startsWith('plc_') && !also.includes(name)) kept[name] = value
   for (const name of times) if (kept[name] !== null && kept[name] !== undefined) kept[name] = iso(kept[name])
-  return { ...kept, ...paymentDateStatus(row) } as Row
+  return {
+    ...kept,
+    ...paymentDateStatus(row),
+    ...(row.plc_scheduled ? { scheduled_plan_change: row.plc_scheduled } : {}),
+    ...(options.planChanges !== undefined ? { plan_change_blocked: planChangeBlocked(row.plc_facts, options.planChanges) } : {}),
+  } as Row
 }
 
 // --- A customer's memberships (the profile)
@@ -98,9 +124,9 @@ WHERE cm.customer_id = $1::uuid
 ORDER BY cm.created_at DESC, cm.id`
 
 /** The customer's membership rows, newest first, each with why "Change payment date" is refused and whether it was refunded. */
-export async function customerMemberships(db: Queryable, customerId: string): Promise<CustomerMembershipRow[]> {
+export async function customerMemberships(db: Queryable, customerId: string, options: MembershipReadOptions = {}): Promise<CustomerMembershipRow[]> {
   const rows = await db.query<Read<CustomerMembershipRow>>(CUSTOMER_MEMBERSHIPS_SQL, [customerId])
-  return rows.map((row) => sent<CustomerMembershipRow>(row, ['created_at', 'updated_at']))
+  return rows.map((row) => sent<CustomerMembershipRow>(row, options, ['created_at', 'updated_at']))
 }
 
 // --- The Subscriptions list (getSubscriptions)
@@ -120,7 +146,7 @@ type ListRead = Read<MembershipListRow> & { stripe_subscription_id: string | nul
  * trimmed and split on spaces: every word must be somewhere in the customer's first name, last name, email or phone,
  * in any case; or the whole search is somewhere in "first last"; or the whole search is somewhere in the plan's name.
  */
-export async function listMemberships(db: Queryable, input: MembershipListInput): Promise<MembershipListRow[]> {
+export async function listMemberships(db: Queryable, input: MembershipListInput, options: MembershipReadOptions = {}): Promise<MembershipListRow[]> {
   const search = input.search?.trim()
   let rows: ListRead[]
   if (search) {
@@ -134,5 +160,5 @@ export async function listMemberships(db: Queryable, input: MembershipListInput)
   } else {
     rows = await db.query<ListRead>(LIST_NEWEST_SQL)
   }
-  return rows.map((row) => sent<MembershipListRow>(row, ['created_at'], ['stripe_subscription_id']))
+  return rows.map((row) => sent<MembershipListRow>(row, options, ['created_at'], ['stripe_subscription_id']))
 }

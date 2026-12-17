@@ -700,7 +700,8 @@ describe('the pages’ own files', () => {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b/)
       } else if (file === 'lib/account/membership.ts') {
         // W92fg-fixes (the W92g report's noticed 1): the Membership card offers Cancel membership by W40's answer.
-        expect(text.match(/\.offers\.\w+/g)).toEqual(['.offers.cancel'])
+        // W96: and Change plan by the Worker's own answer.
+        expect(text.match(/\.offers\.\w+/g)).toEqual(['.offers.changePlan', '.offers.cancel'])
         expect(text, file).not.toMatch(/\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       } else if (file === 'lib/account/booking-changes.ts') {
         // W92lmn: Add add-ons, Add Guest, the move and Pay now, each by its own offer; the add-ons' cut-off is the panel's note's.
@@ -724,8 +725,12 @@ describe('the pages’ own files', () => {
     // and a press each (add-ons, a guest, a move, paying for a Payment needed one). W92o: and closing the account (its
     // quote a GET at the close's own address, its code, the close) and the copy of their data (its state, a GET, and the
     // press at one address): none of them is sent an address to email, or a customer.
-    expect(addresses).toHaveLength(31)
-    expect(addresses.slice(-18)).toEqual([
+    // W96: and a change of plan's three (its quote a GET, the change, its undo).
+    expect(addresses).toHaveLength(34)
+    expect(addresses.slice(-21)).toEqual([
+      '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/plan-change/quote`',
+      '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/plan-change`',
+      '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/plan-change/undo`',
       "'/api/v1/customer/card/setup'",
       "'/api/v1/customer/card'",
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',

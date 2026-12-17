@@ -909,8 +909,10 @@ describe('the switch kind `lapse_sweep` (brief W43 item 1)', () => {
     // W92k, a named difference: a tenth (`website_flows`, a booking change paid for in the customer's browser).
     // W92o, a named difference: an eleventh (`customer_close`, the account's Close my account and Download my data).
     // W92p, a named difference: a twelfth (`booking_reminders`, the booking reminders and a guest's Don't send me reminders).
-    expect(ORDER_KINDS).toHaveLength(25)
-    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows', 'customer_close', 'booking_reminders'])
+    // W96, a named difference: a thirteenth (`member_plan_changes`, a member's change of plan).
+    expect(ORDER_KINDS).toHaveLength(26)
+    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows', 'customer_close', 'booking_reminders', 'member_plan_changes'])
+    expect(lapseSweepOn('member_plan_changes')).toBe(false)
     expect(lapseSweepOn('customer_close')).toBe(false)
     expect(lapseSweepOn('booking_reminders')).toBe(false)
     expect(lapseSweepOn('website_flows')).toBe(false)

@@ -3202,6 +3202,38 @@
      "default": "now()",
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "plan_adjustment",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "plan_allocated",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "addon_adjustment",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "addon_allocated",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
     }
    ]
   },
@@ -3309,6 +3341,195 @@
      "type": "timestamp with time zone",
      "notNull": true,
      "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
+   "name": "membership_plan_changes",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "notNull": true,
+     "default": "gen_random_uuid()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "membership_id",
+     "type": "uuid",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "kind",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "status",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "from_plan_id",
+     "type": "uuid",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "to_plan_id",
+     "type": "uuid",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "from_billing",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "to_billing",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "effective_date",
+     "type": "date",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "amount",
+     "type": "numeric(10,2)",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "stripe_payment_intent_id",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "order_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "channel",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "staff_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "credit_period_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "sessions_before",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "sessions_after",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "addons_before",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "addons_after",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "end_reason",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "failure_message",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "finished_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
      "generated": "",
      "identity": ""
     }
@@ -5752,7 +5973,7 @@
    "table": "email_outbox",
    "name": "email_outbox_kind_check",
    "type": "c",
-   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text, 'wix_membership'::text, 'wix_card_reminder'::text, 'wix_pass'::text])))"
+   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text, 'wix_membership'::text, 'wix_card_reminder'::text, 'wix_pass'::text, 'membership_plan_changed'::text, 'membership_plan_change_scheduled'::text, 'membership_plan_change_undone'::text])))"
   },
   {
    "table": "email_outbox",
@@ -6353,6 +6574,102 @@
    "name": "membership_payment_date_changes_status_check",
    "type": "c",
    "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text])))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_amount_check",
+   "type": "c",
+   "definition": "CHECK ((amount >= (0)::numeric))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_changes",
+   "type": "c",
+   "definition": "CHECK (((from_plan_id <> to_plan_id) OR (from_billing <> to_billing)))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_channel_check",
+   "type": "c",
+   "definition": "CHECK ((channel = ANY (ARRAY['staff'::text, 'customer'::text])))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_credit_period_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (credit_period_id) REFERENCES membership_credit_periods(id) ON DELETE SET NULL"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_finished",
+   "type": "c",
+   "definition": "CHECK (((status = ANY (ARRAY['charging'::text, 'scheduled'::text])) = (finished_at IS NULL)))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_from_billing_check",
+   "type": "c",
+   "definition": "CHECK ((from_billing = ANY (ARRAY['monthly'::text, 'yearly'::text])))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_from_plan_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (from_plan_id) REFERENCES membership_plans(id)"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_kind_check",
+   "type": "c",
+   "definition": "CHECK ((kind = ANY (ARRAY['upgrade'::text, 'same_price'::text, 'waiting'::text, 'renewal'::text])))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_membership_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (membership_id) REFERENCES customer_memberships(id)"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_order_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (order_id) REFERENCES orders(id)"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_scheduled",
+   "type": "c",
+   "definition": "CHECK (((status <> 'scheduled'::text) OR ((kind = 'renewal'::text) AND (amount = (0)::numeric))))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_staff_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (staff_id) REFERENCES staff(id)"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_status_check",
+   "type": "c",
+   "definition": "CHECK ((status = ANY (ARRAY['charging'::text, 'scheduled'::text, 'done'::text, 'failed'::text, 'undone'::text])))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_to_billing_check",
+   "type": "c",
+   "definition": "CHECK ((to_billing = ANY (ARRAY['monthly'::text, 'yearly'::text])))"
+  },
+  {
+   "table": "membership_plan_changes",
+   "name": "membership_plan_changes_to_plan_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (to_plan_id) REFERENCES membership_plans(id)"
   },
   {
    "table": "membership_plans",
@@ -7327,6 +7644,22 @@
    "definition": "CREATE INDEX membership_payment_date_changes_membership_idx ON public.membership_payment_date_changes USING btree (membership_id, created_at DESC)"
   },
   {
+   "name": "membership_plan_changes_membership_id_idx",
+   "definition": "CREATE INDEX membership_plan_changes_membership_id_idx ON public.membership_plan_changes USING btree (membership_id, created_at)"
+  },
+  {
+   "name": "membership_plan_changes_one_charging",
+   "definition": "CREATE UNIQUE INDEX membership_plan_changes_one_charging ON public.membership_plan_changes USING btree (membership_id) WHERE (status = 'charging'::text)"
+  },
+  {
+   "name": "membership_plan_changes_one_scheduled",
+   "definition": "CREATE UNIQUE INDEX membership_plan_changes_one_scheduled ON public.membership_plan_changes USING btree (membership_id) WHERE (status = 'scheduled'::text)"
+  },
+  {
+   "name": "membership_plan_changes_order_id_key",
+   "definition": "CREATE UNIQUE INDEX membership_plan_changes_order_id_key ON public.membership_plan_changes USING btree (order_id) WHERE (order_id IS NOT NULL)"
+  },
+  {
    "name": "orders_stripe_payment_intent_id_key",
    "definition": "CREATE UNIQUE INDEX orders_stripe_payment_intent_id_key ON public.orders USING btree (stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL)"
   },
@@ -7366,7 +7699,12 @@
   {
    "name": "allocate_membership_credit_periods",
    "identity": "",
-   "definition": "CREATE OR REPLACE FUNCTION public.allocate_membership_credit_periods()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  today date := (now() at time zone 'Europe/London')::date;\n  inserted integer := 0;\nbegin\n  with eligible as (\n    select cm.id as membership_id, coalesce(cm.credits_from, cm.start_date) as start_date, cm.cancel_effective_date,\n           p.sessions_included, p.is_unlimited,\n           -- whole months elapsed since start (anchored to start day), never negative. 055: a membership imported from\n           -- Wix counts from its first renewal here, so it has no period of ours until that day.\n           greatest(0,\n             (extract(year from age(today, coalesce(cm.credits_from, cm.start_date)))::int * 12\n              + extract(month from age(today, coalesce(cm.credits_from, cm.start_date)))::int)) as n\n    from customer_memberships cm\n    join membership_plans p on p.id = cm.plan_id\n    where cm.start_date is not null\n      and cm.start_date <= today\n      and (\n        (cm.subscription_status = 'active' and (cm.cancel_effective_date is null or cm.cancel_effective_date >= today))\n        or (cm.subscription_status = 'cancelled' and cm.cancel_effective_date >= today)\n      )\n  ), periods as (\n    select membership_id, sessions_included, is_unlimited, cancel_effective_date,\n           (start_date + make_interval(months => n))::date as period_start,\n           ((start_date + make_interval(months => n + 1))::date - 1) as period_end\n    from eligible\n  ), ins as (\n    insert into membership_credit_periods\n      (membership_id, period_start, period_end, credits_allocated, is_unlimited)\n    select membership_id, period_start,\n           least(period_end, coalesce(cancel_effective_date, period_end)),\n           case when is_unlimited then 0 else coalesce(sessions_included, 0) end,\n           is_unlimited\n    from periods\n    where period_start <= today and period_end >= today\n    on conflict (membership_id, period_start) do nothing\n    returning id, membership_id, period_start\n  ), topped_up as (\n    -- 042 (WQ201): a new period after the membership's first sets its add-on credits to the plan's allowance (unused\n    -- ones don't carry over) and names the period they are for. Bonus add-on credits are left as they are. The first\n    -- period keeps what the purchase gave.\n    update customer_memberships cm\n    set addon_credits_remaining = coalesce(p.addons_included, 0),\n        addon_credits_period_id = ins.id,\n        updated_at = now()\n    from ins, membership_plans p\n    where cm.id = ins.membership_id\n      and p.id = cm.plan_id\n      and exists (select 1 from membership_credit_periods earlier\n                  where earlier.membership_id = ins.membership_id and earlier.period_start < ins.period_start)\n    returning cm.id\n  )\n  select count(*) into inserted from ins;\n  return inserted;\nend;\n$function$\n"
+   "definition": "CREATE OR REPLACE FUNCTION public.allocate_membership_credit_periods()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  today date := (now() at time zone 'Europe/London')::date;\n  inserted integer := 0;\n  due record;\nbegin\n  -- 056: each scheduled change whose day has come, before any credits are given. Never waits for a lock: one whose\n  -- membership a press holds now is left for the next run, and is given no credits until then (below).\n  for due in\n    select c.id, c.membership_id\n    from membership_plan_changes c\n    join customer_memberships cm on cm.id = c.membership_id\n    where c.status = 'scheduled'\n      and (c.effective_date <= today or cm.subscription_status = 'cancelled')\n      -- Waiting for a card (from Wix, no subscription): it counts from the first payment here, which is when this runs again.\n      and not (cm.wix_order_id is not null and coalesce(cm.stripe_subscription_id, '') = '' and cm.subscription_status <> 'cancelled')\n    order by c.membership_id\n  loop\n    perform 1 from membership_credit_periods p where p.membership_id = due.membership_id and today between p.period_start and p.period_end for no key update skip locked;\n    if not found and exists (select 1 from membership_credit_periods p where p.membership_id = due.membership_id and today between p.period_start and p.period_end) then continue; end if;\n    perform 1 from customer_memberships cm where cm.id = due.membership_id for no key update skip locked;\n    if not found then continue; end if;\n    perform 1 from membership_plan_changes c where c.id = due.id and c.status = 'scheduled' for update skip locked;\n    if not found then continue; end if;\n    if exists (select 1 from customer_memberships cm join membership_plan_changes c on c.membership_id = cm.id\n               where c.id = due.id and cm.subscription_status in ('active', 'past_due') and (cm.cancel_effective_date is null or cm.cancel_effective_date >= c.effective_date)) then\n      perform public.apply_membership_plan_change(due.id, true);\n      insert into audit_log (actor_type, actor_id, action, entity_type, entity_id, details)\n      select 'system', 'credit-job', 'membership.plan_change', 'membership', c.membership_id::text,\n             jsonb_build_object('changeId', c.id, 'state', 'done', 'how', 'renewal', 'kind', c.kind, 'fromPlanId', c.from_plan_id, 'toPlanId', c.to_plan_id,\n                                'fromBilling', c.from_billing, 'toBilling', c.to_billing, 'effectiveDate', c.effective_date)\n      from membership_plan_changes c where c.id = due.id;\n    else\n      update membership_plan_changes set status = 'undone', end_reason = 'ended', finished_at = now() where id = due.id;\n      insert into audit_log (actor_type, actor_id, action, entity_type, entity_id, details)\n      values ('system', 'credit-job', 'membership.plan_change', 'membership', due.membership_id::text, jsonb_build_object('changeId', due.id, 'state', 'undone', 'how', 'ended'));\n    end if;\n  end loop;\n\n  with eligible as (\n    select cm.id as membership_id, coalesce(cm.credits_from, cm.start_date) as start_date, cm.cancel_effective_date,\n           p.sessions_included, p.is_unlimited,\n           -- whole months elapsed since start (anchored to start day), never negative. 055: a membership imported from\n           -- Wix counts from its first renewal here, so it has no period of ours until that day.\n           greatest(0,\n             (extract(year from age(today, coalesce(cm.credits_from, cm.start_date)))::int * 12\n              + extract(month from age(today, coalesce(cm.credits_from, cm.start_date)))::int)) as n\n    from customer_memberships cm\n    join membership_plans p on p.id = cm.plan_id\n    where cm.start_date is not null\n      and cm.start_date <= today\n      and (\n        (cm.subscription_status = 'active' and (cm.cancel_effective_date is null or cm.cancel_effective_date >= today))\n        or (cm.subscription_status = 'cancelled' and cm.cancel_effective_date >= today)\n      )\n      -- 056: one whose change of plan was due and couldn't be applied just now.\n      and not exists (select 1 from membership_plan_changes w where w.membership_id = cm.id and w.status = 'scheduled' and w.effective_date <= today\n                        and not (cm.wix_order_id is not null and coalesce(cm.stripe_subscription_id, '') = ''))\n  ), periods as (\n    select membership_id, sessions_included, is_unlimited, cancel_effective_date,\n           (start_date + make_interval(months => n))::date as period_start,\n           ((start_date + make_interval(months => n + 1))::date - 1) as period_end\n    from eligible\n  ), ins as (\n    insert into membership_credit_periods\n      (membership_id, period_start, period_end, credits_allocated, is_unlimited)\n    select membership_id, period_start,\n           least(period_end, coalesce(cancel_effective_date, period_end)),\n           case when is_unlimited then 0 else coalesce(sessions_included, 0) end,\n           is_unlimited\n    from periods\n    where period_start <= today and period_end >= today\n    on conflict (membership_id, period_start) do nothing\n    returning id, membership_id, period_start\n  ), topped_up as (\n    -- 042 (WQ201): a new period after the membership's first sets its add-on credits to the plan's allowance (unused\n    -- ones don't carry over) and names the period they are for. Bonus add-on credits are left as they are. The first\n    -- period keeps what the purchase gave.\n    update customer_memberships cm\n    set addon_credits_remaining = coalesce(p.addons_included, 0),\n        addon_credits_period_id = ins.id,\n        updated_at = now()\n    from ins, membership_plans p\n    where cm.id = ins.membership_id\n      and p.id = cm.plan_id\n      and exists (select 1 from membership_credit_periods earlier\n                  where earlier.membership_id = ins.membership_id and earlier.period_start < ins.period_start)\n    returning cm.id\n  )\n  select count(*) into inserted from ins;\n  return inserted;\nend;\n$function$\n"
+  },
+  {
+   "name": "apply_membership_plan_change",
+   "identity": "p_change_id uuid, p_at_renewal boolean",
+   "definition": "CREATE OR REPLACE FUNCTION public.apply_membership_plan_change(p_change_id uuid, p_at_renewal boolean)\n RETURNS void\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  c membership_plan_changes%rowtype;\n  f record;\n  sessions integer;\n  addons integer;\n  unlimited boolean;\nbegin\n  select * into c from membership_plan_changes where id = p_change_id and status in ('charging', 'scheduled');\n  if not found then raise exception 'Plan change % is not open', p_change_id; end if;\n  select * into f from membership_plan_change_figures(c.membership_id, c.to_plan_id);\n  if not found then raise exception 'Plan change % has no membership or no plan', p_change_id; end if;\n  unlimited := f.unlimited_after or (p_at_renewal and f.unlimited_before);\n  sessions := case when unlimited then 0 when p_at_renewal then greatest(f.allocated_before, f.allocated_after) else f.allocated_after end;\n  addons := case when p_at_renewal then greatest(f.addons_before, f.addons_after) else f.addons_after end;\n  if f.period_id is not null then\n    update membership_credit_periods\n    set is_unlimited = unlimited, credits_allocated = sessions, plan_adjustment = f.adjustment, plan_allocated = sessions,\n        addon_adjustment = f.addon_adjustment, addon_allocated = addons\n    where id = f.period_id;\n  end if;\n  update customer_memberships\n  set plan_id = c.to_plan_id, billing_frequency = c.to_billing, addon_credits_remaining = addons,\n      -- Yearly members are in the Herd from the first day, unless staff have set it by hand (refresh_herd_flags).\n      is_herd = case when c.to_billing = 'yearly' and herd_override is null then true else is_herd end,\n      updated_at = now()\n  where id = c.membership_id;\n  update membership_plan_changes\n  set status = 'done', finished_at = now(), credit_period_id = f.period_id,\n      sessions_before = case when f.period_id is null or f.unlimited_before then null else greatest(f.allocated_before - f.used, 0) end,\n      sessions_after = case when f.period_id is null or unlimited then null else greatest(sessions - f.used, 0) end,\n      addons_before = f.addons_before, addons_after = addons\n  where id = c.id;\nend;\n$function$\n"
   },
   {
    "name": "band_for_session_start",
@@ -7437,6 +7775,11 @@
    "name": "membership_mark_payment_failed",
    "identity": "p_stripe_subscription_id text",
    "definition": "CREATE OR REPLACE FUNCTION public.membership_mark_payment_failed(p_stripe_subscription_id text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\nDECLARE m customer_memberships%ROWTYPE; covered date; flagged integer;\nBEGIN\n  SELECT * INTO m FROM customer_memberships WHERE stripe_subscription_id = p_stripe_subscription_id FOR UPDATE;\n  IF NOT FOUND THEN RETURN jsonb_build_object('found', false); END IF;\n  IF m.subscription_status = 'cancelled' THEN\n    RETURN jsonb_build_object('found', true, 'action', 'ignored_cancelled');\n  END IF;\n  -- 031: the membership's last day has passed (London's date). It has ended here, whatever Stripe's subscription\n  -- still does, so a payment that fails after that day does not mark it past due and flags no booking. Nothing is\n  -- written for it; the Worker lists a subscription still live in Stripe for a person (W47r-e).\n  IF m.cancel_effective_date < (now() AT TIME ZONE 'Europe/London')::date THEN\n    RETURN jsonb_build_object('found', true, 'action', 'ignored_cancelled', 'last_day', m.cancel_effective_date);\n  END IF; -- 031\n  UPDATE customer_memberships SET subscription_status = 'past_due', updated_at = now() WHERE id = m.id;\n  SELECT COALESCE(max(period_end), (now() AT TIME ZONE 'Europe/London')::date - 1) INTO covered\n  FROM membership_credit_periods WHERE membership_id = m.id;\n  -- 030: a payment due today or earlier has not been made, so the period it was for is not covered, whatever credit\n  -- period has already been allocated for it. Covered through the day before that payment was due.\n  IF m.next_renewal_date <= (now() AT TIME ZONE 'Europe/London')::date THEN\n    covered := m.next_renewal_date - 1;\n  END IF;\n  flagged := public.flag_uncovered_credit_bookings(m.id, covered);\n  RETURN jsonb_build_object('found', true, 'action', 'past_due', 'covered_through', covered, 'bookings_flagged', flagged);\nEND $function$\n"
+  },
+  {
+   "name": "membership_plan_change_figures",
+   "identity": "p_membership_id uuid, p_to_plan_id uuid",
+   "definition": "CREATE OR REPLACE FUNCTION public.membership_plan_change_figures(p_membership_id uuid, p_to_plan_id uuid)\n RETURNS TABLE(period_id uuid, period_start date, period_end date, unlimited_before boolean, allocated_before integer, used integer, unlimited_after boolean, adjustment integer, allocated_after integer, addons_before integer, addon_adjustment integer, addons_after integer)\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\n  select p.id, p.period_start, p.period_end, p.is_unlimited, p.credits_allocated, mcc.credits_used,\n         np.is_unlimited, a.sessions,\n         case when p.id is null then null when np.is_unlimited then 0 else greatest(coalesce(np.sessions_included, 0) + a.sessions, 0) end,\n         cm.addon_credits_remaining, a.addons,\n         case when p.id is null then cm.addon_credits_remaining else greatest(coalesce(np.addons_included, 0) + a.addons, 0) end\n  from customer_memberships cm\n  join membership_plans op on op.id = cm.plan_id\n  join membership_plans np on np.id = p_to_plan_id\n  left join membership_current_credits mcc on mcc.membership_id = cm.id\n  left join membership_credit_periods p on p.id = mcc.period_id\n  cross join lateral (\n    -- What this month is above or below its plan's own number. After a change of plan this month it is what that change\n    -- worked out, and whatever staff have added or taken away since. An Unlimited month has none of its own.\n    select case when p.plan_adjustment is not null then p.plan_adjustment + (p.credits_allocated - p.plan_allocated)\n                when p.is_unlimited then 0\n                else p.credits_allocated - coalesce(op.sessions_included, 0) end as sessions,\n           case when p.addon_adjustment is not null then p.addon_adjustment + (cm.addon_credits_remaining - p.addon_allocated)\n                else cm.addon_credits_remaining - coalesce(op.addons_included, 0) end as addons\n  ) a\n  where cm.id = p_membership_id\n$function$\n"
   },
   {
    "name": "membership_sync_cancel_at_period_end",

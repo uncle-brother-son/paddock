@@ -59,6 +59,8 @@ export function orderItemLine(item: CustomerOrder['items'][number]): string {
     }
     case 'payment_date_change':
       return item.name ? `${item.name} ${COPY.membership} ${COPY.paymentDateChange}` : COPY.aPaymentDateChange
+    case 'plan_change':
+      return item.name ? COPY.changeOfPlanTo(item.name) : COPY.aChangeOfPlan
     case 'session_pass':
       return item.name
   }

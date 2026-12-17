@@ -16,7 +16,7 @@ const OFF = DASHBOARD_PRESSES
 /** Every press as drawn. */
 const ON: DashboardPresses = {
   account: { cancel: true, move: true, payBooking: true, addOns: true, addGuest: true },
-  membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true },
+  membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true, changePlan: true },
 }
 
 const statsOf = (view: DashboardView) => view.stats.map((stat) => [stat.kind, stat.title, stat.value, stat.notes, stat.link ? [stat.link.label, stat.link.href] : null])
@@ -130,7 +130,7 @@ describe('W92d: the Dashboard', () => {
     // Each button waits for its own press only.
     const NONE: DashboardPresses = {
       account: { cancel: false, move: false, payBooking: false, addOns: false, addGuest: false },
-      membership: { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false },
+      membership: { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false, changePlan: false },
     }
     const only = (account: Partial<DashboardPresses['account']>, membership: Partial<DashboardPresses['membership']>): DashboardPresses => ({
       account: { ...NONE.account, ...account },
@@ -187,7 +187,8 @@ describe('W92d: the Dashboard', () => {
     // W110b: one from Wix with no card here, as its Membership card says it; and while a card is being set up.
     const due = WAITING_PAYMENT_DUE.paymentFailed as CustomerMembershipPaymentFailed
     const fromWix = (paymentFailed: CustomerMembershipPaymentFailed): CustomerDashboardOutput => ({ ...noCard, attention: noCard.attention.map((item) => (item.kind === 'payment_failed' ? { ...item, paymentFailed } : item)) })
-    expect(failed(fromWix(due))).toEqual(['payment_failed', 'Membership payment failed', 'We still need a card for your membership. Add one by 14 November 2026 to keep it.', ['card', 'Add card', null]])
+    // W96 (W111): "Card needed", as that card's tag: nothing was tried, so nothing failed.
+    expect(failed(fromWix(due))).toEqual(['payment_failed', 'Card needed', 'We still need a card for your membership. Add one by 14 November 2026 to keep it.', ['card', 'Add card', null]])
     expect(failed(fromWix({ ...due, noCardYet: { by: '2026-11-14', settingUp: true } }))?.[2]).toBe('We’re setting up your card with our payment provider. There’s nothing more you need to do.')
   })
 

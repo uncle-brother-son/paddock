@@ -199,7 +199,8 @@ const membershipOf = (m: CustomerMembership) => ({
   name: m.name,
   level: m.level,
   billing: m.billing,
-  status: m.status,
+  // W96 (W111): a member from Wix with no card yet had no payment tried, so none failed: "Card needed", as their Membership card says.
+  status: m.status === 'payment_failed' && m.waitingForCard ? ('card_needed' as const) : m.status,
   startedOn: m.startedOn,
   endsOn: m.endsOn,
   nextPayment: m.nextPayment && { on: m.nextPayment.on, amount: m.nextPayment.amount },
@@ -292,7 +293,7 @@ export type HeldData = Awaited<ReturnType<typeof dataHeldOn>>
 
 // --- The file to read: the same data, in the account pages' own words wherever they have them
 
-const MEMBERSHIP_STATUS = { active: MEMBERSHIP.active, payment_failed: MEMBERSHIP.paymentFailed, cancelling: MEMBERSHIP.active, ended: MEMBERSHIP.ended } as const
+const MEMBERSHIP_STATUS = { active: MEMBERSHIP.active, payment_failed: MEMBERSHIP.paymentFailed, card_needed: MEMBERSHIP.cardNeeded, cancelling: MEMBERSHIP.active, ended: MEMBERSHIP.ended } as const
 const BOOKING_STATUS = { upcoming: BOOKINGS.upcoming, past: BOOKINGS.past, cancelled: BOOKINGS.cancelled, payment_needed: BOOKINGS.paymentNeeded } as const
 
 /** "08:00 - Thursday 12 November 2026": a moment as the site writes one, with its year (a copy is read years on). */

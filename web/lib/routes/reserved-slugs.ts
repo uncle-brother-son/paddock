@@ -1,7 +1,36 @@
 // The one list of words a page can't use as its address, because the site's own routes do (WQ26). Read by the site and
 // by Sanity Studio (studio/lib/checks.ts imports this file), so it has no imports of its own. Never copy it.
 
-export const RESERVED_SLUGS = ['shop', 'events', 'blog', 'info', 'checkout', 'account', 'auth', 'waiver', 'book', 'api'] as const
+/** WQ26: the site's own routes. */
+export const OWN_ROUTES = ['shop', 'events', 'blog', 'info', 'checkout', 'account', 'auth', 'waiver', 'book', 'api'] as const
+
+/**
+ * W96 (W111): the old Wix site's addresses, which are sent on to another page before any page is looked for
+ * (lib/seo/old-addresses.ts), so a page given one of them would never be seen; and three beneath which that site, or this one
+ * (/reminders/stop), has pages.
+ */
+export const OLD_SITE_SLUGS = [
+  'gallery',
+  'loyalty',
+  'referral',
+  'my-rewards',
+  'safety',
+  'contrast-therapy',
+  'about-2',
+  'book-online',
+  'plan-customization',
+  'gift-card',
+  'coming-soon-01',
+  'optin-form',
+  'payment-request-page',
+  'sms-privacy-policy',
+  'sms-terms-and-conditions',
+  'members-area',
+  'profile',
+  'reminders',
+] as const
+
+export const RESERVED_SLUGS = [...OWN_ROUTES, ...OLD_SITE_SLUGS] as const
 
 /** Whether an address is one of the site's own, however it is typed ("Shop" and " shop " too). */
 export function isReservedSlug(slug: string): boolean {

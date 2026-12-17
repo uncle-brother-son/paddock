@@ -51,12 +51,13 @@ describe('the presses (WQ198: built, so shown)', () => {
     const actions = (membership: Parameters<typeof membershipCard>[0]) =>
       membershipCard(membership, MEMBERSHIP_PRESSES)
         .actions.filter((action) => action.kind !== 'update_card')
+        // W96's Change plan is lib/account/plan-change.test.ts's: none of these offers it.
         .map((action) => [action.kind, action.words, action.primary])
     expect(actions(ACTIVE)).toEqual([['cancel', 'Cancel membership', false]])
     expect(actions(CANCELLING)).toEqual([['keep', 'Keep my membership', false]])
     expect(actions(PAYMENT_FAILED)).toEqual([])
     expect(actions({ ...CANCELLING, status: 'payment_failed' })).toEqual([])
-    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: true })
+    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: true, changePlan: true })
   })
 
   it('a Keep press is its membership’s own (its key is never another membership’s)', () => {
@@ -118,6 +119,15 @@ describe('the popup (Cancel membership 1170:12340, 1177:20580)', () => {
       ],
       note: 'There are no more payments. Bookings from 1 February will need paying for or cancelling. You can change your mind any time before then.',
     })
+  })
+
+  it('W96 (W111): ending today (a member from Wix past their payment day), it doesn’t say they can change their mind before then; a change of plan still to come is said to go', () => {
+    const note = (quote: CustomerMembershipCancelQuote) => wordsOf(membershipQuoteView(customerMembershipCancelQuoteSchema.parse(quote))).note
+    expect(note({ ...MEMBERSHIP_QUOTE, endsToday: true })).toBe('Your 2-month minimum term is complete, so there are no more payments. Bookings from 12 November will need paying for or cancelling.')
+    expect(note({ ...MEMBERSHIP_QUOTE_YEARLY, endsToday: true })).toBe('There are no more payments. Bookings from 1 February will need paying for or cancelling.')
+    expect(note({ ...MEMBERSHIP_QUOTE, dropsPlanChange: true })).toBe(
+      'Your 2-month minimum term is complete, so there are no more payments. Your change of plan won’t go ahead. Bookings from 12 November will need paying for or cancelling. You can change your mind any time before then.'
+    )
   })
 
   it('R7: the cancel sends back the day and the payments as the quote gave them, nothing worked out', () => {

@@ -433,8 +433,9 @@ describe("the stuck list's contract stays readable by the staff app published be
     // W47r, a named difference: `paymentRetries` (a membership payment tried again from the desk, on hold:
     // memberships/retry-payment.test.ts), a field of its own and optional in the contract, as those two.
     // W57, a named difference: `plans` (a membership plan's own lines: catalog/plans.test.ts), the same way.
-    expect(Object.keys(listed).sort()).toEqual(['alert', 'checkout', 'claims', 'flows', 'paymentDates', 'paymentRetries', 'plans', 'refunds', 'steps', 'warnings', 'watched', 'watchedPayments', 'webhook'])
-    expect(listed).toMatchObject({ watchedPayments: [], webhook: null, paymentRetries: [], plans: [] })
+    // W96, a named difference: `planChanges` (a member's change of plan on hold: memberships/plan-change.test.ts), the same way.
+    expect(Object.keys(listed).sort()).toEqual(['alert', 'checkout', 'claims', 'flows', 'paymentDates', 'paymentRetries', 'planChanges', 'plans', 'refunds', 'steps', 'warnings', 'watched', 'watchedPayments', 'webhook'])
+    expect(listed).toMatchObject({ watchedPayments: [], webhook: null, paymentRetries: [], planChanges: [], plans: [] })
     const beforeW47 = { ...listed } as Partial<typeof listed>
     delete beforeW47.watchedPayments
     delete beforeW47.webhook

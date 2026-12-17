@@ -59,6 +59,8 @@ export const CONFIRMATION_COPY = {
   privateHire: 'Private hire',
   /** Not drawn (W92b): the charge for moving a membership's payment date, and the date it moved to. */
   paymentDateChange: 'Payment date change',
+  /** Not drawn (W96): the difference paid to move to a dearer plan. */
+  changeOfPlan: 'Change of plan',
   newPaymentDate: (day: string): string => `New payment date ${day}`,
   yourPlace: 'Your place',
   memberPrice: ' - Member price',

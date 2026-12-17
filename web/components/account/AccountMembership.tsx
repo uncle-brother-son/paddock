@@ -11,19 +11,22 @@ import { BusyNote } from '@/components/ui/Spinner'
 import { StatusTag } from '@/components/ui/tags/StatusTag'
 import type { CustomerCardSaveOutput, CustomerMembership, CustomerMembershipCancelOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
-import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
+import { cardRecurringOf, cardSavedToast, cardTurnOf, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
 import { cardPaidToast, cardPaidTone } from '@/lib/account/card-pay'
 import { accountMembershipCards, membershipHeading, type MembershipActionView, type MembershipCardView, type MembershipPeriodView, type MembershipRowView } from '@/lib/account/membership'
+import { firstPaymentDueOf, keepPlanPressOf, planChangeCallsOf, planChangedToast, planKeptToast } from '@/lib/account/plan-change'
 import { keepPressOf, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from '@/lib/account/presses'
-import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY as COPY, saidWithoutDots } from '@/lib/account/words'
+import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY as COPY, ACCOUNT_PLAN_CHANGE_COPY as PLAN_WORDS, saidWithoutDots } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
+import type { PlanChangeOutput } from '@/contracts/plan-change'
 import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 
 import { Fault, focusHeading, Loading, pressHasGone, SecondaryLink } from './account-parts'
 import { CardPopup } from './CardPopup'
 import { MembershipCancelPopup } from './MembershipCancelPopup'
 import { MembershipPayments } from './MembershipPayments'
+import { PlanChangePopup } from './PlanChangePopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
 
@@ -42,6 +45,9 @@ import { useAccountRead } from './useAccountRead'
 //
 // W92i2 (the batch 3 review's S3): once used, the card popup is the page's whatever becomes of the page's read, as the
 // cancel popup is: a read again that fails behind it takes the cards away, never the popup.
+//
+// W96 (not drawn): Change plan opens the Change plan popup (PlanChangePopup); with a change still to come, the summary says
+// what it changes to and when, and Keep current plan undoes it at once, as Keep my membership.
 
 /**
  * Figma's CardHeader inside a card's section: its title in Label 12 Text/Primary, as wide as it can be, and its
@@ -123,6 +129,9 @@ export type MembershipCardPresses = {
   onCancel: (membershipId: string) => void
   onKeep: (membershipId: string) => void
   onUpdateCard: (opens: CardPopupTurn, membershipId: string) => void
+  /** W96. */
+  onChangePlan: (membershipId: string) => void
+  onKeepPlan: (membershipId: string, changeId: string) => void
   busy: string | null
 }
 
@@ -155,6 +164,24 @@ function Action({ action, membershipId, rejoinAddress, presses }: { action: Memb
           {action.words}
         </SecondaryButton>
         <BusyNote busy={busy} words={CANCEL_WORDS.keeping} />
+      </>
+    )
+  }
+  if (presses && action.kind === 'change_plan') {
+    return (
+      <SecondaryButton onClick={() => presses.onChangePlan(membershipId)} disabled={presses.busy !== null}>
+        {action.words}
+      </SecondaryButton>
+    )
+  }
+  if (presses && action.kind === 'keep_plan') {
+    const busy = presses.busy === keepPlanPressOf(membershipId)
+    return (
+      <>
+        <SecondaryButton onClick={() => presses.onKeepPlan(membershipId, action.changeId)} loading={busy} ring disabled={presses.busy !== null && !busy}>
+          {action.words}
+        </SecondaryButton>
+        <BusyNote busy={busy} words={PLAN_WORDS.keeping} />
       </>
     )
   }
@@ -342,6 +369,44 @@ export function AccountMembership({
     // A refusal, or a press the Worker gave up on: the page shows the membership as it now is.
     if (result.kind === 'refused' || result.kind === 'stuck') refresh()
   }
+  // W96: the Change plan popup, one for each membership offering it, kept as the cancel popup is.
+  const [planOf, setPlanOf] = useState<string | null>(null)
+  const [planOpen, setPlanOpen] = useState(false)
+  /** The Change plan button that opened it: where the card popup's focus goes back to when that follows. */
+  const planOpener = useRef<Element | null>(null)
+  const offeringPlans = (cards ?? []).filter((card) => card.actions.some((action) => action.kind === 'change_plan')).map((card) => card.key)
+  const planPopups = planOf !== null && !offeringPlans.includes(planOf) ? [...offeringPlans, planOf] : offeringPlans
+  const onClosePlan = (membershipId: string) => {
+    setPlanOpen(false)
+    if (!offeringPlans.includes(membershipId)) setTitleTurn((now) => ({ membershipId, turn: (now?.turn ?? 0) + 1 }))
+  }
+  const onPlanChanged = (done: PlanChangeOutput, firstPaymentDue: boolean) => {
+    setPlanOpen(false)
+    show({ tone: 'success', words: planChangedToast(done, firstPaymentDue) })
+    refresh()
+    // A dearer plan's difference is a payment of its own, with its receipt.
+    if (done.kind === 'upgrade') setPaymentsTurn((turn) => turn + 1)
+  }
+  const keepPlan = async (membershipId: string, changeId: string) => {
+    const result = await keepPress.send(keepPlanPressOf(membershipId), changeId, (login, key) => writes.planChangeUndo(login, key, membershipId, changeId))
+    if (result === null) return
+    if (result.kind === 'done') {
+      show({ tone: 'success', words: planKeptToast(result.answer) })
+      return refresh()
+    }
+    show(failedToast(result, PLAN_WORDS.keepNoAnswer))
+    if (result.kind === 'refused' || result.kind === 'stuck') refresh()
+  }
+  const membershipOf = (membershipId: string): CustomerMembership | undefined => answered?.find((membership) => membership.membershipId === membershipId)
+  /** Add card or Update card, from the Change plan popup: that one goes and the card's opens, as the card's own button would. */
+  const planNeedsCard = (membershipId: string) => {
+    const membership = membershipOf(membershipId)
+    setPlanOpen(false)
+    cardOpener.current = { press: planOpener.current, membershipId }
+    setCardUsed(true)
+    setCardTurn(membership ? cardTurnOf(membership, presses) : UPDATE_CARD_ONLY)
+    setCardOpen(true)
+  }
   // W92h: the card popup, while a card offers Update card (drawn shut, so it rises when pressed); and from its first
   // opening on, so it slides away whole if the memberships read again no longer offer the press.
   const offersCard = (cards ?? []).some((card) => card.actions.some((action) => action.kind === 'update_card'))
@@ -388,6 +453,12 @@ export function AccountMembership({
       setCardTurn(opens)
       setCardOpen(true)
     },
+    onChangePlan: (membershipId) => {
+      planOpener.current = document.activeElement
+      setPlanOf(membershipId)
+      setPlanOpen(true)
+    },
+    onKeepPlan: (membershipId, changeId) => void keepPlan(membershipId, changeId),
     busy: keepPress.busy,
   }
 
@@ -426,6 +497,24 @@ export function AccountMembership({
             onStale={refresh}
           />
         ))}
+        {planPopups.map((membershipId) => {
+          const membership = membershipOf(membershipId)
+          const firstPaymentDue = membership ? firstPaymentDueOf(membership) : false
+          return (
+            <PlanChangePopup
+              key={membershipId}
+              open={planOpen && planOf === membershipId}
+              membershipId={membershipId}
+              firstPaymentDue={firstPaymentDue}
+              calls={planChangeCallsOf(writes, membershipId)}
+              token={token}
+              onClose={() => onClosePlan(membershipId)}
+              onChanged={(done) => onPlanChanged(done, firstPaymentDue)}
+              onCard={() => planNeedsCard(membershipId)}
+              onStale={refresh}
+            />
+          )
+        })}
       </div>
       {/* W92i2 (the batch 3 review's S3): outside the page's column, as the Dashboard's. An open popup makes what is
           beside it inert as it opens (usePopup); beside the column, that is the whole column, so what the page draws

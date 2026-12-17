@@ -20,7 +20,9 @@ export const PAYMENT_DATE_FACTS_COLUMNS_SQL = `
   pdc_last.new_renewal_date::text AS pdc_last_done_new_date,
   COALESCE(pdc_last.created_at > now() - interval '6 months', false) AS pdc_within_six_months,
   EXISTS (SELECT 1 FROM membership_payment_date_changes pdc_p
-          WHERE pdc_p.membership_id = cm.id AND pdc_p.status = 'pending') AS pdc_pending`
+          WHERE pdc_p.membership_id = cm.id AND pdc_p.status = 'pending') AS pdc_pending,
+  (SELECT min(pdc_c.status) FROM membership_plan_changes pdc_c
+          WHERE pdc_c.membership_id = cm.id AND pdc_c.status IN ('charging', 'scheduled')) AS pdc_plan_change`
 
 /** The membership's latest finished payment date change. */
 export const PAYMENT_DATE_FACTS_JOIN_SQL = `
@@ -45,6 +47,8 @@ export interface PaymentDateFacts {
   pdc_last_done_new_date: string | null
   pdc_within_six_months: boolean
   pdc_pending: boolean
+  /** W96: a change of plan being paid for (`charging`), or else waiting for the renewal (`scheduled`): its day is the renewal's. */
+  pdc_plan_change?: 'charging' | 'scheduled' | null
 }
 
 /** What the profile shows beside a membership's next payment date. */
@@ -89,6 +93,8 @@ export function paymentDateRefusal(f: PaymentDateFacts, renewalDay = false): str
     return PAYMENT_DATE_REFUSALS.changedRecently(f.pdc_last_done_on ? formatIsoDate(f.pdc_last_done_on) : null, formatIsoDate(f.pdc_last_done_new_date))
   }
   if (f.pdc_pending) return PAYMENT_DATE_REFUSALS.inProgress
+  if (f.pdc_plan_change === 'charging') return PAYMENT_DATE_REFUSALS.planChanging
+  if (f.pdc_plan_change === 'scheduled') return PAYMENT_DATE_REFUSALS.planScheduled
   return null
 }
 

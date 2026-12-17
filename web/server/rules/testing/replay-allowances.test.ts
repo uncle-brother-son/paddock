@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { memberPlanChangePathOff } from '@/server/rules/memberships/membership-switch'
 import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_EVENT_ANSWER_FIELDS, LATER_MEMBERSHIP_FIELDS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
 
 // W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
@@ -11,7 +12,7 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none; W110 (055): and what came from Wix, at none", () => {
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none; W110 (055): and what came from Wix, at none; W96 (056): and what a change of plan did to a credit period, at none", () => {
     expect(LATER_COLUMNS).toEqual({
       event_bookings: { refund_owed_amount: '0.00' },
       customers: {
@@ -29,7 +30,18 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
       customer_session_passes: { wix_order_id: null },
       bookings: { wix_booking_id: null, paid_elsewhere: null, wix_overlap: false },
       addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
+      membership_credit_periods: { plan_allocated: null, plan_adjustment: null, addon_allocated: null, addon_adjustment: null },
     })
+  })
+
+  it('W96 (056): a credit period the recording holds without a change of plan’s figures, at none: no difference; one a change of plan wrote to, a difference', () => {
+    const period = { id: 'membership_credit_periods#1', credits_allocated: 4 }
+    const none = { plan_allocated: null, plan_adjustment: null, addon_allocated: null, addon_adjustment: null }
+    const before = recording({ membership_credit_periods: added(period) })
+    expect(compareRecordings(before, recording({ membership_credit_periods: added({ ...period, ...none }) }))).toEqual([])
+    for (const odd of [{ plan_allocated: 4 }, { plan_adjustment: 0 }, { addon_allocated: 1 }, { addon_adjustment: 1 }]) {
+      expect(compareRecordings(before, recording({ membership_credit_periods: added({ ...period, ...none, ...odd }) })), JSON.stringify(odd)).toHaveLength(1)
+    }
   })
 
   it('W110 (055): a booking, a pass and a membership the recording holds without where they came from, at none: no difference; one from Wix, a difference', () => {
@@ -41,12 +53,16 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
   })
 
   it('W110: a membership staff are shown, waiting for no card: no difference; waiting for one, or another answer’s field, a difference', () => {
-    expect(LATER_MEMBERSHIP_FIELDS).toEqual({ waiting_for_card: "the Subscriptions page's rows (getSubscriptions) and a profile's memberships (getCustomerDetail)" })
+    const OFF = memberPlanChangePathOff('')?.message as string
+    expect(LATER_MEMBERSHIP_FIELDS).toEqual({ waiting_for_card: null, plan_change_blocked: OFF })
     const row = { id: 'customer_memberships#1', is_herd: true, payment_date_change_blocked: null }
     const shown = (extra: Row = {}) => [recording({}, [[{ ...row, ...extra }]]), recording({}, [{ memberships: [{ ...row, ...extra }] }])] as const
     for (const i of [0, 1] as const) {
       expect(compareRecordings(shown()[i], shown({ waiting_for_card: null })[i])).toEqual([])
       expect(compareRecordings(shown()[i], shown({ waiting_for_card: { renewal: '2026-12-30' } })[i])).toHaveLength(1)
+      // W96: Change plan, switched off as it was: no difference; offered, or refused for another reason, a difference.
+      expect(compareRecordings(shown()[i], shown({ plan_change_blocked: OFF })[i])).toEqual([])
+      for (const said of [null, 'A payment is failing on this membership']) expect(compareRecordings(shown()[i], shown({ plan_change_blocked: said })[i]), String(said)).toHaveLength(1)
     }
     expect(compareRecordings(recording({}, [[{ id: 'bookings#1' }]]), recording({}, [[{ id: 'bookings#1', waiting_for_card: null }]]))).toHaveLength(1)
     expect(compareRecordings(recording({}, [row]), recording({}, [{ ...row, waiting_for_card: null }]))).toHaveLength(1)

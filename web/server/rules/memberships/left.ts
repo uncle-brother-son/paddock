@@ -108,6 +108,13 @@
 // - A sorted wish's `checked` row is written with its `sorted` row, in the same transaction (it waited 20 minutes).
 // - A wish a run could not leave again because the database failed (`step_not_left_again`) is listed until a run
 //   settles it (`notLeftAgain`).
+//
+// W96 (WQ280): the one way a price step may cross intervals, for a membership going from monthly to yearly at its renewal
+// (and for that undone, or replaced, before the day): the step says so itself, with `from` (the interval Stripe has now) and
+// `trialEnd` (the renewal's own moment). The price and `trial_end` go in one request with no proration, so nothing is taken
+// before the renewal. Stripe's test clock (briefs/W96-logs/clock-proof.log) showed what the same change does without
+// `trial_end`: the member is put onto a year at once and charged nothing for it. So such a step is never left, sent or counted
+// as done without its `trialEnd`; and one sent after the renewal has gone by is refused by Stripe, and listed for a person.
 import 'server-only'
 import type Stripe from 'stripe'
 import { audit, type AuditEntry } from '@/server/audit'
@@ -119,7 +126,9 @@ import { readStripeFailure } from '@/server/stripe/outcome'
 import { PLAN_PRICE_MOVE_WORDS } from '@/server/rules/catalog/failure-messages'
 import { PROCESSING_MINUTES } from '@/server/rules/orders/pending-order'
 import { LEFT_STEP_WORDS, PRICE_MOVE_INTERVAL_WORDS } from './failure-messages'
+import { PLAN_CHANGE_STEP_WORDS } from './plan-change-words'
 import { dayBefore, londonDateOf } from './renewal-moments'
+import { SCHEDULED_JOIN } from './renews-on-sql'
 
 export const STEP_LEFT_ACTION = 'membership.step_left'
 export const STEP_LEFT_ENTITY = 'membership'
@@ -138,12 +147,18 @@ export type StepKind = (typeof STEP_KINDS)[number]
  * no end (an undo). `payment_method`: `paymentMethod`, the card's id. W57: `price`: `price`, the Stripe price its one
  * item should be on. W57a (W57 review S1): and `interval`, how often that price renews (`month` or `year`, from the
  * membership's frequency): a subscription Stripe shows renewing at another interval is never moved (trySendStep).
+ * W96: but for a step that crosses intervals on purpose, which carries both `from`, the other interval, and `trialEnd`, the
+ * moment of the renewal it is for, in seconds: never one without the other.
  */
 export interface StepWant {
   cancelAt?: number | null
   paymentMethod?: string
   price?: string
   interval?: PriceInterval
+  from?: PriceInterval
+  trialEnd?: number
+  /** W96: left by a member's change of plan, not by a plan's new price: the stuck list's words. Kept here so a wish left again keeps it. */
+  planChange?: true
 }
 
 /** W57a: how often a price step's price renews. */
@@ -235,7 +250,13 @@ function checkWant(kind: StepKind, want: StepWant): StepWant {
     if (typeof want.price !== 'string' || want.price.trim() === '') throw new Error('A price step needs price: the Stripe price the subscription is to renew at.')
     // W57a (S1): and how often it renews, so a send never switches a subscription across intervals.
     if (!isPriceInterval(want.interval)) throw new Error("A price step needs interval: 'month' or 'year', how often the membership renews.")
-    return { price: want.price, interval: want.interval }
+    const why = want.planChange ? { planChange: true as const } : {}
+    if (want.from === undefined && want.trialEnd === undefined) return { price: want.price, interval: want.interval, ...why }
+    // W96: across intervals, only with both the interval it leaves and the renewal's moment.
+    if (!isPriceInterval(want.from) || want.from === want.interval || !Number.isInteger(want.trialEnd) || (want.trialEnd as number) <= 0) {
+      throw new Error('A price step that changes interval needs from (the other interval) and trialEnd (the renewal it is for, in whole seconds), both.')
+    }
+    return { price: want.price, interval: want.interval, from: want.from, trialEnd: want.trialEnd as number, ...why }
   }
   if (typeof want.paymentMethod !== 'string' || want.paymentMethod.trim() === '') throw new Error('A payment_method step needs paymentMethod: the card to charge.')
   return { paymentMethod: want.paymentMethod }
@@ -289,7 +310,8 @@ LEFT JOIN LATERAL (
 ) r ON true
 LEFT JOIN customer_memberships cm ON cm.id::text = s.entity_id
 LEFT JOIN customers c ON c.id = cm.customer_id
-LEFT JOIN membership_plans mp ON mp.id = cm.plan_id
+${SCHEDULED_JOIN('cm', 'pcs')}
+LEFT JOIN membership_plans mp ON mp.id = COALESCE(pcs.to_plan_id, cm.plan_id)
 WHERE s.action = '${STEP_LEFT_ACTION}' AND s.entity_type = '${STEP_LEFT_ENTITY}' AND s.details->>'state' = 'left'
   AND NOT EXISTS (
     SELECT 1 FROM audit_log e
@@ -374,6 +396,20 @@ export async function stepStillBeingSent(tx: Queryable, subscriptionId: string, 
   return (await openSteps(tx)).some((step) => step.subscriptionId === subscriptionId && step.kind === kind && !step.refused && step.inWindow)
 }
 
+/**
+ * W96: the renewal's moment the newest interval-crossing price step for a subscription was left with, or null when none was:
+ * what another step for the same renewal (the change undone, replaced, or its plan's price changed) has to send again.
+ */
+const LATEST_TRIAL_END_SQL = `
+SELECT (details->'want'->>'trialEnd')::bigint::text AS trial_end FROM audit_log
+WHERE action = '${STEP_LEFT_ACTION}' AND entity_type = '${STEP_LEFT_ENTITY}' AND entity_id = $1 AND details->>'state' = 'left'
+  AND details->>'kind' = 'price' AND details->>'subscriptionId' = $2 AND details->'want'->>'trialEnd' IS NOT NULL
+ORDER BY at DESC, ctid DESC LIMIT 1`
+export async function latestTrialEnd(db: Queryable, membershipId: string, subscriptionId: string): Promise<number | null> {
+  const [row] = await db.query<{ trial_end: string }>(LATEST_TRIAL_END_SQL, [membershipId, subscriptionId])
+  return row ? Number(row.trial_end) : null
+}
+
 /** One open step by its id, or null when it is closed or was never recorded. */
 async function openStepById(db: Queryable, stepId: string): Promise<OpenStep | null> {
   const rows = await db.query<OpenStepRow>(OPEN_STEP_BY_ID_SQL, [stepId])
@@ -386,6 +422,8 @@ export function stepWords(step: Pick<OpenStep, 'kind' | 'subscriptionId' | 'refu
   if (step.refused && step.mismatch) return LEFT_STEP_WORDS.rowDiffers(step.subscriptionId, step.mismatch.row, step.mismatch.stripe)
   // W57a (W57 review S1): a member's move never sent because Stripe renews the subscription at another interval.
   if (step.refused && step.wrongInterval) return PRICE_MOVE_INTERVAL_WORDS.stuck(step.subscriptionId, step.wrongInterval.stripe, step.wrongInterval.membership)
+  // W96: a member's own change of plan, in its own words.
+  if (step.kind === 'price' && step.want?.planChange) return PLAN_CHANGE_STEP_WORDS[step.refused ? (step.missing ? 'missing' : 'refused') : 'left'](step.subscriptionId)
   // W58b (item 3; W58 item 0 refuses the press, this is the line for a move refused before): the plan is off sale.
   if (step.refused && !step.missing && step.kind === 'price' && step.planOffSale) return LEFT_STEP_WORDS.price.refusedOffSale(step.subscriptionId)
   // W58b (the W45 audit's row 30; W40c review L1): an undo of a cancellation (its cancel date cleared) has its own
@@ -414,6 +452,17 @@ export function stepWhat(step: Pick<OpenStep, 'kind' | 'want'>): { what: 'cancel
 }
 
 // --- Writing
+
+/**
+ * W96: a price step that takes the place of one still open which was to change how often the subscription renews: Stripe may be on
+ * either, so the new one carries the same `trialEnd` and can cross from whichever it finds.
+ */
+function carried(want: StepWant, older: readonly Pick<LeftStep, 'want'>[]): StepWant {
+  if (want.price === undefined || want.trialEnd !== undefined || !want.interval) return want
+  // Not once that renewal has gone by: Stripe refuses a trial_end in the past.
+  const trialEnd = older.map((step) => step.want.trialEnd).filter((at): at is number => typeof at === 'number' && at * 1000 > Date.now()).at(-1)
+  return trialEnd === undefined ? want : { ...want, from: want.interval === 'year' ? 'month' : 'year', trialEnd }
+}
 
 /**
  * Records a Stripe step to do, in the action's transaction (`tx`), and closes as `replaced` any step still open
@@ -449,8 +498,8 @@ export async function leaveStepReplacing(
 ): Promise<{ step: LeftStep; replaced: OpenStep[] }> {
   if (!isStepKind(step.kind)) throw new Error(`Unknown step kind: ${String(step.kind)}`)
   if (!step.membershipId || !step.subscriptionId) throw new Error('A step needs its membership and its subscription.')
-  const left: LeftStep = { ...step, want: checkWant(step.kind, step.want), id: crypto.randomUUID() }
-  const older = (open ?? (await openSteps(tx))).filter((step) => step.membershipId === left.membershipId && step.subscriptionId === left.subscriptionId && step.kind === left.kind)
+  const older = (open ?? (await openSteps(tx))).filter((one) => one.membershipId === step.membershipId && one.subscriptionId === step.subscriptionId && one.kind === step.kind)
+  const left: LeftStep = { ...step, want: checkWant(step.kind, carried(step.want, older)), id: crypto.randomUUID() }
   // W42a (S2): the press of a step still inside its window, and not refused, may still be sending it.
   const stale = markStaleSends ? older.find((step) => step.inWindow && !step.refused) : undefined
   await audit.recordAll(tx, [
@@ -493,7 +542,8 @@ function itemsOf(subscription: Pick<Stripe.Subscription, 'items'>): Array<{ id: 
  * W57a (W57 review S1): a price move whose subscription renews at another interval than the step's (or doesn't say)
  * is never sent: Stripe restarts the period and charges the new price at once when an item's interval changes, so a
  * membership row whose frequency is wrong would turn a renewal price change into a charge today. Refused for good,
- * listed for a person with Mark sorted. Null when the one item's interval is the step's.
+ * listed for a person with Mark sorted. Null when the one item's interval is the step's. W96: or, for a step that crosses
+ * intervals with its `trialEnd` (which is what stops Stripe charging, or giving the time away), the one it comes from.
  */
 function wrongIntervalOf(step: Pick<LeftStep, 'kind' | 'want'>, items: ReadonlyArray<{ interval: string | null }>): WrongInterval | null {
   if (step.kind !== 'price' || items.length !== 1) return null
@@ -501,15 +551,19 @@ function wrongIntervalOf(step: Pick<LeftStep, 'kind' | 'want'>, items: ReadonlyA
   // Every price step is left with its interval (checkWant), and W57 is released with W57a, so a step without one
   // can't exist: if one ever did, it could not be held to an interval, so it is refused too, never sent.
   const membership = isPriceInterval(step.want.interval) ? step.want.interval : null
+  if (membership !== null && stripe !== null && typeof step.want.trialEnd === 'number' && stripe === step.want.from) return null
   return membership !== null && stripe === membership ? null : { stripe, membership }
 }
 
-/** Whether the subscription already shows what the step wants. W57: a price step, its one item on the wanted price. */
-export function stepIsDone(subscription: Pick<Stripe.Subscription, 'cancel_at' | 'default_payment_method'> & Partial<Pick<Stripe.Subscription, 'items'>>, step: Pick<LeftStep, 'kind' | 'want'>): boolean {
+/**
+ * Whether the subscription already shows what the step wants. W57: a price step, its one item on the wanted price. W96: one
+ * that crosses intervals, with its `trial_end` there too: the price alone would be a year given at once (this file's top).
+ */
+export function stepIsDone(subscription: Pick<Stripe.Subscription, 'cancel_at' | 'default_payment_method'> & Partial<Pick<Stripe.Subscription, 'items' | 'trial_end'>>, step: Pick<LeftStep, 'kind' | 'want'>): boolean {
   if (step.kind === 'cancel_at') return (subscription.cancel_at ?? null) === (step.want.cancelAt ?? null)
   if (step.kind === 'price') {
     const items = itemsOf({ items: subscription.items as Stripe.Subscription['items'] })
-    return items.length === 1 && items[0]?.price === step.want.price
+    return items.length === 1 && items[0]?.price === step.want.price && (step.want.trialEnd === undefined || subscription.trial_end === step.want.trialEnd)
   }
   return idOf(subscription.default_payment_method) === step.want.paymentMethod
 }
@@ -537,11 +591,14 @@ function endedAnswer(step: Pick<LeftStep, 'kind' | 'want' | 'subscriptionId'>): 
  * What is sent. W40 (W36 review L1): a cancel date goes with `proration_behavior: 'none'`, so setting or clearing an
  * end that falls inside a paid period never makes Stripe bill or credit a part period. W57 (Q53): a price move is the
  * subscription's one item switched to the new price with `proration_behavior: 'none'`, as the legacy update-price
- * route sent it: the period already paid stays as paid, and the new price is first charged at the next renewal.
+ * route sent it: the period already paid stays as paid, and the new price is first charged at the next renewal. W96: a step
+ * that crosses intervals sends `trial_end` in the same request, always.
  */
 const stepParams = (step: Pick<LeftStep, 'kind' | 'want'>, itemId: string | null): Stripe.SubscriptionUpdateParams => {
   if (step.kind === 'cancel_at') return { cancel_at: step.want.cancelAt ?? '', proration_behavior: 'none' }
-  if (step.kind === 'price') return { items: [{ id: itemId ?? '', price: step.want.price as string }], proration_behavior: 'none' }
+  if (step.kind === 'price') {
+    return { items: [{ id: itemId ?? '', price: step.want.price as string }], proration_behavior: 'none', ...(step.want.trialEnd === undefined ? {} : { trial_end: step.want.trialEnd }) }
+  }
   return { default_payment_method: step.want.paymentMethod as string }
 }
 
@@ -1152,7 +1209,7 @@ async function readForCheck(stripe: StripeClient, wish: Pick<LeftStep, 'kind' | 
     wish.kind === 'cancel_at'
       ? `Stripe shows cancel_at ${now.cancel_at ?? 'none'}`
       : wish.kind === 'price'
-        ? `Stripe shows the price ${itemsOf(now)[0]?.price ?? 'none'}`
+        ? `Stripe shows the price ${itemsOf(now)[0]?.price ?? 'none'}${wish.want.trialEnd === undefined ? '' : ` and trial_end ${now.trial_end ?? 'none'}`}`
         : `Stripe shows the card ${idOf(now.default_payment_method) ?? 'none'}`
   return { kind: 'differs', detail: differs }
 }

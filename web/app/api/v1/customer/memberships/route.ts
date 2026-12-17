@@ -1,6 +1,7 @@
 import { customerAccountListInputSchema, customerMembershipsOutputSchema } from '@/contracts'
 import { defineRoute } from '@/server/http/define-route'
 import { listCustomerMemberships } from '@/server/rules/customer/account-memberships'
+import { customerPlanChangesPathOff } from '@/server/rules/customer/account-switch'
 import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
 
 /**
@@ -10,5 +11,9 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * is written.
  */
 export const GET = defineRoute({ auth: 'customer', input: customerAccountListInputSchema, output: customerMembershipsOutputSchema }, async ({ db, customer, startedAt }) =>
-  listCustomerMemberships(db, customer.customerId, { startedAt, stripe: () => createStripeClient(undefined, ORDER_STRIPE_LIMITS) })
+  listCustomerMemberships(db, customer.customerId, {
+    startedAt,
+    stripe: () => createStripeClient(undefined, ORDER_STRIPE_LIMITS),
+    planChanges: customerPlanChangesPathOff(process.env.ORDER_SWITCH) === null,
+  })
 )

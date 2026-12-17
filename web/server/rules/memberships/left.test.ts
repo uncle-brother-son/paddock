@@ -9,6 +9,7 @@ import { insert } from '@/server/rules/testing/database'
 import type { StripeClient } from '@/server/stripe/client'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
 import { LEFT_STEP_WORDS } from './failure-messages'
+import { PLAN_CHANGE_STEP_WORDS } from './plan-change-words'
 import { CHECK_AFTER_MINUTES, leaveStep, leaveStepReplacing, openSteps, recordStepDone, settleLeftStep, sortLeftStep, STEP_CHECK_ACTION, STEP_KINDS, STEP_LEFT_ACTION, stepEndEntry, stepIsDone, stepKey, stepsDue, stepStillBeingSent, stepWhat, stepWords, trySendStep, type LeftStep, type StepKind, type StepWant } from './left'
 import { audit } from '@/server/audit'
 import { stuckListOutputSchema } from '@/contracts'
@@ -104,6 +105,67 @@ async function close(stepId: string, email = REPLAY_USER.email): Promise<{ statu
   const body = (await response.json()) as { data?: Record<string, unknown>; error?: { code: string; message: string } }
   return { status: response.status, ...body }
 }
+
+describe('W96: a price step that changes how often a subscription renews (monthly to yearly, and back before the day)', () => {
+  const YEARLY_PRICE = 'price_seed_yearly'
+  /** The renewal's own moment: 10 December 2026, 09:00. */
+  const RENEWAL = Date.UTC(2026, 11, 10, 9) / 1000
+  const YEARLY: StepWant = { price: YEARLY_PRICE, interval: 'year', from: 'month', trialEnd: RENEWAL }
+
+  it('is never left without both the interval it leaves and the renewal’s moment: Stripe would give a year away', async () => {
+    await onASeed(async () => {
+      for (const bad of [{ trialEnd: undefined }, { from: undefined }, { from: 'year' }, { from: 'week' }, { trialEnd: 0 }, { trialEnd: RENEWAL + 0.5 }]) {
+        await expect(leave('price', { ...YEARLY, ...bad } as StepWant), JSON.stringify(bad)).rejects.toThrow('needs from (the other interval) and trialEnd')
+      }
+      expect(await rows()).toEqual([])
+      expect((await leave('price', { ...YEARLY, planChange: true })).want).toEqual({ ...YEARLY, planChange: true })
+    })
+  })
+
+  it('sends the price and the moment in one request, with no proration; one with neither is refused unsent, as before', async () => {
+    await onASeed(async (stripe) => {
+      expect(await trySendStep(stripe, await leave('price', YEARLY), undefined)).toMatchObject({ kind: 'done', sent: true })
+      expect(updates(stripe).map(paramsOf)).toMatchObject([{ items: [{ price: YEARLY_PRICE }], trial_end: RENEWAL, proration_behavior: 'none' }])
+      expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)).toMatchObject({ periodEnd: RENEWAL })
+    })
+    await onASeed(async (stripe) => {
+      expect(await trySendStep(stripe, await leave('price', { price: YEARLY_PRICE, interval: 'year' }), undefined)).toMatchObject({ kind: 'refused', wrongInterval: { stripe: 'month', membership: 'year' } })
+      expect(updates(stripe)).toEqual([])
+    })
+  })
+
+  it('counts as done only with the moment there too: the yearly price alone is sent again with it', () => {
+    const items = { data: [{ id: 'si', price: { id: YEARLY_PRICE, recurring: { interval: 'year', interval_count: 1 } } }] } as never
+    const shown = (trialEnd: number | null) => ({ cancel_at: null, default_payment_method: null, items, trial_end: trialEnd })
+    const step = { kind: 'price' as const, want: YEARLY }
+    expect([shown(RENEWAL), shown(null), shown(RENEWAL + 60)].map((one) => stepIsDone(one, step))).toEqual([true, false, false])
+    expect(stepIsDone(shown(null), { kind: 'price', want: { price: YEARLY_PRICE, interval: 'year' } })).toBe(true)
+  })
+
+  it('one that takes the place of an unfinished one carries its moment, as Stripe may be on either price; not once that renewal has gone by', async () => {
+    await onASeed(async (stripe) => {
+      await leave('price', YEARLY)
+      const back = await leave('price', { price: MONTHLY_PRICE, interval: 'month' })
+      expect(back.want).toEqual({ price: MONTHLY_PRICE, interval: 'month', from: 'year', trialEnd: RENEWAL })
+      // Whichever Stripe is on, it can be sent.
+      expect(await trySendStep(stripe, back, undefined)).toMatchObject({ kind: 'done', sent: true })
+      vi.setSystemTime(new Date('2026-12-10T09:00:01.000Z'))
+      expect((await leave('price', { price: MONTHLY_PRICE, interval: 'month' })).want).toEqual({ price: MONTHLY_PRICE, interval: 'month' })
+    })
+  })
+
+  it('sent after its renewal has gone by: refused by Stripe, listed for a person in the change of plan’s own words, and never sent again', async () => {
+    await onASeed(async (stripe) => {
+      const step = await leave('price', { ...YEARLY, planChange: true })
+      vi.setSystemTime(new Date('2026-12-10T09:30:00.000Z'))
+      await reconcileNow(stripe)
+      expect((await listed()).map((one) => [one.stepId, one.state, one.words])).toEqual([[step.id, 'refused', PLAN_CHANGE_STEP_WORDS.refused(MO_SUBSCRIPTION)]])
+      const sent = updates(stripe).length
+      await runReconcile(stripe)
+      expect([updates(stripe).length, stripe.subscriptionSettings(MO_SUBSCRIPTION)?.trialEnd]).toEqual([sent, null])
+    })
+  })
+})
 
 describe('a step is written with its database change (leaveStep)', () => {
   it("writes one `left` row on the membership, in the caller's transaction, carrying what a later send needs", async () => {
@@ -612,8 +674,9 @@ describe('what the list reads', () => {
       // W47, a named difference: and `watchedPayments` and `webhook`, each a field of its own, which that app drops too.
       // W47r, a named difference: and `paymentRetries` (a payment tried again from the desk, on hold), the same way.
       // W57, a named difference: and `plans` (a membership plan's own lines), the same way.
-      expect(Object.keys(list).sort()).toEqual(['alert', 'checkout', 'claims', 'flows', 'paymentDates', 'paymentRetries', 'plans', 'refunds', 'steps', 'warnings', 'watched', 'watchedPayments', 'webhook'])
-      expect(list).toMatchObject({ checkout: [], flows: [], claims: [], refunds: [], warnings: [], watched: [], paymentDates: [], watchedPayments: [], webhook: null, paymentRetries: [], plans: [], alert: null })
+      // W96, a named difference: and `planChanges` (a member's change of plan on hold), the same way.
+      expect(Object.keys(list).sort()).toEqual(['alert', 'checkout', 'claims', 'flows', 'paymentDates', 'paymentRetries', 'planChanges', 'plans', 'refunds', 'steps', 'warnings', 'watched', 'watchedPayments', 'webhook'])
+      expect(list).toMatchObject({ checkout: [], flows: [], claims: [], refunds: [], warnings: [], watched: [], paymentDates: [], watchedPayments: [], webhook: null, paymentRetries: [], planChanges: [], plans: [], alert: null })
       expect(list.steps.map((step) => [step.stepId, step.state]).sort()).toEqual([[left.id, 'left'], [refused.id, 'refused']].sort())
       // The route's own output check takes it.
       const parsed = stuckListOutputSchema.parse(list)

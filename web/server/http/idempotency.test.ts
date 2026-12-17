@@ -445,7 +445,7 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
     expect(() => define({ auth: 'customer', input, output }, handler)).not.toThrow()
   })
 
-  it('the routes that say it are the card save, the payment of a failed renewal, Change email’s sync, and closing an account, its code and the copy of their data, and no other', async () => {
+  it('the routes that say it are the card save, the payment of a failed renewal, Change email’s sync, closing an account, its code and the copy of their data, and a change of plan and its undo (staff and customers), and no other', async () => {
     // Read from the route files themselves: another route saying it must be shown safe to run again, and named here.
     // W92j: Change email's sync is: run again after stopping anywhere, it finds the record already holding the
     // sign-in's address and writes nothing more (one change, one notice: customer/email-change.test.ts), then finishes
@@ -453,6 +453,9 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
     // W92o: so are its three, and no money moves in them. Once a close has committed, the sign-in is nobody's: a repeat is
     // refused before it reaches the rule (customer/close.test.ts). A code or a copy that was written is found by its repeat,
     // which is told to wait, and no second email is owed (customer/close-code.ts, customer/data-export.ts).
+    // W96: so are a change of plan and its undo. A charge is sent once, under its own record's key: a repeat finds the
+    // record (or the plan it has already moved to, or the change already undone) and is refused before any charge
+    // (memberships/plan-change.test.ts).
     const { readdirSync, readFileSync, statSync } = await import('node:fs')
     const { join } = await import('node:path')
     const says: string[] = []
@@ -470,7 +473,11 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
       'app/api/v1/customer/close/route.ts',
       'app/api/v1/customer/email/sync/route.ts',
       'app/api/v1/customer/export/route.ts',
+      'app/api/v1/customer/memberships/[membershipId]/plan-change/route.ts',
+      'app/api/v1/customer/memberships/[membershipId]/plan-change/undo/route.ts',
       'app/api/v1/customer/memberships/[membershipId]/retry-payment/route.ts',
+      'app/api/v1/staff/memberships/[membershipId]/plan-change/route.ts',
+      'app/api/v1/staff/memberships/[membershipId]/plan-change/undo/route.ts',
     ])
   })
 })

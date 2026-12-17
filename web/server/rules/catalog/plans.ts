@@ -58,6 +58,7 @@ import {
   replaceProductSteps,
   sendAfterD2,
   sendPlanStep,
+  MEMBERS_RENEWING_SQL,
   type ChangedPrice,
   type Frequency,
   type PlanCreate,
@@ -99,11 +100,10 @@ const planStampSql = (alias: string): string => fieldsStampSql(alias, PLAN_EDIT_
 
 export type PlanRow = Record<(typeof PLAN_COLUMNS)[number], unknown>
 
-const LIVE = "cm.stripe_subscription_id IS NOT NULL AND cm.subscription_status IN ('active', 'past_due')"
 const PLANS_SQL = `
 SELECT ${planColumnsSql('mp')}, ${planStampSql('mp')} AS stamp,
-       (SELECT count(*)::int FROM customer_memberships cm WHERE cm.plan_id = mp.id AND ${LIVE} AND COALESCE(cm.billing_frequency, 'monthly') = 'monthly') AS members_monthly,
-       (SELECT count(*)::int FROM customer_memberships cm WHERE cm.plan_id = mp.id AND ${LIVE} AND cm.billing_frequency = 'yearly') AS members_yearly
+       ${MEMBERS_RENEWING_SQL('mp.id', 'monthly')} AS members_monthly,
+       ${MEMBERS_RENEWING_SQL('mp.id', 'yearly')} AS members_yearly
 FROM membership_plans mp
 WHERE NOT ${CREATE_FAILED_SQL}
 ORDER BY mp.name`

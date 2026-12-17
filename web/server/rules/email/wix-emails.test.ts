@@ -65,11 +65,11 @@ const owe = (key: string, kind: string, subject: string, details: Record<string,
 const claimed = async (key: string): Promise<boolean> => (await claimOwedEmail(db, { keys: [key] } as Parameters<typeof claimOwedEmail>[1])) !== null
 
 describe('the switch', () => {
-  it('is off in the database as it starts, and the three kinds are the outbox’s last', async () => {
+  it('is off in the database as it starts, and the three kinds are the outbox’s last before W96’s three', async () => {
     await run('default', false, async () => {
       expect(await db.query("SELECT column_default AS d FROM information_schema.columns WHERE table_name = 'email_settings' AND column_name = 'wix_emails'")).toEqual([{ d: 'false' }])
     })
-    expect(EMAIL_KINDS.slice(-3)).toEqual(['wix_membership', 'wix_card_reminder', 'wix_pass'])
+    expect(EMAIL_KINDS.slice(-6)).toEqual(['wix_membership', 'wix_card_reminder', 'wix_pass', 'membership_plan_changed', 'membership_plan_change_scheduled', 'membership_plan_change_undone'])
     for (const kind of EMAIL_KINDS) expect(EMAIL_KIND_WORDS[kind]).toBeTruthy()
   })
 

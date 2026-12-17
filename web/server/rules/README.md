@@ -257,6 +257,30 @@ held and reconciled, and the card never charged a second time.
   way, the close), `payment-date-postgres.test.ts` (two presses at once; a press against a cancel, both ways),
   `testing/replay/payment-date-replay.test.ts` (the 42 recorded scenarios, with their named differences).
 
+## Members change plan (W96)
+
+`memberships/plan-change.ts` (the press), `plan-change-options.ts` (what each change is and costs) and
+`plan-change-scheduled.ts` (one waiting for its renewal). From the desk and from the member's account, the same rule.
+
+- **What each change is.** Dearer at the same billing: at once, the difference for the days left charged to the saved
+  card. The same price: at once, free. Cheaper, or monthly to yearly: from the renewal. A member from Wix with no
+  payment taken here yet: at once and free, either way. £45 to £105 with 10 of 30 days left is £20.00.
+- **The charge is ours, not Stripe's proration**: one payment under `<changeId>:charge`, then the subscription's price
+  moved with `proration_behavior: 'none'`. An unclear answer is held (`charging`) and reconcile settles it
+  (`PAYMENT_UNCONFIRMED`); it is never charged again. Paid, but the membership has changed meanwhile: refunded once.
+- **The credits** are the database's own sum (`membership_plan_change_figures`, 056): the new plan's allowance less what
+  has been used this month, never below zero. `apply_membership_plan_change` is the one writer of `plan_id`.
+- **At the renewal**: the row waits as `scheduled`, with Stripe already on the coming price. The hourly credit job
+  applies it on the day, before it gives any credits. Anything that shows or charges the next payment must read the plan
+  it renews on (`renews-on-sql.ts`), not `plan_id`.
+- **Monthly to yearly** is the one price step that may cross intervals, and only with `trial_end` beside it: without it
+  Stripe gives the member a free year (`left.ts`).
+- **A cancel drops a scheduled change**, and keeping the membership doesn't bring it back. A payment date change is
+  refused while one is scheduled, and the other way round.
+- **The switch**: `member_plan_changes` (not `plan_changes`, the catalogue's prices). Online also needs
+  `customer_memberships`. Off stops new changes; reconcile and the credit job never ask it.
+- Locks: the plans (shared, so a price change waits), the customer, the month of credits, the membership, the change.
+
 ## Credits, Herd and store credit (W37)
 
 Step F's first slice: the four actions that never touch Stripe (F-plan 4.5). Each write is one transaction with its

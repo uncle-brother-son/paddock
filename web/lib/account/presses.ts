@@ -39,10 +39,13 @@ export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: true, payBo
  * renewal, its button reading "Save card and pay £45", or "Pay £45" with the saved card (lib/account/card.ts,
  * `cardTurnOf`; lib/account/card-pay.ts). The Worker's `customer_payments` kind, with staff's `payment_retries`, still
  * decides: switched off, the popup only saves a card, as before.
+ *
+ * W96: `changePlan`: Change plan (its popup, components/account/PlanChangePopup.tsx) and Keep current plan. Offered only where
+ * the Worker's read offers it (`offers.changePlan`): with its `member_plan_changes` kind off, no Change plan is shown.
  */
-export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean }
+export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean; changePlan: boolean }
 
-export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
+export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true, changePlan: true }
 
 /**
  * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): the email's note ("If you

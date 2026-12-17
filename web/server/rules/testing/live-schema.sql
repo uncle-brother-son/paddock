@@ -475,7 +475,11 @@ CREATE TABLE public.membership_credit_periods (
   period_end date NOT NULL,
   credits_allocated integer DEFAULT 0 NOT NULL,
   is_unlimited boolean DEFAULT false NOT NULL,
-  created_at timestamp with time zone DEFAULT now() NOT NULL
+  created_at timestamp with time zone DEFAULT now() NOT NULL,
+  plan_adjustment integer,
+  plan_allocated integer,
+  addon_adjustment integer,
+  addon_allocated integer
 );
 
 CREATE TABLE public.membership_payment_date_changes (
@@ -492,6 +496,32 @@ CREATE TABLE public.membership_payment_date_changes (
   status text DEFAULT 'pending'::text NOT NULL,
   failure_message text,
   created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE public.membership_plan_changes (
+  id uuid DEFAULT gen_random_uuid() NOT NULL,
+  membership_id uuid NOT NULL,
+  kind text NOT NULL,
+  status text NOT NULL,
+  from_plan_id uuid NOT NULL,
+  to_plan_id uuid NOT NULL,
+  from_billing text NOT NULL,
+  to_billing text NOT NULL,
+  effective_date date NOT NULL,
+  amount numeric(10,2) DEFAULT 0 NOT NULL,
+  stripe_payment_intent_id text,
+  order_id uuid,
+  channel text NOT NULL,
+  staff_id uuid,
+  credit_period_id uuid,
+  sessions_before integer,
+  sessions_after integer,
+  addons_before integer,
+  addons_after integer,
+  end_reason text,
+  failure_message text,
+  created_at timestamp with time zone DEFAULT now() NOT NULL,
+  finished_at timestamp with time zone
 );
 
 CREATE TABLE public.membership_plans (
@@ -804,7 +834,41 @@ AS $function$
 declare
   today date := (now() at time zone 'Europe/London')::date;
   inserted integer := 0;
+  due record;
 begin
+  -- 056: each scheduled change whose day has come, before any credits are given. Never waits for a lock: one whose
+  -- membership a press holds now is left for the next run, and is given no credits until then (below).
+  for due in
+    select c.id, c.membership_id
+    from membership_plan_changes c
+    join customer_memberships cm on cm.id = c.membership_id
+    where c.status = 'scheduled'
+      and (c.effective_date <= today or cm.subscription_status = 'cancelled')
+      -- Waiting for a card (from Wix, no subscription): it counts from the first payment here, which is when this runs again.
+      and not (cm.wix_order_id is not null and coalesce(cm.stripe_subscription_id, '') = '' and cm.subscription_status <> 'cancelled')
+    order by c.membership_id
+  loop
+    perform 1 from membership_credit_periods p where p.membership_id = due.membership_id and today between p.period_start and p.period_end for no key update skip locked;
+    if not found and exists (select 1 from membership_credit_periods p where p.membership_id = due.membership_id and today between p.period_start and p.period_end) then continue; end if;
+    perform 1 from customer_memberships cm where cm.id = due.membership_id for no key update skip locked;
+    if not found then continue; end if;
+    perform 1 from membership_plan_changes c where c.id = due.id and c.status = 'scheduled' for update skip locked;
+    if not found then continue; end if;
+    if exists (select 1 from customer_memberships cm join membership_plan_changes c on c.membership_id = cm.id
+               where c.id = due.id and cm.subscription_status in ('active', 'past_due') and (cm.cancel_effective_date is null or cm.cancel_effective_date >= c.effective_date)) then
+      perform public.apply_membership_plan_change(due.id, true);
+      insert into audit_log (actor_type, actor_id, action, entity_type, entity_id, details)
+      select 'system', 'credit-job', 'membership.plan_change', 'membership', c.membership_id::text,
+             jsonb_build_object('changeId', c.id, 'state', 'done', 'how', 'renewal', 'kind', c.kind, 'fromPlanId', c.from_plan_id, 'toPlanId', c.to_plan_id,
+                                'fromBilling', c.from_billing, 'toBilling', c.to_billing, 'effectiveDate', c.effective_date)
+      from membership_plan_changes c where c.id = due.id;
+    else
+      update membership_plan_changes set status = 'undone', end_reason = 'ended', finished_at = now() where id = due.id;
+      insert into audit_log (actor_type, actor_id, action, entity_type, entity_id, details)
+      values ('system', 'credit-job', 'membership.plan_change', 'membership', due.membership_id::text, jsonb_build_object('changeId', due.id, 'state', 'undone', 'how', 'ended'));
+    end if;
+  end loop;
+
   with eligible as (
     select cm.id as membership_id, coalesce(cm.credits_from, cm.start_date) as start_date, cm.cancel_effective_date,
            p.sessions_included, p.is_unlimited,
@@ -821,6 +885,9 @@ begin
         (cm.subscription_status = 'active' and (cm.cancel_effective_date is null or cm.cancel_effective_date >= today))
         or (cm.subscription_status = 'cancelled' and cm.cancel_effective_date >= today)
       )
+      -- 056: one whose change of plan was due and couldn't be applied just now.
+      and not exists (select 1 from membership_plan_changes w where w.membership_id = cm.id and w.status = 'scheduled' and w.effective_date <= today
+                        and not (cm.wix_order_id is not null and coalesce(cm.stripe_subscription_id, '') = ''))
   ), periods as (
     select membership_id, sessions_included, is_unlimited, cancel_effective_date,
            (start_date + make_interval(months => n))::date as period_start,
@@ -854,6 +921,47 @@ begin
   )
   select count(*) into inserted from ins;
   return inserted;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.apply_membership_plan_change(p_change_id uuid, p_at_renewal boolean)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  c membership_plan_changes%rowtype;
+  f record;
+  sessions integer;
+  addons integer;
+  unlimited boolean;
+begin
+  select * into c from membership_plan_changes where id = p_change_id and status in ('charging', 'scheduled');
+  if not found then raise exception 'Plan change % is not open', p_change_id; end if;
+  select * into f from membership_plan_change_figures(c.membership_id, c.to_plan_id);
+  if not found then raise exception 'Plan change % has no membership or no plan', p_change_id; end if;
+  unlimited := f.unlimited_after or (p_at_renewal and f.unlimited_before);
+  sessions := case when unlimited then 0 when p_at_renewal then greatest(f.allocated_before, f.allocated_after) else f.allocated_after end;
+  addons := case when p_at_renewal then greatest(f.addons_before, f.addons_after) else f.addons_after end;
+  if f.period_id is not null then
+    update membership_credit_periods
+    set is_unlimited = unlimited, credits_allocated = sessions, plan_adjustment = f.adjustment, plan_allocated = sessions,
+        addon_adjustment = f.addon_adjustment, addon_allocated = addons
+    where id = f.period_id;
+  end if;
+  update customer_memberships
+  set plan_id = c.to_plan_id, billing_frequency = c.to_billing, addon_credits_remaining = addons,
+      -- Yearly members are in the Herd from the first day, unless staff have set it by hand (refresh_herd_flags).
+      is_herd = case when c.to_billing = 'yearly' and herd_override is null then true else is_herd end,
+      updated_at = now()
+  where id = c.membership_id;
+  update membership_plan_changes
+  set status = 'done', finished_at = now(), credit_period_id = f.period_id,
+      sessions_before = case when f.period_id is null or f.unlimited_before then null else greatest(f.allocated_before - f.used, 0) end,
+      sessions_after = case when f.period_id is null or unlimited then null else greatest(sessions - f.used, 0) end,
+      addons_before = f.addons_before, addons_after = addons
+  where id = c.id;
 end;
 $function$;
 
@@ -1271,6 +1379,34 @@ BEGIN
   RETURN jsonb_build_object('found', true, 'action', 'past_due', 'covered_through', covered, 'bookings_flagged', flagged);
 END $function$;
 
+CREATE OR REPLACE FUNCTION public.membership_plan_change_figures(p_membership_id uuid, p_to_plan_id uuid)
+ RETURNS TABLE(period_id uuid, period_start date, period_end date, unlimited_before boolean, allocated_before integer, used integer, unlimited_after boolean, adjustment integer, allocated_after integer, addons_before integer, addon_adjustment integer, addons_after integer)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select p.id, p.period_start, p.period_end, p.is_unlimited, p.credits_allocated, mcc.credits_used,
+         np.is_unlimited, a.sessions,
+         case when p.id is null then null when np.is_unlimited then 0 else greatest(coalesce(np.sessions_included, 0) + a.sessions, 0) end,
+         cm.addon_credits_remaining, a.addons,
+         case when p.id is null then cm.addon_credits_remaining else greatest(coalesce(np.addons_included, 0) + a.addons, 0) end
+  from customer_memberships cm
+  join membership_plans op on op.id = cm.plan_id
+  join membership_plans np on np.id = p_to_plan_id
+  left join membership_current_credits mcc on mcc.membership_id = cm.id
+  left join membership_credit_periods p on p.id = mcc.period_id
+  cross join lateral (
+    -- What this month is above or below its plan's own number. After a change of plan this month it is what that change
+    -- worked out, and whatever staff have added or taken away since. An Unlimited month has none of its own.
+    select case when p.plan_adjustment is not null then p.plan_adjustment + (p.credits_allocated - p.plan_allocated)
+                when p.is_unlimited then 0
+                else p.credits_allocated - coalesce(op.sessions_included, 0) end as sessions,
+           case when p.addon_adjustment is not null then p.addon_adjustment + (cm.addon_credits_remaining - p.addon_allocated)
+                else cm.addon_credits_remaining - coalesce(op.addons_included, 0) end as addons
+  ) a
+  where cm.id = p_membership_id
+$function$;
+
 CREATE OR REPLACE FUNCTION public.membership_sync_cancel_at_period_end(p_stripe_subscription_id text, p_cancel_at_period_end boolean, p_cancel_at timestamp with time zone, p_period_end timestamp with time zone)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -1686,7 +1822,7 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonne
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text, 'wix_membership'::text, 'wix_card_reminder'::text, 'wix_pass'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text, 'wix_membership'::text, 'wix_card_reminder'::text, 'wix_pass'::text, 'membership_plan_changed'::text, 'membership_plan_change_scheduled'::text, 'membership_plan_change_undone'::text])));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
 ALTER TABLE public.email_settings ADD CONSTRAINT email_settings_id_check CHECK (id);
@@ -1761,6 +1897,16 @@ ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_pay
 ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_payment_date_changes_extra_days_check CHECK ((extra_days > 0));
 ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_payment_date_changes_pkey PRIMARY KEY (id);
 ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_payment_date_changes_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text])));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_amount_check CHECK ((amount >= (0)::numeric));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_changes CHECK (((from_plan_id <> to_plan_id) OR (from_billing <> to_billing)));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_channel_check CHECK ((channel = ANY (ARRAY['staff'::text, 'customer'::text])));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_finished CHECK (((status = ANY (ARRAY['charging'::text, 'scheduled'::text])) = (finished_at IS NULL)));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_from_billing_check CHECK ((from_billing = ANY (ARRAY['monthly'::text, 'yearly'::text])));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_kind_check CHECK ((kind = ANY (ARRAY['upgrade'::text, 'same_price'::text, 'waiting'::text, 'renewal'::text])));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_pkey PRIMARY KEY (id);
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_scheduled CHECK (((status <> 'scheduled'::text) OR ((kind = 'renewal'::text) AND (amount = (0)::numeric))));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_status_check CHECK ((status = ANY (ARRAY['charging'::text, 'scheduled'::text, 'done'::text, 'failed'::text, 'undone'::text])));
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_to_billing_check CHECK ((to_billing = ANY (ARRAY['monthly'::text, 'yearly'::text])));
 ALTER TABLE public.membership_plans ADD CONSTRAINT membership_plans_level_check CHECK ((level = ANY (ARRAY['core'::text, 'all_access'::text])));
 ALTER TABLE public.membership_plans ADD CONSTRAINT membership_plans_pkey PRIMARY KEY (id);
 ALTER TABLE public.membership_plans ADD CONSTRAINT membership_plans_price_monthly_check CHECK (((price_monthly IS NULL) OR (price_monthly >= (0)::numeric)));
@@ -1921,6 +2067,12 @@ ALTER TABLE public.membership_credit_periods ADD CONSTRAINT membership_credit_pe
 ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_payment_date_changes_membership_id_fkey FOREIGN KEY (membership_id) REFERENCES customer_memberships(id);
 ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_payment_date_changes_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id);
 ALTER TABLE public.membership_payment_date_changes ADD CONSTRAINT membership_payment_date_changes_staff_id_fkey FOREIGN KEY (staff_id) REFERENCES staff(id);
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_credit_period_id_fkey FOREIGN KEY (credit_period_id) REFERENCES membership_credit_periods(id) ON DELETE SET NULL;
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_from_plan_id_fkey FOREIGN KEY (from_plan_id) REFERENCES membership_plans(id);
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_membership_id_fkey FOREIGN KEY (membership_id) REFERENCES customer_memberships(id);
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id);
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_staff_id_fkey FOREIGN KEY (staff_id) REFERENCES staff(id);
+ALTER TABLE public.membership_plan_changes ADD CONSTRAINT membership_plan_changes_to_plan_id_fkey FOREIGN KEY (to_plan_id) REFERENCES membership_plans(id);
 ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_addon_id_fkey FOREIGN KEY (addon_id) REFERENCES addons(id);
 ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES bookings(id);
 ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_event_booking_id_fkey FOREIGN KEY (event_booking_id) REFERENCES event_bookings(id);
@@ -2018,6 +2170,10 @@ CREATE INDEX klaviyo_outbox_emails_idx ON public.klaviyo_outbox USING btree (cre
 CREATE INDEX klaviyo_outbox_order_id_idx ON public.klaviyo_outbox USING btree (order_id);
 CREATE INDEX klaviyo_outbox_owed_idx ON public.klaviyo_outbox USING btree (next_attempt_at) WHERE ((sent_at IS NULL) AND (skipped_reason IS NULL) AND (given_up_at IS NULL));
 CREATE INDEX membership_payment_date_changes_membership_idx ON public.membership_payment_date_changes USING btree (membership_id, created_at DESC);
+CREATE INDEX membership_plan_changes_membership_id_idx ON public.membership_plan_changes USING btree (membership_id, created_at);
+CREATE UNIQUE INDEX membership_plan_changes_one_charging ON public.membership_plan_changes USING btree (membership_id) WHERE (status = 'charging'::text);
+CREATE UNIQUE INDEX membership_plan_changes_one_scheduled ON public.membership_plan_changes USING btree (membership_id) WHERE (status = 'scheduled'::text);
+CREATE UNIQUE INDEX membership_plan_changes_order_id_key ON public.membership_plan_changes USING btree (order_id) WHERE (order_id IS NOT NULL);
 CREATE UNIQUE INDEX orders_stripe_payment_intent_id_key ON public.orders USING btree (stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL);
 CREATE INDEX pending_reader_payments_record_idx ON public.pending_reader_payments USING btree (record_id);
 CREATE INDEX pending_reader_payments_status_idx ON public.pending_reader_payments USING btree (status, created_at);
