@@ -59,10 +59,10 @@ export const membershipHeading = (count: number): string => (count > 1 ? COPY.ti
 /** "Core - 4 Sessions - Monthly": the plan's name and how it is paid. */
 export const membershipTitle = (membership: Pick<CustomerMembership, 'name' | 'billing'>): string => `${membership.name} - ${membership.billing === 'yearly' ? COPY.yearly : COPY.monthly}`
 
-/** The card's StatusTag: "Active", "Payment failed", "Ends 12 November", "Ended". */
+/** The card's StatusTag: "Active", "Payment failed", "Ends 12 November", "Ended"; W111: "Card needed" for one waiting for a card. */
 export function membershipTag(membership: CustomerMembership): string {
   if (membership.status === 'ended') return COPY.ended
-  if (membership.status === 'payment_failed') return COPY.paymentFailed
+  if (membership.status === 'payment_failed') return membership.waitingForCard ? COPY.cardNeeded : COPY.paymentFailed
   if (membership.status === 'cancelling' && membership.endsOn) return COPY.ends(dayMonthLine(membership.endsOn))
   return COPY.active
 }

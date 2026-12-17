@@ -125,6 +125,8 @@ describe('W72a: galleries and categories', () => {
       'shopSettings',
       // W102: an Email and a Maps Link (briefs/W102-logs/tools/gen-page-samples.mjs).
       'siteSettings',
+      // W111: what sitemap.xml lists (briefs/W111-logs/tools/gen-sitemap-sample.mjs).
+      'sitemap',
     ])
     // W90c2: W90c's read of its own for a guest's waiver page is gone: the info page's read carries the waiver's date.
     expect(Object.keys(reads)).not.toContain('waiverPage')

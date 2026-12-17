@@ -9,6 +9,8 @@ import { ToggleSimple } from '@/components/ui/form-controls/ToggleSimple'
 import { SiteLink } from '@/components/ui/SiteLink'
 import { EVERYTHING_ALLOWED, hasAdvertising, NOTHING_ALLOWED, type CookieCategories } from '@/lib/consent/choice'
 import { afterIntro, askIfNeeded, choose, consentStore, leavePreferences, managePreferences, readChoice } from '@/lib/consent/consent'
+import { leavePanels } from '@/lib/frame/leave-panels'
+import type { SectionTheme } from '@/lib/modules/section'
 
 /** The Cookie policy's page: the info page Sanity calls Manage Cookies, whose own "Cookie settings" link opens the preferences. */
 export const COOKIE_POLICY_ADDRESS = '/info/manage-cookies'
@@ -26,10 +28,10 @@ function LinkPress({ onPress, children, ref }: { onPress: () => void; children: 
   )
 }
 
-/** A link in the default view's words: Link 12 in the words' own colour, as drawn. */
+/** A link in the default view's words: Link 12 in the words' own colour, as drawn. Followed over an open panel, the panel shuts. */
 function PolicyLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <SiteLink href={href} className="text-link-12 text-text-primary">
+    <SiteLink href={href} onClick={leavePanels} className="text-link-12 text-text-primary">
       {children}
     </SiteLink>
   )
@@ -99,6 +101,8 @@ type CookieBannerProps = {
   privacyHref: string | null
   /** Whether the Advertising row is shown: while the site has a Meta Pixel (lib/site.ts). Stories and tests say. */
   advertising?: boolean
+  /** Site settings' Cookie banner colour (W111, item 9): everything in the panel takes this theme's own colours. Figma draws it Fjord. */
+  theme?: SectionTheme
 }
 
 /**
@@ -111,12 +115,13 @@ type CookieBannerProps = {
  * nothing: no shade, the page scrolls and can be used, focus is neither taken nor held. "Manage preferences" changes what
  * the same panel shows, and moves focus to that view's Close; a "Cookie settings" link opens it there (SiteLink).
  *
- * Where it lies: over the page, its header and its words, and under every popup with its shade (the booking panel, the
- * menu, the bag, sign-in...), which make it inert with the rest of the page (`data-behind-popups`; usePopup). So it is
- * drawn straight after "Skip to content", which keeps it the second thing Tab reaches, at the shades' own z-index: they
- * come later in the page and lie over it.
+ * Where it lies: over everything (W111, item 8; Wayne, 17 Dec): the page, its header and its videos' controls, and every
+ * panel and popup with its shade (the booking panel, the menu, the bag, sign-in...), so a panel opens beneath it. Its
+ * z-index, 50, is the site's highest, and nothing else is on it (lib/design/layers.test.ts); only Stripe's own windows (3D
+ * Secure, the wallets' sheets) are over it. It can be used whatever is open: a popup makes the rest of the page inert, not
+ * this (`data-over-popups`; usePopup). It is drawn straight after "Skip to content": the second thing Tab reaches.
  */
-export function CookieBanner({ privacyHref, advertising = hasAdvertising() }: CookieBannerProps) {
+export function CookieBanner({ privacyHref, advertising = hasAdvertising(), theme = 'fjord' }: CookieBannerProps) {
   const { view, from } = useStore(consentStore)
   const headingId = useId()
   const panel = useRef<HTMLDivElement>(null)
@@ -168,9 +173,11 @@ export function CookieBanner({ privacyHref, advertising = hasAdvertising() }: Co
 
   useEffect(() => {
     if (view !== 'manage') return
-    // Before a popup over it hears the key (theirs is the document's): while one is open the panel is inert, and Escape is the popup's.
+    // Heard before a popup beneath it hears the key (theirs is the document's), and kept from it: this is the topmost.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !panel.current?.closest('[inert]')) leavePreferences()
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      leavePreferences()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -186,10 +193,10 @@ export function CookieBanner({ privacyHref, advertising = hasAdvertising() }: Co
       aria-modal="false"
       {...(shown === 'manage' ? { 'aria-labelledby': headingId } : { 'aria-label': 'Cookies' })}
       tabIndex={-1}
-      data-theme="fjord"
+      data-theme={theme}
       data-cookies={open ? view : 'shut'}
-      data-behind-popups=""
-      className={`frame-fixed-cookies fixed inset-x-16 bottom-16 z-20 flex max-h-[calc(100dvh_-_var(--spacing-32))] flex-col gap-24 rounded-s bg-surface-primary p-16 text-text-primary outline-none duration-long ease-smooth md:inset-x-auto md:left-1/2 md:w-[640px] md:-translate-x-1/2 print:hidden ${height} ${
+      data-over-popups=""
+      className={`frame-fixed-cookies fixed inset-x-16 bottom-16 z-50 flex max-h-[calc(100dvh_-_var(--spacing-32))] flex-col gap-24 rounded-s bg-surface-primary p-16 text-text-primary outline-none duration-long ease-smooth md:inset-x-auto md:left-1/2 md:w-[640px] md:-translate-x-1/2 print:hidden ${height} ${
         open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-16))] transition-[translate,visibility]'
       }`}
     >

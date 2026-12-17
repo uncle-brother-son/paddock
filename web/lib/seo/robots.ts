@@ -1,6 +1,6 @@
 import type { MetadataRoute } from 'next'
 
-import { isLiveHost } from '@/lib/site'
+import { isLiveHost, SITE_URL } from '@/lib/site'
 
 // What robots.txt says, by host (docs/build-standards.md, sections 2 and 9). app/robots.ts answers with it.
 
@@ -27,12 +27,13 @@ export function robotsFor(host: string | null | undefined): MetadataRoute.Robots
   // A preview, a workers.dev address or any other test copy: nothing may be crawled.
   if (!isLiveHost(host)) return { rules: { userAgent: '*', disallow: '/' } }
 
-  // The sitemap line is added with sitemap.xml, when there are pages to list.
   return {
     rules: [
       { userAgent: '*', allow: '/', disallow: [...NOT_FOR_SEARCH] },
       { userAgent: [...AI_SEARCH_CRAWLERS], allow: '/', disallow: [...NOT_FOR_SEARCH] },
       { userAgent: [...AI_TRAINING_CRAWLERS], disallow: '/' },
     ],
+    // W111: every public page there is (lib/seo/sitemap.ts).
+    sitemap: `${SITE_URL}/sitemap.xml`,
   }
 }

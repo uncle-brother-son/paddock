@@ -127,6 +127,9 @@ describe('what it does (W69)', () => {
     const passedOn = answer.headers.get('x-middleware-request-cookie') ?? ''
     expect(passedOn).toContain(renewed)
     expect(passedOn).toContain('other=1')
+    // W111: the answer is made again when the session is, and the page still gets the policy the browser is given.
+    expect(answer.headers.get('content-security-policy')).toContain("'nonce-")
+    expect(answer.headers.get('x-middleware-request-content-security-policy')).toBe(answer.headers.get('content-security-policy'))
   })
 
   it('with an expired session Supabase refuses to renew: the cookie is cleared and the request goes on', async () => {

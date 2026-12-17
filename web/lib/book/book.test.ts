@@ -22,6 +22,8 @@ import {
   monthTitle,
   monthWeeks,
   MOST_OF_AN_ADD_ON,
+  peopleOn,
+  perPerson,
   privateBand,
   rowPrice,
   sessionPicture,
@@ -164,6 +166,14 @@ describe("a session's row", () => {
     expect([rowPrice('15.00'), rowPrice('105.00'), rowPrice('4.50')]).toEqual(['£15', '£105', '£4.50'])
     expect([spotsLine(3), spotsLine(1), spotsLine(6)]).toEqual(['3 Spots Left', '1 Spot Left', '6 Spots Left'])
     expect(privateBand('Off-Peak')).toBe('Private - Off-Peak')
+  })
+
+  it('W111: nobody is chosen until the visitor chooses; a booking being changed starts at its own number, within what the session allows', () => {
+    const [three, two] = [{ id: 'a', mostPeople: 3 }, { id: 'b', mostPeople: 2 }]
+    expect([peopleOn({}, three, 0), peopleOn({ a: 2 }, three, 0), peopleOn({ a: 2 }, two, 0)]).toEqual([0, 2, 0])
+    // The spaces went down since it was chosen: never more than are left.
+    expect([peopleOn({ a: 5 }, three, 0), peopleOn({}, three, 3), peopleOn({}, two, 3), peopleOn({ b: 0 }, two, 3)]).toEqual([3, 3, 2, 0])
+    expect([perPerson('15.00'), perPerson('17.50')]).toEqual(['£15 per person', '£17.50 per person'])
   })
 
   it("a private session's price is its size group's, by how many people the stepper is on", () => {

@@ -14,6 +14,10 @@ type QuantityStepperProps = {
    * small one (8px round each icon: 25px tall).
    */
   big?: boolean
+  /** W111: a number still has to be chosen: the stepper is on Surface/Card Error, as a field with an error is. */
+  wrong?: boolean
+  /** The id of words about the number (what is wrong with it), for a screen reader. */
+  describedBy?: string
   className?: string
 }
 
@@ -31,11 +35,17 @@ type QuantityStepperProps = {
  * It is as wide as its parts unless it is given a width (W77: the whole width of a session's row on a phone, and of
  * an add-on's card), where the number takes the room between the two icons.
  */
-export function QuantityStepper({ value, min = 1, max, onChange, label = 'Quantity', big = true, className }: QuantityStepperProps) {
+export function QuantityStepper({ value, min = 1, max, onChange, label = 'Quantity', big = true, wrong = false, describedBy, className }: QuantityStepperProps) {
   const atLeast = value <= min
   const atMost = value >= max
   return (
-    <div role="group" aria-label={label} data-stepper="" className={`flex shrink-0 items-center rounded-s bg-surface-card ${className ?? ''}`}>
+    <div
+      role="group"
+      aria-label={label}
+      {...(describedBy ? { 'aria-describedby': describedBy } : {})}
+      data-stepper=""
+      className={`flex shrink-0 items-center rounded-s ${wrong ? 'bg-surface-card-error' : 'bg-surface-card'} ${className ?? ''}`}
+    >
       <IconButton
         icon="minus"
         label="One fewer"

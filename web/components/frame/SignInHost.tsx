@@ -8,6 +8,7 @@ import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import { track } from '@/lib/analytics/ga'
 import type { FrameContent } from '@/lib/frame/content'
+import { onLeavingPanels } from '@/lib/frame/leave-panels'
 import { listenForSignIn, type SignInRequest } from '@/lib/frame/sign-in'
 import { looksLikeEmail } from '@/lib/frame/newsletter'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
@@ -96,6 +97,9 @@ export function SignInHost({ legalPages = NO_LEGAL_PAGES, calls = REAL_CALLS, ch
       }),
     []
   )
+
+  // W111, item 8: the cookie banner, over the popup, leads to another page: shut, with no giving up (which is a page of its own).
+  useEffect(() => onLeavingPanels(() => setOpening(null)), [])
 
   const logOut = useCallback(async () => {
     await calls.signOut()

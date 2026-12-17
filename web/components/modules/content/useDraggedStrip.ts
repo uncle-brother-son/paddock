@@ -56,11 +56,6 @@ type DraggedStrip = {
   reducedMotion: boolean
   /** W100: a row that goes round for ever has no ends, so Home and End are left to the page. */
   endless?: boolean
-  /**
-   * W100: a press that leaves the strip before it has become a drag is over. Without it the strip follows the mouse when
-   * it comes back, though no button is pressed. Both rows ask for it (GalleryCarousel since W101).
-   */
-  pressEndsOutside?: boolean
 }
 
 /**
@@ -84,7 +79,7 @@ type DraggedStrip = {
  * `strip` goes on the strip as its ref and `moves` as its props; `moveTo` sends it somewhere, `putAt` puts it there at
  * once, and `handBack` ends whatever script was doing with it.
  */
-export function useDraggedStrip({ several, reducedMotion, endless = false, pressEndsOutside = false }: DraggedStrip) {
+export function useDraggedStrip({ several, reducedMotion, endless = false }: DraggedStrip) {
   const strip = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const frame = useRef(0)
@@ -242,18 +237,16 @@ export function useDraggedStrip({ several, reducedMotion, endless = false, press
   }
 
   /**
-   * A press that ended a glide part-way, whose mouse then leaves the strip before it has become a drag: its release
-   * will not come here, so the strip eases on to the nearest picture now, as it does when that press is let go of. Any
-   * other press that leaves is only forgotten, and only with `pressEndsOutside`.
+   * A press whose mouse leaves the strip before it has become a drag is over: its release will not come here, and the
+   * strip would follow the mouse when it comes back, though no button is pressed. One that ended a glide part-way eases
+   * on to the nearest picture now, as it does when that press is let go of.
    */
   const onPointerLeave = (event: PointerEvent<HTMLDivElement>) => {
     const element = strip.current
     const now = drag.current
     if (!element || !now || now.pointer !== event.pointerId || now.moved) return
-    const glideEnded = element.hasAttribute(SCRIPT_MOVES)
-    if (!glideEnded && !pressEndsOutside) return
     drag.current = null
-    if (glideEnded) moveTo(nearestStop(stopsOf(element), element.scrollLeft), false)
+    if (element.hasAttribute(SCRIPT_MOVES)) moveTo(nearestStop(stopsOf(element), element.scrollLeft), false)
   }
 
   /** A drag ends in no press: the click that follows it goes nowhere. */

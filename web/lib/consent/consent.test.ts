@@ -261,13 +261,15 @@ describe('the choice outlives a browser that shortens it', () => {
 describe('the banner in the frame', () => {
   const read = (file: string) => readFileSync(path.resolve(__dirname, '../..', file), 'utf8')
 
-  it('is in every page, straight after "Skip to content", so under every popup and over the header', () => {
-    expect(read('components/frame/FrameShell.tsx')).toMatch(/<SkipLink \/>\s*\{\/\*[^*]*\*\/\}\s*<CookieBanner privacyHref=\{content\.legalPages\.privacy\} \/>\s*<Header /)
+  // W111, item 8 (Wayne, 17 Dec): it was under every popup and inert with the page. Now nothing lies over it
+  // (lib/design/layers.test.ts), and it can be used whatever is open.
+  it('is in every page, straight after "Skip to content", over everything and never made inert by a popup', () => {
+    expect(read('components/frame/FrameShell.tsx')).toMatch(/<SkipLink \/>\s*\{\/\*[^*]*\*\/\}\s*<CookieBanner privacyHref=\{content\.legalPages\.privacy\} theme=\{content\.cookieBannerTheme\} \/>\s*<Header /)
     const banner = read('components/frame/CookieBanner.tsx')
-    expect(banner).toMatch(/frame-fixed-cookies fixed inset-x-16 bottom-16 z-20 /)
-    expect(banner).toContain('data-behind-popups=""')
-    // Not a popup's layer, which is left alone (not made inert) while another popup is open.
-    expect(banner).not.toContain('data-frame-popup=')
+    expect(banner).toMatch(/frame-fixed-cookies fixed inset-x-16 bottom-16 z-50 /)
+    expect(banner).toContain('data-over-popups=""')
+    expect(banner).not.toMatch(/data-behind-popups=|data-frame-popup=/)
+    expect(read('components/ui/usePopup.ts')).toContain("beside.hasAttribute('data-over-popups')")
   })
 
   it("slides with the booking panel's own time and curve", () => {

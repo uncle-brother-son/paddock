@@ -302,7 +302,7 @@ describe('the modules on a page', () => {
     expect(modules).toContain("return [{ key, kind: 'memberships', heading: module.heading, note: module.note, section: sectionSettings(module) }]")
     expect(modules).toContain("return [{ key, kind: 'passes', heading: module.heading, section: sectionSettings(module) }]")
     for (const name of ['memberships', 'sessionPasses']) expect(studioFile(`schemaTypes/objects/${name}.ts`), name).not.toMatch(/themes:|theme:/)
-    expect(studioFile('schemaTypes/fields/sectionSettings.ts')).toContain("options: { list: THEMES, layout: 'radio', direction: 'horizontal' },")
+    expect(studioFile('schemaTypes/fields/sectionSettings.ts')).toContain("options: { list: SECTION_THEMES, layout: 'radio', direction: 'horizontal' },")
     expect(source('../web/docs/build-standards.md')).toContain('Except the Memberships and SessionPasses modules: every theme, as drawn; Wayne accepts their muted words on Mud at 3.55:1, and on Fjord at 3.64:1 the same way (WQ91).')
   })
 

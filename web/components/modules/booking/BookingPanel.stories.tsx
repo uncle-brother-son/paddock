@@ -8,13 +8,13 @@ import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { painted, whenStill } from '@/components/ui/story-kit'
 import type { BagQuoteOutput } from '@/contracts/bag'
-import { DAY_IN_BAG } from '@/lib/book/book'
+import { CHOOSE_PEOPLE, DAY_IN_BAG } from '@/lib/book/book'
 import type { BookNowDeps } from '@/lib/book/book-now'
 import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
 
 import { BookingPanel, type BookEdit } from './BookingPanel'
-import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleReads, sampleSessionsWithFull } from './sample-book'
+import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleQuote, sampleReads, sampleSessionsWithFull } from './sample-book'
 
 type Day = 'available' | 'full' | 'loading' | 'none'
 
@@ -31,14 +31,16 @@ type OpenedProps = {
   bookNow?: BookNowDeps
   /** W90d4 (WQ183): the session types' pictures are given to the panel, as the frame gives them. */
   pictures?: boolean
+  /** W111: what a price is asked of (a story's own, to count the asks). */
+  quote?: typeof sampleQuote
 }
 
 /** The panel over a page, opened as a visitor opens it and closed by its own Close; its three reads are answered by the samples. */
-function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded, onLeave, bookNow, pictures = false }: OpenedProps) {
+function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded, onLeave, bookNow, pictures = false, quote = sampleQuote }: OpenedProps) {
   const [open, setOpen] = useState(true)
   const reads = useMemo(
-    () => sampleReads(day === 'loading' ? { sessions: 'never' } : day === 'none' ? { sessions: sampleNoSessions } : day === 'full' ? { sessions: sampleSessionsWithFull } : {}),
-    [day],
+    () => sampleReads({ quote, ...(day === 'loading' ? { sessions: 'never' } : day === 'none' ? { sessions: sampleNoSessions } : day === 'full' ? { sessions: sampleSessionsWithFull } : {}) }),
+    [day, quote],
   )
   const inBag = useMemo(() => new Set(daysInBag), [daysInBag])
   return (
@@ -123,6 +125,12 @@ const part = (root: HTMLElement, name: string) => root.querySelector(`[data-book
 const rowsIn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-book="session"]')]
 const wordsOf = (row: HTMLElement) => [...row.querySelectorAll('p')].map((words) => words.textContent)
 
+/** Chooses one person on a row (each starts at 0: W111, WQ364) and presses its Book. */
+const bookForOne = async (row: HTMLElement, time = '08:00') => {
+  await userEvent.click(within(row).getByRole('button', { name: 'One more' }))
+  await userEvent.click(within(row).getByRole('button', { name: `Book ${time}` }))
+}
+
 /** The panel, once it has slid into its place and the day's sessions are in. */
 const opened = async ({ canvasElement }: Parameters<Play>[0], rows = 5) => {
   const dialog = canvasElement.querySelector('[role="dialog"]') as HTMLElement
@@ -178,7 +186,7 @@ export const Public: Story = {
     const rows = rowsIn(dialog)
     await expect(Math.round(box(rows[0]!).top - box(note).bottom)).toBe(32)
     await expect(Math.round(box(rows[1]!).top - box(rows[0]!).bottom)).toBe(12)
-    await expect(wordsOf(rows[0]!)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15', '3 Spots Left'])
+    await expect(wordsOf(rows[0]!)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15 per person', '3 Spots Left'])
     await expect(rows.map((row) => row.querySelector('time')?.textContent)).toEqual(['08:00', '09:15', '10:30', '11:30', '12:45'])
     await expect(box(heading).left).toBe(box(rows[0]!).left)
 
@@ -246,11 +254,11 @@ export const PrivateSixty: Story = {
     await expect(rows).toHaveLength(5)
     await expect(Math.round(box(rows[0]!).top - box(lengths).bottom)).toBe(32)
     await expect(wordsOf(rows[0]!)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Private - Off-Peak', '£105', '1-6 People'])
-    // The stepper goes from 1 to the most the session allows; the price is the group's the count falls in.
+    // The stepper goes from 0 to the most the session allows; the price is the group's the count falls in.
     const row = within(rows[1]!)
     const more = row.getByRole('button', { name: 'One more' })
     await expect(row.getByRole('button', { name: 'One fewer' })).toHaveAttribute('aria-disabled', 'true')
-    for (let people = 2; people <= 6; people += 1) await userEvent.click(more)
+    for (let people = 1; people <= 6; people += 1) await userEvent.click(more)
     await expect(wordsOf(rows[1]!).slice(4)).toEqual(['£105', '1-6 People'])
     await userEvent.click(more)
     await expect(wordsOf(rows[1]!).slice(4)).toEqual(['£120', '7 People'])
@@ -358,7 +366,7 @@ export const FullSession: Story = {
     const rows = rowsIn(dialog)
     await expect(rows.map((row) => row.dataset.sessionState)).toEqual(['bookable', 'full', 'bookable', 'bookable', 'bookable'])
     const full = within(rows[1]!)
-    await expect(wordsOf(rows[1]!)).toEqual(['09:15', '60 min', 'Contrast Therapy', 'Off-Peak', '£15', 'Fully booked'])
+    await expect(wordsOf(rows[1]!)).toEqual(['09:15', '60 min', 'Contrast Therapy', 'Off-Peak', '£15 per person', 'Fully booked'])
     const button = full.getByRole('button', { name: 'Full' })
     await expect(button).toBeDisabled()
     await expect(full.queryByRole('group')).toBeNull()
@@ -366,7 +374,7 @@ export const FullSession: Story = {
     await expect(round(box(button).right, box(button).height, box(rows[1]!).height)).toEqual(round(box(book).right, box(book).height, box(rows[0]!).height))
     await expect(getComputedStyle(rows[1]!).backgroundColor).not.toBe(getComputedStyle(rows[0]!).backgroundColor)
     // The price's column is where every other row's is.
-    await expect(Math.round(box(full.getByText('£15')).left)).toBe(Math.round(box(within(rows[0]!).getByText('£15')).left))
+    await expect(Math.round(box(full.getByText('£15 per person')).left)).toBe(Math.round(box(within(rows[0]!).getByText('£15 per person')).left))
   },
 }
 
@@ -379,6 +387,7 @@ export const AddOns: Story = {
   play: async (context) => {
     const { dialog, panel } = await opened(context)
     const first = within(rowsIn(dialog)[0]!)
+    await userEvent.click(first.getByRole('button', { name: 'One more' }))
     await userEvent.click(first.getByRole('button', { name: 'One more' }))
     await userEvent.click(first.getByRole('button', { name: 'Book 08:00' }))
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
@@ -420,6 +429,55 @@ export const AddOns: Story = {
     const again = within(rowsIn(dialog)[0]!)
     await expect(again.getByRole('status')).toHaveTextContent('2')
     await waitFor(() => expect(again.getByRole('button', { name: 'Book 08:00' })).toHaveFocus())
+  },
+}
+
+/**
+ * W111 (WQ364): the number of people starts at 0, public and private. Book pressed at 0 asks no price and goes nowhere:
+ * the row says the number is still to be chosen. Choosing 1 takes the words away, and Book then works as it always has.
+ */
+export const NobodyChosen: Story = {
+  args: { onAdded: fn(), onLeave: fn(), quote: fn(sampleQuote) },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [], added: null })
+    const { dialog, panel } = await opened({ args, ...context })
+    const numbers = () => rowsIn(dialog).map((row) => within(row).getByRole('status').textContent)
+    await expect(numbers()).toEqual(['0', '0', '0', '0', '0'])
+    await userEvent.click(panel.getByRole('radio', { name: 'Private' }))
+    await expect(numbers()).toEqual(['0', '0', '0', '0', '0'])
+    await userEvent.click(panel.getByRole('radio', { name: 'Public' }))
+
+    const [first, second] = rowsIn(dialog) as [HTMLElement, HTMLElement]
+    const book = within(first).getByRole('button', { name: 'Book 08:00' })
+    await userEvent.click(book)
+    const words = within(first).getByRole('alert')
+    await expect(words).toHaveTextContent(CHOOSE_PEOPLE)
+    await expect(within(first).getByRole('group', { name: 'Number of people, 08:00' })).toHaveAccessibleDescription(CHOOSE_PEOPLE)
+    await expect(book).toHaveFocus()
+    await expect(dialog.querySelector('[data-book-step]')).toHaveAttribute('data-book-step', 'sessions')
+    await expect(args.quote).not.toHaveBeenCalled()
+    await expect(bagStore.getState().items).toEqual([])
+
+    // Another row's Book moves the words to that row.
+    await userEvent.click(within(second).getByRole('button', { name: 'Book 09:15' }))
+    await expect([within(first).queryByRole('alert'), within(second).queryByRole('alert')?.textContent]).toEqual([null, CHOOSE_PEOPLE])
+
+    // Somebody chosen: no words, and Book asks that many people's price and goes on.
+    await userEvent.click(within(second).getByRole('button', { name: 'One more' }))
+    await expect(within(second).queryByRole('alert')).toBeNull()
+    await userEvent.click(within(second).getByRole('button', { name: 'Book 09:15' }))
+    await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
+    await expect(args.quote).toHaveBeenCalledTimes(1)
+    await expect(args.quote).toHaveBeenCalledWith(expect.stringContaining('09:15'), 1)
+  },
+}
+
+/** W111 (WQ364): opened to change a booking, the rows start at that booking's number of people, not 0. */
+export const ChangingABooking: Story = {
+  args: { editing: { ...EDITING, start: 'sessions' } },
+  play: async (context) => {
+    const { dialog } = await opened(context)
+    await expect(rowsIn(dialog).map((row) => within(row).getByRole('status').textContent)).toEqual(['2', '2', '2', '2', '2'])
   },
 }
 
@@ -525,7 +583,7 @@ export const AddedToTheBag: Story = {
   play: async ({ args, ...context }) => {
     bagStore.setState({ items: [] })
     const { dialog, panel } = await opened({ args, ...context })
-    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    await bookForOne(rowsIn(dialog)[0]!)
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onAdded).toHaveBeenCalledTimes(1)
@@ -614,7 +672,7 @@ const quoteSaying = (bookNow: 'direct' | 'checkout'): BagQuoteOutput => ({
 const pressBookNow = async (context: Parameters<Play>[0]) => {
   bagStore.setState({ items: [], added: null })
   const { dialog, panel } = await opened(context)
-  await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+  await bookForOne(rowsIn(dialog)[0]!)
   const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
   const now = within(summary).getByRole('button', { name: 'Book now' })
   await userEvent.click(now)
@@ -715,7 +773,7 @@ export const AddedToTheBagWithItsPicture: Story = {
   play: async ({ args, ...context }) => {
     bagStore.setState({ items: [] })
     const { dialog, panel } = await opened({ args, ...context })
-    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    await bookForOne(rowsIn(dialog)[0]!)
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onAdded).toHaveBeenCalledTimes(1)
@@ -738,7 +796,7 @@ export const AddedToTheBagWithNoPicture: Story = {
       if (!first || !wordsOf(first).includes('Private - Off-Peak')) throw new Error('the private sessions are not in yet')
       return first
     })
-    await userEvent.click(within(row).getByRole('button', { name: 'Book 08:00' }))
+    await bookForOne(row)
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onAdded).toHaveBeenCalledTimes(1)
@@ -754,7 +812,7 @@ export const AddedToTheBagWhenPicturesWereNotRead: Story = {
   play: async ({ args, ...context }) => {
     bagStore.setState({ items: [] })
     const { dialog, panel } = await opened({ args, ...context })
-    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    await bookForOne(rowsIn(dialog)[0]!)
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
     await expect(bagStore.getState().items[0]?.show.picture).toBeNull()

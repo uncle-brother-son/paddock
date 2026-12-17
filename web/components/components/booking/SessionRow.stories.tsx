@@ -3,16 +3,27 @@ import { useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
+import { CHOOSE_PEOPLE } from '@/lib/book/book'
 
 import { samplePrivate, samplePublic, SAMPLE_TODAY } from '@/components/modules/booking/sample-book'
+import { painted } from '@/components/ui/story-kit'
 import { SessionRow, SessionRowLoading } from './SessionRow'
 
+type KeptProps = {
+  session: PublicSession | PrivateSession
+  loading?: boolean
+  /** How many people the stepper starts on. */
+  start?: number
+  /** Book was pressed with nobody chosen. */
+  prompted?: boolean
+}
+
 /** A row with its stepper kept, in a list as the panel holds it; `loading` draws the loading row in its place. */
-function Kept({ session, loading = false }: { session: PublicSession | PrivateSession; loading?: boolean }) {
-  const [people, setPeople] = useState(1)
+function Kept({ session, loading = false, start = 1, prompted = false }: KeptProps) {
+  const [people, setPeople] = useState(start)
   return (
     // The sessions column on a desktop: 13 of the panel's columns.
-    <ul className="max-w-[746px]">{loading ? <SessionRowLoading /> : <SessionRow session={session} people={people} onPeople={setPeople} onBook={() => undefined} />}</ul>
+    <ul className="max-w-[746px]">{loading ? <SessionRowLoading /> : <SessionRow session={session} people={people} onPeople={setPeople} onBook={() => undefined} prompted={prompted} />}</ul>
   )
 }
 
@@ -36,7 +47,7 @@ const near = (height: number, figma: number, lines: number) => height <= figma +
 /**
  * Figma "SessionRow", State=Non Member, Device=desktop (784:5620): Surface/Card, 16px inside, 65px tall: the time
  * over its length (a 100px column), the service over its band, the price over the spots left (a 160px column), then
- * the stepper and Book, 8px apart, each 33px tall. The stepper's minus is dimmed at 1. W93a (WQ235): the price's
+ * the stepper and Book, 8px apart, each 33px tall. W93a (WQ235): the price's
  * column has 24px inside its left edge, so its words start 136 from the stepper, not Figma's 160.
  */
 export const NonMember: Story = {
@@ -54,15 +65,98 @@ export const NonMember: Story = {
     // The column itself is still Figma's 160, with the 24px inside its left edge (WQ235).
     const priceColumn = price.parentElement as HTMLElement
     await expect([Math.round(box(priceColumn).width), getComputedStyle(priceColumn).paddingLeft, Math.round(box(stepper).left - box(priceColumn).right)]).toEqual([160, '24px', 0])
-    // From 1 to the most the session allows (3 spots left): minus is dimmed and does nothing at 1, plus at 3.
+    // Up to the most the session allows (3 spots left), where plus is dimmed and does nothing; from 1 the minus goes to 0 (W111).
     const [fewer, more] = [canvas.getByRole('button', { name: 'One fewer' }), canvas.getByRole('button', { name: 'One more' })]
-    await expect(fewer).toHaveAttribute('aria-disabled', 'true')
-    await expect(getComputedStyle(fewer).color).not.toBe(getComputedStyle(more).color)
+    await expect(fewer).toHaveAttribute('aria-disabled', 'false')
     await userEvent.click(more)
     await userEvent.click(more)
     await expect(canvas.getByRole('status')).toHaveTextContent('3')
     await expect(more).toHaveAttribute('aria-disabled', 'true')
     await expect(fewer).toHaveAttribute('aria-disabled', 'false')
+  },
+}
+
+/**
+ * W111 (WQ364): State=pre-selected (2295:36411), as a row starts: the stepper on 0 with its minus dimmed, the price one
+ * person's ("£15 per person"), and Book as pressable as ever. At 1 the row is State=Non Member, as drawn.
+ */
+export const PreSelected: Story = {
+  args: { start: 0 },
+  play: async ({ canvas, canvasElement }) => {
+    const row = rowIn(canvasElement)
+    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15 per person', '3 Spots Left'])
+    await expect(round(box(row).height, box(row).width)).toEqual([65, 746])
+    const number = canvas.getByRole('status')
+    await expect(number).toHaveTextContent('0')
+    const [fewer, more] = [canvas.getByRole('button', { name: 'One fewer' }), canvas.getByRole('button', { name: 'One more' })]
+    await expect(fewer).toHaveAttribute('aria-disabled', 'true')
+    await expect(canvas.getByRole('button', { name: 'Book 08:00' })).toHaveAttribute('aria-disabled', 'false')
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    await userEvent.click(more)
+    await expect(number).toHaveTextContent('1')
+    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)[4]).toBe('£15')
+    // And back down to 0, which is the least.
+    await userEvent.click(fewer)
+    await expect(number).toHaveTextContent('0')
+    await expect(fewer).toHaveAttribute('aria-disabled', 'true')
+  },
+}
+
+/** W111 (WQ364): the same on a phone (2295:36433), 165px tall. */
+export const PreSelectedMobile: Story = {
+  args: { start: 0 },
+  globals: MOBILE,
+  play: async ({ canvas, canvasElement }) => {
+    const row = rowIn(canvasElement)
+    await expect(near(box(row).height, 165, 4)).toBe(true)
+    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15 per person', '3 Spots Left'])
+    await expect(canvas.getByRole('status')).toHaveTextContent('0')
+  },
+}
+
+/**
+ * W111 (WQ364): Book pressed with nobody chosen, as a product's sizes ask to be picked (SizeField): the words in Copy 12
+ * and Text/Error, 8px under the stepper and Book, which keep their place on one line; the stepper on Surface/Card Error.
+ */
+export const Prompted: Story = {
+  args: { start: 0, prompted: true },
+  play: async ({ canvas, canvasElement }) => {
+    const row = rowIn(canvasElement)
+    const words = canvas.getByRole('alert')
+    const stepper = canvas.getByRole('group', { name: 'Number of people, 08:00' })
+    const book = canvas.getByRole('button', { name: 'Book 08:00' })
+    await expect(words).toHaveTextContent(CHOOSE_PEOPLE)
+    await expect([getComputedStyle(words).fontSize, getComputedStyle(words).color]).toEqual(['12px', painted(row, 'text-text-error', 'color')])
+    await expect(getComputedStyle(stepper).backgroundColor).toBe(painted(row, 'bg-surface-card-error'))
+    await expect(round(box(words).top - box(stepper).bottom, box(words).left - box(stepper).left, box(book).left - box(stepper).right, box(book).top - box(stepper).top, box(row).right - box(book).right)).toEqual([8, 0, 8, 0, 16])
+    await expect(linesOf(words)).toBe(1)
+    await userEvent.click(canvas.getByRole('button', { name: 'One more' }))
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    await expect(getComputedStyle(stepper).backgroundColor).toBe(painted(row, 'bg-surface-card'))
+    await expect(Math.round(box(row).height)).toBe(65)
+    // Shown again, as it looks when pressed.
+    await userEvent.click(canvas.getByRole('button', { name: 'One fewer' }))
+  },
+}
+
+/** W111 (WQ364): the same on a phone: the words between the stepper and Book, 8px from each. */
+export const PromptedMobile: Story = {
+  args: { start: 0, prompted: true },
+  globals: MOBILE,
+  play: async ({ canvas }) => {
+    const words = canvas.getByRole('alert')
+    const stepper = canvas.getByRole('group', { name: 'Number of people, 08:00' })
+    const book = canvas.getByRole('button', { name: 'Book 08:00' })
+    await expect(round(box(words).top - box(stepper).bottom, box(book).top - box(words).bottom, box(words).left - box(stepper).left)).toEqual([8, 8, 0])
+  },
+}
+
+/** W111 (WQ364): a private session with nobody chosen: its smallest group's price, for the group. */
+export const PrivatePreSelected: Story = {
+  args: { session: samplePrivate(SAMPLE_TODAY, '08:00', 60), start: 0 },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole('status')).toHaveTextContent('0')
+    await expect([...rowIn(canvasElement).querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Private - Off-Peak', '£105', '1-6 People'])
   },
 }
 
@@ -81,7 +175,7 @@ export const Full: Story = {
   args: { session: samplePublic(SAMPLE_TODAY, '08:00', { state: 'full', spotsLeft: 0, mostPeople: 0 }) },
   play: async ({ canvas, canvasElement }) => {
     const row = rowIn(canvasElement)
-    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15', 'Fully booked'])
+    await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15 per person', 'Fully booked'])
     const full = canvas.getByRole('button', { name: 'Full' })
     await expect(full).toBeDisabled()
     await expect(round(box(row).height, box(full).height, box(row).right - box(full).right)).toEqual([65, 33, 16])

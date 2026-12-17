@@ -25,6 +25,7 @@ import {
   SESSION_PASS_CARDS_QUERY,
   SHOP_SETTINGS_QUERY,
   SITE_SETTINGS_QUERY,
+  SITEMAP_QUERY,
 } from './queries'
 import {
   addonsSchema,
@@ -48,6 +49,7 @@ import {
   productSchema,
   sessionPassCardsSchema,
   shopSettingsSchema,
+  sitemapSchema,
   siteSettingsSchema,
 } from './schemas'
 
@@ -88,6 +90,8 @@ export const reads = {
   membershipCards: read(MEMBERSHIP_CARDS_QUERY, membershipCardsSchema),
   sessionPassCards: read(SESSION_PASS_CARDS_QUERY, sessionPassCardsSchema),
   movedSlug: read(MOVED_SLUG_QUERY, movedSlugSchema.nullable()),
+  // W111: what sitemap.xml lists.
+  sitemap: read(SITEMAP_QUERY, sitemapSchema),
 } as const
 
 type Reads = typeof reads

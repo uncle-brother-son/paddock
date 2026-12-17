@@ -92,7 +92,7 @@ describe('its sizes and its movement', () => {
 
   it("it is moved by GalleryCarousel's own code, and round for ever", () => {
     const source = read('components/modules/content/FeatureGallery.tsx')
-    expect(source).toContain('useDraggedStrip({ several: count > 1, reducedMotion, endless, pressEndsOutside: true })')
+    expect(source).toContain('useDraggedStrip({ several: count > 1, reducedMotion, endless })')
     expect(source).not.toMatch(/setPointerCapture|requestAnimationFrame/)
   })
 })

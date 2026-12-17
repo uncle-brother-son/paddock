@@ -967,6 +967,11 @@ main:has(> [data-module="hero"]) ~ footer {
   z-index: 1;
 }
 
+/* W111, item 8: the cookie banner is over the menu and the bag here too, as it is at rest. */
+::view-transition-group(frame-cookies) {
+  z-index: 2;
+}
+
 ::view-transition-old(frame-header),
 ::view-transition-old(frame-cookies),
 ::view-transition-old(frame-menu),

@@ -103,6 +103,7 @@ Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and mod
 **sitemap.xml and robots.txt**
 - `sitemap.xml` is generated from Sanity and the routes: public pages only, products and events that are on sale (sold-out products stay; ended events drop out), with last-modified dates.
 - `robots.txt` allows everything public, disallows the noindex paths above, and points to the sitemap. On preview deploys it disallows everything.
+- W111: `lib/seo/sitemap.ts` and `lib/seo/robots.ts`. Every address in them is the live domain's, whatever host asks.
 
 **Changed web addresses**
 - When an editor changes a slug, the old address keeps working: Sanity keeps a list of previous slugs on the document and the site redirects them (301) to the new one.
@@ -152,7 +153,7 @@ Helps Google show prices, stock, dates and opening times. Values must match what
 ## 8. Security and privacy basics
 
 - No personal data in URLs (one-time tokens in email links are the only exception).
-- Security headers on every response: HSTS, Content-Security-Policy (allowing only Stripe, Turnstile, Sanity images, GA and Klaviyo after consent), `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`, and `frame-ancestors 'none'` except where Stripe needs it.
+- Security headers on every response: HSTS, Content-Security-Policy (allowing only Stripe, Turnstile, Sanity images, GA and Klaviyo after consent), `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`, and `frame-ancestors 'none'` except where Stripe needs it. W111: they are in `lib/security/headers.ts`. A new company's script, frame or picture is refused until its address is added there; a script written into a page needs the page's nonce (Next adds it) or its own hash.
 - Cookies: `Secure`, `HttpOnly` where possible, `SameSite=Lax`.
 
 ## 9. Found by AI tools (ChatGPT, Claude, Perplexity, Google AI Overviews, Copilot)

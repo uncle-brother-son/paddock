@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 
 import { Button, ButtonLabel, SecondaryButton, SMALL_SECONDARY_BUTTON } from '@/components/ui/buttons/Button'
 import { QuantityStepper } from '@/components/ui/form-controls/QuantityStepper'
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
-import { FULLY_BOOKED, groupFor, groupLine, privateBand, rowPrice, sessionLength, sessionTime, spotsLine } from '@/lib/book/book'
+import { CHOOSE_PEOPLE, FULLY_BOOKED, groupFor, groupLine, perPerson, privateBand, rowPrice, sessionLength, sessionTime, spotsLine } from '@/lib/book/book'
 
 // W78b (WQ78): a row is Figma's one line (Device=desktop) where the room it is given holds one, and Figma's stacked
 // row (Device=mobile) where it doesn't: it answers to its own width, not the window's, since how wide the sessions
@@ -105,12 +105,14 @@ const IN_THE_ROOM = 'w-full @min-[640px]:absolute @min-[640px]:inset-y-0 @min-[6
 
 type SessionRowProps = {
   session: PublicSession | PrivateSession
-  /** How many people the stepper is on: from 1 to the most this session allows now (W77a). */
+  /** How many people the stepper is on: from 0, nobody chosen yet (W111, WQ364), to the most this session allows now (W77a). */
   people: number
   onPeople: (people: number) => void
   onBook: () => void
   /** Book was pressed and the price is being asked: a second press does nothing. */
   asking?: boolean
+  /** W111: Book was pressed with nobody chosen: the row asks for the number of people until somebody is. */
+  prompted?: boolean
 }
 
 /**
@@ -125,23 +127,33 @@ type SessionRowProps = {
  * a window under about 1245px: W78b, WQ78) the three pairs of words are a line each, with the stepper and Book
  * beneath, each the row's whole width (Device=mobile).
  *
+ * W111 (WQ364): State=pre-selected (2295:36411, on a phone 2295:36433), as every row starts: the stepper on 0, and a
+ * public session's price as one person's, "£15 per person" (a full one's reads so too, as drawn). Book stays
+ * pressable at 0: pressed there, nothing is booked and the row asks for the number (`prompted`), as a product's sizes
+ * are asked for (SizeField): Copy 12 in Text/Error, 8px under the stepper, which is on Surface/Card Error.
+ *
  * State=Member (credits, a member's price) waits for sign-in (WQ64): the member line belongs beside the price.
  */
-export function SessionRow({ session, people, onPeople, onBook, asking = false }: SessionRowProps) {
+export function SessionRow({ session, people, onPeople, onBook, asking = false, prompted = false }: SessionRowProps) {
+  const promptId = useId()
   const isPrivate = 'prices' in session
   const full = session.state === 'full' || session.mostPeople < 1
   const time = sessionTime(session.startsAt)
   // Never more than the session allows, whatever the stepper was on before the day was read again.
-  const chosen = Math.max(1, Math.min(people, session.mostPeople))
+  const chosen = Math.max(0, Math.min(people, session.mostPeople))
+  const asksForPeople = prompted && chosen === 0
   const group = isPrivate ? groupFor(session, chosen) : null
-  // A full private session has no group to price: its smallest group's price stands, as a full public one keeps its own.
-  const price = isPrivate ? (group ?? session.prices[0])?.price : session.price
-  const left = full ? FULLY_BOOKED : isPrivate ? (group ? groupLine(group) : '') : spotsLine(session.spotsLeft)
+  // With nobody chosen (or a full private session) there is no group to price: the smallest group and its price stand.
+  const smallest = isPrivate ? session.prices[0] : undefined
+  const groupPrice = (group ?? smallest)?.price
+  const price = isPrivate ? (groupPrice === undefined ? '' : rowPrice(groupPrice)) : chosen === 0 ? perPerson(session.price) : rowPrice(session.price)
+  const shown = group ?? (chosen === 0 ? smallest : undefined)
+  const left = full ? FULLY_BOOKED : isPrivate ? (shown ? groupLine(shown) : '') : spotsLine(session.spotsLeft)
 
   return (
     <li className={ROOM}>
       <div data-book="session" data-session={session.id} data-session-state={full ? 'full' : 'bookable'} className={`${ROW} ${full ? 'bg-surface-card-disabled' : 'bg-surface-card'}`}>
-        <Words session={session} band={isPrivate ? privateBand(session.band) : session.band} price={price === undefined ? '' : rowPrice(price)} left={left} priceChanges={isPrivate} />
+        <Words session={session} band={isPrivate ? privateBand(session.band) : session.band} price={price} left={left} priceChanges={isPrivate} />
         {full ? (
           <div className="relative flex @min-[640px]:shrink-0 @min-[640px]:justify-end">
             <ActionsRoom />
@@ -150,9 +162,23 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false }
             </SecondaryButton>
           </div>
         ) : (
-          <div className="flex flex-col gap-8 @min-[640px]:shrink-0 @min-[640px]:flex-row @min-[640px]:items-stretch">
-            <QuantityStepper value={chosen} max={session.mostPeople} onChange={onPeople} label={`Number of people, ${time}`} className="w-full @min-[640px]:w-auto" />
-            <Button aria-label={`Book ${time}`} aria-disabled={asking} onClick={asking ? undefined : onBook} className="w-full @min-[640px]:w-auto">
+          // Stacked: the stepper, its words, then Book. On one line the words are under the stepper and Book, both's width.
+          <div className="grid gap-8 @min-[640px]:shrink-0 @min-[640px]:grid-cols-[auto_auto]">
+            <QuantityStepper
+              value={chosen}
+              min={0}
+              max={session.mostPeople}
+              onChange={onPeople}
+              label={`Number of people, ${time}`}
+              {...(asksForPeople ? { wrong: true, describedBy: promptId } : {})}
+              className="w-full @min-[640px]:w-auto"
+            />
+            {asksForPeople ? (
+              <p id={promptId} role="alert" data-book="choose-people" className="text-copy-12 text-text-error @min-[640px]:col-span-2 @min-[640px]:row-start-2">
+                {CHOOSE_PEOPLE}
+              </p>
+            ) : null}
+            <Button aria-label={`Book ${time}`} aria-disabled={asking} onClick={asking ? undefined : onBook} className="w-full @min-[640px]:col-start-2 @min-[640px]:row-start-1 @min-[640px]:w-auto">
               Book
             </Button>
           </div>

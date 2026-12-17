@@ -54,8 +54,8 @@ export function FrameShell({
         {/* W106: before the page, so a page's view is sent before anything the page itself sends. */}
         <Analytics />
         <SkipLink />
-        {/* W106: the cookie banner, over the page and under every popup; second for the Tab key, after "Skip to content". */}
-        <CookieBanner privacyHref={content.legalPages.privacy} />
+        {/* W106: the cookie banner, over the page and (W111) every popup; second for the Tab key, after "Skip to content". */}
+        <CookieBanner privacyHref={content.legalPages.privacy} theme={content.cookieBannerTheme} />
         <Header variant={variant} logo={<HeaderLogo animated={variant === 'global'} />} menuLinks={content.menuLinks} stays={content.headerStays} />
         <PageTransition>
           <main id="main" tabIndex={-1} data-behind-popups="" className="flex flex-1 flex-col outline-none">

@@ -5,7 +5,7 @@ import { HELD, SessionsHeader } from '@/components/components/booking/SessionsHe
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import type { DaySessions, PrivateSession, PublicSession } from '@/lib/book/api'
-import { DAY_IN_BAG, lengthLabel, NO_SESSIONS, SESSIONS_NOT_READ, viewNote, type BookView } from '@/lib/book/book'
+import { DAY_IN_BAG, lengthLabel, NO_SESSIONS, peopleOn, SESSIONS_NOT_READ, viewNote, type BookView } from '@/lib/book/book'
 
 import { FREE_ONE, FREE_TWO, SIX_COLUMNS, THIRTEEN_COLUMNS } from './columns'
 
@@ -40,12 +40,16 @@ type BookingProps = {
   /** The private length chosen, in minutes; null takes the day's shortest. */
   minutes: number | null
   onMinutes: (minutes: number) => void
-  /** How many people each session's stepper is on, by the session's id: 1 where none is noted. */
+  /** How many people each session's stepper is on, by the session's id: `startPeople` where none is noted. */
   people: Readonly<Record<string, number>>
+  /** Where a stepper starts: 0 (W111, WQ364), or the booking's own number when the panel is opened to change one. */
+  startPeople: number
   onPeople: (session: string, people: number) => void
   onBook: (session: PublicSession | PrivateSession) => void
   /** The session whose price is being asked, after Book was pressed. */
   asking: string | null
+  /** W111: the session whose Book was pressed with nobody chosen: its row asks for the number. */
+  prompted: string | null
   /** W87 (WQ116): the day chosen has a session in the bag already (Day=in bag). */
   inBag?: boolean
   /** Day=in bag's "View your bag". */
@@ -184,10 +188,11 @@ export function BookSessions(props: BookSessionsProps) {
                       <SessionRow
                         key={session.id}
                         session={session}
-                        people={booking.people[session.id] ?? 1}
+                        people={peopleOn(booking.people, session, booking.startPeople)}
                         onPeople={(to) => booking.onPeople(session.id, to)}
                         onBook={() => booking.onBook(session)}
                         asking={booking.asking === session.id}
+                        prompted={booking.prompted === session.id}
                       />
                     ))
                   : null}

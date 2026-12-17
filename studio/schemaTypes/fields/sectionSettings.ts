@@ -12,7 +12,8 @@ export const SECTION_FIELDSET = 'section'
 
 export const sectionFieldset = { name: SECTION_FIELDSET, title: 'Section settings', options: { collapsible: true, collapsed: true } }
 
-const THEMES = [
+/** W111: the one list of the site's themes; Site Settings' Cookie banner colour offers it too. The site's own is web/lib/modules/section.ts. */
+export const SECTION_THEMES = [
   { title: 'Light', value: 'light' },
   { title: 'Dark', value: 'dark' },
   { title: 'Fjord', value: 'fjord' },
@@ -35,7 +36,7 @@ export const sectionFields = (words: SectionWords = {}) => [
     description:
       words.theme ??
       'The colours of this section. Leave empty for Light. Give the same theme to the modules next to it and they sit on one colour; as a section in another theme scrolls up the screen, the whole page changes to it',
-    options: { list: THEMES, layout: 'radio', direction: 'horizontal' },
+    options: { list: SECTION_THEMES, layout: 'radio', direction: 'horizontal' },
   }),
   defineField({
     name: 'sectionId',

@@ -115,6 +115,19 @@ export const spotsLine = (spotsLeft: number): string => (spotsLeft === 1 ? '1 Sp
 /** Under a full session's price, public or private. */
 export const FULLY_BOOKED = 'Fully booked'
 
+/** W111 (WQ364): a public session's price while nobody is chosen, and on a full one, as drawn: "£15 per person". */
+export const perPerson = (price: string): string => `${rowPrice(price)} per person`
+
+/**
+ * W111 (WQ364): how many people a session's stepper is on: what the visitor chose, or, until they choose, where the
+ * panel starts (0; the booking's own number when it is opened to change one). Never more than the session allows now.
+ */
+export const peopleOn = (chosen: Readonly<Record<string, number>>, session: Pick<PublicSession, 'id' | 'mostPeople'>, start: number): number =>
+  Math.max(0, Math.min(chosen[session.id] ?? start, session.mostPeople))
+
+/** W111 (WQ364): Book was pressed with nobody chosen: the words on that session's number. */
+export const CHOOSE_PEOPLE = 'Please select a number of people'
+
 /** Under a private session's name: "Private - Off-Peak". */
 export const privateBand = (band: string): string => `Private - ${band}`
 

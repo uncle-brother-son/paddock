@@ -16,13 +16,14 @@ const holdsAnOpenPopup = (element: HTMLElement): boolean => openPopups.some((ope
 /**
  * Everything on the page but a popup and what holds it: at each level from the popup up to <body>, the elements
  * beside it. The shade (and any other popup layer, marked `data-frame-popup`) is left alone, so a click on it lands;
- * but not a popup already open beneath this one.
+ * but not a popup already open beneath this one. W111, item 8: and the cookie banner (`data-over-popups`), which lies
+ * over every popup and can be used while one is open.
  */
 function everythingElse(popup: HTMLElement): HTMLElement[] {
   const found: HTMLElement[] = []
   for (let inside: HTMLElement = popup; inside !== document.body && inside.parentElement; inside = inside.parentElement) {
     for (const beside of inside.parentElement.children) {
-      if (beside === inside || !(beside instanceof HTMLElement)) continue
+      if (beside === inside || !(beside instanceof HTMLElement) || beside.hasAttribute('data-over-popups')) continue
       if ((beside.hasAttribute('data-frame-popup') && !holdsAnOpenPopup(beside)) || beside.inert || ['SCRIPT', 'STYLE', 'LINK', 'TEMPLATE'].includes(beside.tagName)) continue
       found.push(beside)
     }

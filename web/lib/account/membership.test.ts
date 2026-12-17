@@ -35,7 +35,7 @@ import { shortDayMonthLine } from '@/lib/dates'
 import { membershipsAddress } from '@/lib/memberships/cards'
 
 import { ACCOUNT_ASKS, ACCOUNT_READ_ADDRESS } from './api'
-import { accountMembershipCards, membershipCard, membershipHeading, type MembershipCardView } from './membership'
+import { accountMembershipCards, membershipCard, membershipHeading, membershipTag, type MembershipCardView } from './membership'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from './presses'
 
 // W92c: what the account's Membership page draws from the Worker's read, and how it asks. Figma's words are checked word
@@ -124,6 +124,21 @@ describe('MembershipCard: Figma’s seven states, word for word', () => {
       // (`not_active`), so it isn't offered (WQ198: hidden, not inert).
       actions: [['Update card (••••1234)', 'primary']],
     })
+  })
+
+  it('W111: one from Wix past its day with no card says "Card needed", as nothing was tried; every other tag is as it was', () => {
+    expect([WAITING_PAYMENT_DUE, { ...WAITING_PAYMENT_DUE, waitingForCard: { settingUp: true } }].map(membershipTag)).toEqual(['Card needed', 'Card needed'])
+    expect([ACTIVE, PAYMENT_FAILED, LAST_TRY, TRY_UNKNOWN, CANCELLING, ENDED, WAITING_FOR_CARD, SETTING_UP_CARD, WAITING_NOT_TOLD].map(membershipTag)).toEqual([
+      'Active',
+      'Payment failed',
+      'Payment failed',
+      'Payment failed',
+      'Ends 12 November',
+      'Ended',
+      'Active',
+      'Active',
+      'Active',
+    ])
   })
 
   it('Herd Member=yes, Status=payment failed (1170:11937): the add-on credits stay, but nothing is spendable', () => {
@@ -350,10 +365,10 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
     expect(card({ ...WAITING_PAYMENT_DUE, waitingForCard: { settingUp: true } }, ON).failedNote).toEqual(SETTING_UP)
   })
 
-  it('W110: its payment day come with no card looks as a failed payment, and Add card says what saving the card takes; W110b: in its own words, as nothing was ever tried', () => {
+  it('W110: its payment day come with no card has its own tag (W111), and Add card says what saving the card takes; W110b: in its own words, as nothing was ever tried', () => {
     const words = card(WAITING_PAYMENT_DUE, ON)
     expect([words.tag, words.failedNote, words.actions]).toEqual([
-      'Payment failed',
+      'Card needed',
       ['We still need a card for your membership. Add one by 14 November 2026 to keep it.', '1 booking needs paying by 18:00 - Saturday 14 November.'],
       [['Add card', 'primary']],
     ])

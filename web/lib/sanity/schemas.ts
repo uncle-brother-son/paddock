@@ -114,6 +114,8 @@ export const siteSettingsSchema = z.object({
   copyrightName: text,
   /** W107 (WQ328): the header stays on screen as the page is scrolled; off until an editor turns it on. */
   keepHeader: z.boolean(),
+  /** W111, item 9: the cookie banner's theme; Fjord until an editor picks another, and for anything that isn't a theme. */
+  cookieBannerColour: z.enum(['light', 'dark', 'fjord', 'mud']),
 })
 export type SiteSettings = z.infer<typeof siteSettingsSchema>
 
@@ -574,6 +576,18 @@ export type MembershipCard = z.infer<typeof membershipCardsSchema>[number]
 /** W81 (WQ84): the Session Pass cards in their order, each with its two passes' document ids (null as a plan's). */
 export const sessionPassCardsSchema = z.array(z.object({ id: z.string(), name: z.string(), line: text, corePass: text, allAccessPass: text }))
 export type SessionPassCard = z.infer<typeof sessionPassCardsSchema>[number]
+
+/** W111: a document as sitemap.xml asks about it: its address, if it has one, and when it last changed. */
+export const sitemapSchema = z.array(
+  z.object({
+    id: z.string(),
+    type: z.enum(['contentPage', 'infoPage', 'product', 'giftCardType', 'shopSettings', 'event', 'eventsSettings', 'blogPost', 'blogSettings']),
+    slug: z.string().nullable(),
+    isHome: z.boolean(),
+    updatedAt: z.string(),
+  }),
+)
+export type SitemapDocument = z.infer<typeof sitemapSchema>[number]
 
 /** Where an old slug's document is now (W72a): its current slug, and whether it is the page Site settings picks as home. */
 export const movedSlugSchema = z.object({ slug: z.string(), isHome: z.boolean() })

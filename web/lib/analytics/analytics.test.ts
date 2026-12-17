@@ -372,7 +372,8 @@ describe('what an event carries', () => {
     const source = files.map((file) => ({ file, text: readFileSync(path.join(web, file), 'utf8') }))
     const sent = new Set(source.flatMap(({ text }) => [...text.matchAll(/(?:track\(|sendFrom\(from, )'([a-z_]+)'/g)].map((match) => match[1])))
     expect([...sent].sort()).toEqual(Object.keys(EVENT_PARAMS).sort())
-    expect(source.filter(({ text }) => /dataLayer|googletagmanager|\bgtag\(/.test(text)).map(({ file }) => file)).toEqual(['lib/analytics/ga.ts'])
+    // W111: lib/security/headers.ts lists the addresses the content security policy allows, and speaks to none of them.
+    expect(source.filter(({ file, text }) => file !== 'lib/security/headers.ts' && /dataLayer|googletagmanager|\bgtag\(/.test(text)).map(({ file }) => file)).toEqual(['lib/analytics/ga.ts'])
   })
 })
 

@@ -76,16 +76,20 @@ const fitsAt =
     }
 
     look('public sessions')
+    // W111 (WQ364): Book pressed with nobody chosen, its words on the row.
+    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    await expect(within(rowsIn(dialog)[0]!).getByRole('alert')).toBeVisible()
+    look('public sessions, nobody chosen')
     // The stepper at its widest number.
     const more = within(rowsIn(dialog)[0]!).getByRole('button', { name: 'One more' })
-    for (let people = 2; people <= 10; people += 1) await userEvent.click(more)
+    for (let people = 1; people <= 10; people += 1) await userEvent.click(more)
     await expect(within(rowsIn(dialog)[0]!).getByRole('status')).toHaveTextContent('10')
     look('public sessions, 10 people')
 
     await userEvent.click(panel.getByRole('radio', { name: 'Private' }))
     await waitFor(() => expect(rowsIn(dialog)).toHaveLength(2))
     const morePrivate = within(rowsIn(dialog)[0]!).getByRole('button', { name: 'One more' })
-    for (let people = 2; people <= 10; people += 1) await userEvent.click(morePrivate)
+    for (let people = 1; people <= 10; people += 1) await userEvent.click(morePrivate)
     await expect(rowsIn(dialog)[0]!).toHaveTextContent('10 People')
     look('private sessions, 60 min')
     await userEvent.click(panel.getByRole('radio', { name: '120 min' }))

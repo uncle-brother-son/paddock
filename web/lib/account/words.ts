@@ -375,6 +375,8 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   // --- The title's StatusTag.
   active: 'Active',
   paymentFailed: 'Payment failed',
+  /** W111, not drawn: one from Wix past its day with no card, so nothing was tried. */
+  cardNeeded: 'Card needed',
   /** "Ends 12 November". */
   ends: (day: string): string => `Ends ${day}`,
   ended: 'Ended',

@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 import { publishableKeyProblem } from "./lib/checkout/publishable-key";
+import { SECURITY_HEADERS } from "./lib/security/headers";
 import { GA_MEASUREMENT_ID, LIVE_HOST_RULE, NOINDEX_HEADER } from "./lib/site";
 
 // W90b2 (the W90b review's S9): a `NEXT_PUBLIC_…` value is written into the page's script for anyone to read, so the
@@ -24,9 +25,13 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["postgres"],
   // Test copies stay out of search (docs/build-standards.md, section 2): every path answered on a host that isn't
   // the live domain carries `X-Robots-Tag: noindex, nofollow`. app/robots.ts says the same to crawlers, and
-  // lib/seo/noindex.test.ts holds both.
+  // lib/seo/noindex.test.ts holds both. W111: and the security headers, on every host; the content security policy,
+  // which is made for each page, is middleware.ts's.
   async headers() {
-    return [{ source: "/:path*", missing: [LIVE_HOST_RULE], headers: [NOINDEX_HEADER] }];
+    return [
+      { source: "/:path*", missing: [LIVE_HOST_RULE], headers: [NOINDEX_HEADER] },
+      { source: "/:path*", headers: [...SECURITY_HEADERS] },
+    ];
   },
 };
 

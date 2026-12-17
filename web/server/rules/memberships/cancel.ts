@@ -6,7 +6,8 @@
 //   M1 (one transaction, under the membership's lock)
 //      who may: staff with Issue refunds (FB20), or the membership's own customer (the channel)
 //      cancel: found, active, no cancel scheduled, no payment date change in progress, a next renewal date (FB22)
-//              that is after today in London (W40a: on the renewal day the payment must go through first)
+//              that is after today in London (W40a: on the renewal day the payment must go through first; W111: but
+//              for one waiting for a card, which has no payment in Stripe)
 //      undo:   found, active, a cancel scheduled and not yet passed, no payment date change in progress    (FB5)
 //      no step of the last change still being sent to Stripe                                               (S1)
 //      the end date: monthly, the later of start + 2 months (clamped: Q33, FB6) and the next renewal;
@@ -349,8 +350,8 @@ export async function checkCancel(q: Queryable, facts: MembershipFacts): Promise
   if (!nextRenewalDate) throw accountRefusal('CONFLICT', 'cancel', 'no_renewal_date', MEMBERSHIP_CANCEL_NEW_WORDS.noRenewalDate)
   // W40a (Wayne, 16 Nov; W40 review L1): the renewal is due today (or overdue) and its payment hasn't moved the
   // date on yet. The end would be today, a cancel_at already past and a last day of yesterday. YYYY-MM-DD compares
-  // in date order; `today` is London's.
-  if (nextRenewalDate <= facts.today) throw accountRefusal('CONFLICT', 'cancel', 'renewal_due_today', MEMBERSHIP_CANCEL_NEW_WORDS.renewalDueToday)
+  // in date order; `today` is London's. W111: not one waiting for a card, which has no renewal in Stripe to wait for.
+  if (!facts.waiting && nextRenewalDate <= facts.today) throw accountRefusal('CONFLICT', 'cancel', 'renewal_due_today', MEMBERSHIP_CANCEL_NEW_WORDS.renewalDueToday)
   if (facts.stripe_subscription_id && (await stepStillBeingSent(q, facts.stripe_subscription_id, 'cancel_at'))) {
     throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
   }
@@ -411,11 +412,14 @@ export async function stripeSeenFor(facts: MembershipFacts, stripe: () => Stripe
 export function endOf(facts: CancellableFacts, seen: StripeSeen | null): CancelEnd {
   const term: MembershipTerm = { startDate: facts.start_date, nextRenewalDate: facts.next_renewal_date, billingFrequency: facts.billing_frequency }
   // W110: a membership waiting for a card ends at its renewal date whatever its first day here: no payment is taken before it.
-  const w40 = facts.waiting ? membershipEnd({ ...term, billingFrequency: 'yearly' }) : membershipEnd(term)
+  // W111: once that date has come it ends today, never on a day gone by.
+  const w40 = facts.waiting
+    ? membershipEnd({ ...term, nextRenewalDate: facts.next_renewal_date > facts.today ? facts.next_renewal_date : facts.today, billingFrequency: 'yearly' })
+    : membershipEnd(term)
   if ((seen?.subscriptionId ?? null) !== (facts.stripe_subscription_id || null)) {
     throw accountRefusal('CONFLICT', 'cancel', 'stripe_dates_differ', MEMBERSHIP_CANCEL_NEW_WORDS.stripeDatesUnclear)
   }
-  if (!seen?.term) return { ...w40, paymentDays: renewalsLeft(term, w40) }
+  if (!seen?.term) return { ...w40, paymentDays: facts.waiting ? [] : renewalsLeft(term, w40) }
   const stripeDay = londonDateOf(seen.term.periodEnd)
   if (stripeDay !== facts.next_renewal_date) {
     throw accountRefusal('CONFLICT', 'cancel', 'stripe_dates_differ', MEMBERSHIP_CANCEL_NEW_WORDS.stripeDatesDiffer(formatIsoDate(facts.next_renewal_date), formatIsoDate(stripeDay)))

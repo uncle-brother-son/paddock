@@ -55,7 +55,7 @@ export function FeatureGallery({ heading, cards, button, theme, sectionId, reduc
   const reducedMotion = reducedMotionSet ?? visitorReducedMotion
   const count = cards.length
   const { slots, endless } = loopOf(count)
-  const { strip, moves, cursor, moveTo, putAt, handBack } = useDraggedStrip({ several: count > 1, reducedMotion, endless, pressEndsOutside: true })
+  const { strip, moves, cursor, moveTo, putAt, handBack } = useDraggedStrip({ several: count > 1, reducedMotion, endless })
   const row = useRef<HTMLUListElement>(null)
 
   // Before the first paint, so the strip is never seen at its very start, where there is nothing further to the left.

@@ -42,6 +42,7 @@ export const SAMPLE_FRAME: FrameContent = {
   // As an editor might pick them: the pages' own slugs, not /info/terms.
   legalPages: { terms: '/info/booking-terms', privacy: '/info/privacy-notice' },
   headerStays: false,
+  cookieBannerTheme: 'fjord',
 }
 
 /**
@@ -61,6 +62,7 @@ export const EMPTY_FRAME: FrameContent = {
   footer: { groups: [], newsletter: { heading: null, text: null }, legalLinks: [], copyright: '©2026 The Paddock Wellness Club' },
   legalPages: { terms: null, privacy: null },
   headerStays: false,
+  cookieBannerTheme: 'fjord',
 }
 
 /** A stand-in page taller than the window: a dark first section, as the home hero is, then light ones. */

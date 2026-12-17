@@ -47,7 +47,8 @@
     "newsletterHeading": "News",
     "newsletterText": "Join",
     "copyrightName": "The Paddock",
-    "keepHeader": false
+    "keepHeader": false,
+    "cookieBannerColour": "fjord"
   },
   "navigation": {
     "menuLinks": [
@@ -3769,5 +3770,49 @@
     "title": "Blog",
     "intro": "Stories from the farm.",
     "seo": null
-  }
+  },
+  "sitemap": [
+    {
+      "id": "page-home",
+      "type": "contentPage",
+      "slug": "home",
+      "isHome": true,
+      "updatedAt": "2026-12-16T09:00:00Z"
+    },
+    {
+      "id": "page-experience",
+      "type": "contentPage",
+      "slug": "the-experience",
+      "isHome": false,
+      "updatedAt": "2026-12-15T09:00:00Z"
+    },
+    {
+      "id": "page-no-address",
+      "type": "contentPage",
+      "slug": null,
+      "isHome": false,
+      "updatedAt": "2026-12-02T09:00:00Z"
+    },
+    {
+      "id": "hoodie",
+      "type": "product",
+      "slug": "paddock-hoodie-black",
+      "isHome": false,
+      "updatedAt": "2026-12-04T09:00:00Z"
+    },
+    {
+      "id": "gift",
+      "type": "giftCardType",
+      "slug": null,
+      "isHome": false,
+      "updatedAt": "2026-12-06T09:00:00Z"
+    },
+    {
+      "id": "shopSettings",
+      "type": "shopSettings",
+      "slug": null,
+      "isHome": false,
+      "updatedAt": "2026-12-05T09:00:00Z"
+    }
+  ]
 }

@@ -512,6 +512,8 @@ export const FromWix: Story = {
     await expect(note(due)).toEqual(['We still need a card for your membership. Add one by 14 November 2026 to keep it.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
     await expect(note(notTold)).toEqual(['We still need a card for your membership. Add one to keep it.'])
     await expect(within(notTold).getByText('Payment due')).toBeVisible()
+    // W111: "Card needed" where a failed payment's tag is, in the same look; the others run on.
+    await expect([waiting, settingUp, due, notTold].map((card) => tags(card)[0])).toEqual(['Active', 'Active', 'Card needed', 'Active'])
     await expect([waiting, settingUp, due, notTold].map(pressesOf)).toEqual([['Add card', 'Cancel membership'], ['Add card', 'Cancel membership'], ['Add card'], ['Add card', 'Cancel membership']])
     const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name: saidName(name) })).backgroundColor
     await expect(look(waiting, 'Add card')).toBe(look(due, 'Add card'))

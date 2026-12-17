@@ -12,7 +12,7 @@ import { track } from '@/lib/analytics/ga'
 import { bookingItems, withValue } from '@/lib/analytics/items'
 import { noteOrder } from '@/lib/analytics/purchase'
 import { BOOK_READS, type BookingDays, type BookReads, type PrivateSession, type PublicSession } from '@/lib/book/api'
-import { bookingSummary, chosenSession, dayName, daysBetween, londonToday, monthOf, sessionPicture, sessionTime, type BookAddOn, type BookView, type ChosenSession, type SessionPictures } from '@/lib/book/book'
+import { bookingSummary, chosenSession, dayName, daysBetween, londonToday, monthOf, peopleOn, sessionPicture, sessionTime, type BookAddOn, type BookView, type ChosenSession, type SessionPictures } from '@/lib/book/book'
 import { BOOK_NOW_WORDS, bookNowWay, confirmationAddress, placeBookNow, type BookNowDeps } from '@/lib/book/book-now'
 import type { CustomerOrderInput } from '@/contracts/website-order'
 import { londonDay } from '@/lib/dates'
@@ -88,6 +88,10 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
   const [day, setDay] = useState<string | null>(editDay)
   const [people, setPeople] = useState<Readonly<Record<string, number>>>(edit ? { [edit.line.session]: edit.line.people } : {})
   const [asking, setAsking] = useState<string | null>(null)
+  // W111 (WQ364): nobody is chosen until the visitor chooses, but a booking being changed starts at its own number,
+  // whichever session it is moved to. `prompted` is the session whose Book was pressed with nobody chosen.
+  const startPeople = edit?.line.people ?? 0
+  const [prompted, setPrompted] = useState<string | null>(null)
   const [chosen, setChosen] = useState<ChosenSession | null>(null)
   const [quantities, setQuantities] = useState<Readonly<Record<string, number>>>(quantitiesOf(edit?.line))
 
@@ -155,7 +159,9 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
 
   const book = (session: PublicSession | PrivateSession) => {
     if (asking) return
-    const count = Math.max(1, Math.min(people[session.id] ?? 1, session.mostPeople))
+    const count = peopleOn(people, session, startPeople)
+    // Nobody chosen: no price is asked and nothing is booked; the row asks for the number.
+    if (count === 0) return setPrompted(session.id)
     setAsking(session.id)
     void reads.quote(session.id, count).then((quote) => {
       setAsking(null)
@@ -287,11 +293,13 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
           day={day}
           onDay={(next) => {
             setDay(next)
+            setPrompted(null)
             track('book_day_chosen', { weekday: dayName(next).split(' ')[0] ?? '', days_ahead: daysBetween(today, next), journey })
           }}
           view={view}
           onView={(next) => {
             setView(next)
+            setPrompted(null)
             track('book_view_chosen', { view: next, journey: next === 'private' ? 'private_hire' : 'session' })
           }}
           minutes={minutes}
@@ -299,9 +307,14 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
           sessions={sessions}
           mostPeople={mostPeople}
           people={people}
-          onPeople={(session, count) => setPeople((now) => ({ ...now, [session]: count }))}
+          startPeople={startPeople}
+          onPeople={(session, count) => {
+            setPeople((now) => ({ ...now, [session]: count }))
+            setPrompted(null)
+          }}
           onBook={book}
           asking={asking}
+          prompted={prompted}
           inBag={day !== null && daysInBag.has(day)}
           {...(onViewBag ? { onViewBag } : {})}
           // W93c: the account bar's Log out, over an account page, goes home by the panel's own way out.

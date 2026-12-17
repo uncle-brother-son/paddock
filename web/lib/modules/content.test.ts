@@ -444,7 +444,7 @@ describe('the GalleryCarousel (WQ82)', () => {
   it('Lenis leaves a sideways gesture over it to the browser, and the glide is the tail of the one curve', () => {
     // W100: how it is moved is a file of its own, which FeatureGallery moves by too.
     const carousel = read('components/modules/content/useDraggedStrip.ts')
-    expect(read('components/modules/content/GalleryCarousel.tsx')).toContain('useDraggedStrip({ several: items.length > 1, reducedMotion, pressEndsOutside: true })')
+    expect(read('components/modules/content/GalleryCarousel.tsx')).toContain('useDraggedStrip({ several: items.length > 1, reducedMotion })')
     expect(carousel).toContain("'data-lenis-prevent-horizontal': '',")
     expect(carousel).toContain("import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'")
     expect(carousel).toContain('if (reducedMotion || Math.abs(end - from) < 1) {')

@@ -171,6 +171,7 @@ describe('with nothing in Sanity yet', () => {
       footer: { groups: [], newsletter: { heading: null, text: null }, legalLinks: [], copyright: '©2026 The Paddock Wellness Club' },
       legalPages: { terms: null, privacy: null },
       headerStays: false,
+      cookieBannerTheme: 'fjord',
     })
   })
 

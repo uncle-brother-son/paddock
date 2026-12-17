@@ -62,11 +62,12 @@ describe('every response the Worker gives on a host that isn\'t the live domain 
   })
 
   it.each(LIVE_HOSTS)('%s: no path carries the header', async (host) => {
-    for (const pathname of PATHS) expect(await configHeaders(host, pathname), pathname).toEqual({})
+    for (const pathname of PATHS) expect(await configHeaders(host, pathname), pathname).not.toHaveProperty('x-robots-tag')
   })
 
   it('one rule, on every path, for every host but the live one', async () => {
-    expect(await nextConfig.headers!()).toEqual([
+    // W111: the other rule is the security headers' (lib/security/headers.test.ts).
+    expect((await nextConfig.headers!()).filter((rule) => rule.headers.some((header) => header.key === 'X-Robots-Tag'))).toEqual([
       { source: '/:path*', missing: [{ type: 'host', value: 'thepaddockwellnessclub\\.co\\.uk' }], headers: [{ key: 'X-Robots-Tag', value: NOINDEX }] },
     ])
   })
@@ -123,12 +124,17 @@ describe('robots.txt disallows everything unless the host is the live domain (W7
 
   it('live: AI search crawlers are allowed by name, AI training crawlers are blocked (WQ14)', () => {
     const groups = resolveRobots(robotsFor(LIVE_HOST)).trim().split('\n\n')
-    expect(groups).toHaveLength(3)
+    expect(groups).toHaveLength(4)
     expect(groups[1]).toBe([...AI_SEARCH_CRAWLERS.map((agent) => `User-Agent: ${agent}`), 'Allow: /', ...NOT_FOR_SEARCH.map((prefix) => `Disallow: ${prefix}`)].join('\n'))
     expect(groups[2]).toBe([...AI_TRAINING_CRAWLERS.map((agent) => `User-Agent: ${agent}`), 'Disallow: /'].join('\n'))
     expect(AI_SEARCH_CRAWLERS).toEqual(['OAI-SearchBot', 'ChatGPT-User', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Perplexity-User', 'Googlebot', 'Bingbot', 'Applebot'])
     expect(AI_TRAINING_CRAWLERS).toEqual(['GPTBot', 'ClaudeBot', 'Google-Extended', 'Applebot-Extended', 'CCBot'])
     expect(NOT_FOR_SEARCH).toEqual(['/account', '/checkout', '/auth', '/waiver'])
+  })
+
+  it('W111: live, it names the sitemap; a test copy names none', () => {
+    expect(resolveRobots(robotsFor(LIVE_HOST)).trim().split('\n\n')[3]).toBe('Sitemap: https://thepaddockwellnessclub.co.uk/sitemap.xml')
+    for (const host of TEST_HOSTS) expect(resolveRobots(robotsFor(host)), host).not.toContain('itemap')
   })
 
   it('app/robots.ts reads the request\'s host, so the answer is never served from a cache', () => {

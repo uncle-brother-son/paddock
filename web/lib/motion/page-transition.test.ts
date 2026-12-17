@@ -279,6 +279,8 @@ describe('the movement, in the stylesheet', () => {
     // W106: and the cookie banner.
     expect(css).toMatch(/@utility frame-fixed-cookies \{\s*view-transition-name: frame-cookies;\s*\}/)
     expect(read('components/frame/CookieBanner.tsx')).toContain('frame-fixed-cookies fixed ')
+    // W111, item 8: over the menu and the bag as a page changes too.
+    expect(css).toMatch(/::view-transition-group\(frame-cookies\) \{\s*z-index: 2;\s*\}/)
     expect(css).toMatch(/::view-transition-group\(frame-header\),\s*::view-transition-group\(frame-cookies\),\s*::view-transition-group\(frame-menu\),\s*::view-transition-group\(frame-bag\) \{\s*animation: none;\s*z-index: 1;\s*\}/)
     expect(read('components/frame/Header.tsx')).toContain('frame-fixed-header fixed inset-x-0 top-0 z-10')
     expect(read('components/frame/Menu.tsx')).toContain('frame-fixed-menu fixed inset-x-0 top-0 z-30')

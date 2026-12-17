@@ -4,6 +4,7 @@ import { POST as savedCardRoute } from '@/app/api/v1/staff/customers/[customerId
 import { POST as cancelRoute } from '@/app/api/v1/staff/memberships/[membershipId]/cancel/route'
 import type { Db } from '@/server/db'
 import { listCustomerMemberships } from '@/server/rules/customer/account-memberships'
+import { cancelCustomerMembership, quoteCustomerMembershipCancel } from '@/server/rules/customer/membership-cancel'
 import { SAVED_CARD_WORDS } from '@/server/rules/customers/failure-messages'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { insert } from '@/server/rules/testing/database'
@@ -563,6 +564,69 @@ describe('cancelling while it waits', () => {
       },
       (seedDb) => seedDb.query("UPDATE customer_memberships SET start_date = '2026-11-10' WHERE id = $1", [ID.membership])
     )
+  })
+
+  // W111 item 6: the W40a rule (refused while a renewal is due today or overdue) is for a payment Stripe may be taking. There
+  // is none here, so Mo can cancel on the 10th and after it, until the three days start. It ends that day, not on a day gone by.
+  const MO = { customerId: ID.member, authUserId: 'auth-mo', email: 'mo@example.com', loginEmail: null }
+  const overdue = (seedDb: Db) => turnEmails(false, seedDb)
+
+  it.each([
+    ['on its payment day', '2026-12-10T09:00:00Z', '2026-12-10', '2026-12-09'],
+    ['with the payment days overdue', '2026-12-13T09:00:00Z', '2026-12-13', '2026-12-12'],
+    ['just after midnight in London', '2026-12-14T00:00:30Z', '2026-12-14', '2026-12-13'],
+  ])('its own member can cancel %s: it ends that day, with nothing to pay and nothing asked of Stripe', async (_name, moment, endsOn, lastDay) => {
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date(moment))
+      const asking = { startedAt: Date.now(), stripe: () => stripe }
+      const quote = await quoteCustomerMembershipCancel(db, ID.membership, MO, asking)
+      expect(quote).toMatchObject({ canCancel: true, endsOn, paymentsLeft: [], blocked: null })
+      const done = await cancelCustomerMembership(db, ID.membership, { confirmed: { endsOn, paymentsLeft: [] } }, { ...asking, customer: MO, requestId: crypto.randomUUID(), pressKey: crypto.randomUUID() })
+      expect(done.answer).toEqual({ membershipId: ID.membership, endsOn, confirming: null })
+      expect(await row()).toEqual({ ...WAITING, last_day: lastDay })
+      // The next run ends it, whether or not the Wix emails are on by then, and it never had three days.
+      await turnEmails(true)
+      await reconcileNow(stripe)
+      expect((await row())?.status).toBe('cancelled')
+      expect(await db.query('SELECT 1 FROM audit_log WHERE action = $1', [NO_CARD_ACTION])).toEqual([])
+      expect(stripe.calls.filter((call) => call.method.startsWith('subscriptions.'))).toEqual([])
+    }, overdue)
+  })
+
+  it('staff can cancel it overdue too; not once the three days have started, nor while a card is being set up', async () => {
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date('2026-12-13T09:00:00Z'))
+      expect((await cancel()).data).toMatchObject({ endDate: '2026-12-13', membership: { cancel_effective_date: '2026-12-12' } })
+      expect(stripe.calls.filter((call) => call.method.startsWith('subscriptions.'))).toEqual([])
+    }, overdue)
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date('2026-12-13T09:00:00Z'))
+      await reconcileNow(stripe)
+      expect((await cancel()).error?.details?.reason).toBe('not_active')
+    })
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date('2026-12-12T10:00:00Z'))
+      stripe.failNext('subscriptions.create', { kind: 'unreachable' })
+      stripe.failNext('subscriptions.create', { kind: 'unreachable' })
+      await addCard(stripe)
+      expect((await cancel()).error?.details?.reason).toBe('still_sending')
+    }, overdue)
+  })
+
+  it('any other membership is still refused on its renewal day: one from Wix that Stripe now bills, and one with no subscription that isn’t from Wix', async () => {
+    const due = async (prepare: string) =>
+      onASeed(
+        async () => {
+          vi.setSystemTime(new Date('2026-12-10T09:00:00Z'))
+          expect((await cancel()).error?.details?.reason).toBe('renewal_due_today')
+        },
+        async (seedDb) => {
+          await overdue(seedDb)
+          await seedDb.query(prepare, [ID.membership])
+        }
+      )
+    await due(`UPDATE customer_memberships SET stripe_subscription_id = '${MO_SUBSCRIPTION}' WHERE id = $1`)
+    await due('UPDATE customer_memberships SET wix_order_id = NULL, credits_from = NULL WHERE id = $1')
   })
 })
 

@@ -11,6 +11,7 @@ import { pressedFrom } from '@/lib/analytics/cta'
 import { track } from '@/lib/analytics/ga'
 import type { BookAddOn, SessionPictures } from '@/lib/book/book'
 import { londonDay } from '@/lib/dates'
+import { onLeavingPanels } from '@/lib/frame/leave-panels'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
@@ -208,6 +209,14 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
     [closeBookThen, router],
   )
 
+  // W88's closing of the bag, and (W111, item 8) the same when the cookie banner, over it, leads to another page.
+  const closeBag = useCallback(() => {
+    setBagOpen(false)
+    setShownLine(null)
+    setHandOver(null)
+  }, [])
+  useEffect(() => onLeavingPanels(closeBag), [closeBag])
+
   const editingItem = editing ? items.find((item) => item.lineId === editing.lineId) : undefined
   const bookEdit: BookEdit | null =
     editing && editingItem?.kind === 'booking' && editingItem.show.session
@@ -223,11 +232,7 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
       {children}
       <BagPanel
         open={bagOpen}
-        onClose={() => {
-          setBagOpen(false)
-          setShownLine(null)
-          setHandOver(null)
-        }}
+        onClose={closeBag}
         shownLine={shownLine}
         shadeAtOnce={handOver === 'done'}
         onEditBooking={(lineId, start) => {

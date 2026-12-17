@@ -1,6 +1,7 @@
 import { defineArrayMember, defineField, defineType } from 'sanity'
 import { CogIcon } from '@sanity/icons'
 import { checkTime } from '../lib/checks'
+import { SECTION_THEMES } from './fields/sectionSettings'
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
@@ -48,6 +49,16 @@ export const siteSettings = defineType({
       group: 'site',
       description: 'On: the header always stays at the top. Off: it slides away as you scroll down and comes back when you scroll up.',
       initialValue: false,
+    }),
+    // W111, item 9 (Wayne, 17 Dec): the modules' own themes.
+    defineField({
+      name: 'cookieBannerColour',
+      title: 'Cookie banner colour',
+      type: 'string',
+      group: 'site',
+      description: 'The colour of the cookie banner at the bottom of the page. Fjord unless you choose another.',
+      options: { list: SECTION_THEMES, layout: 'radio', direction: 'horizontal' },
+      initialValue: 'fjord',
     }),
     defineField({
       name: 'homePage',

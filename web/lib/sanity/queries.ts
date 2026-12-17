@@ -122,7 +122,8 @@ export const SITE_SETTINGS_QUERY = `*[_id == "siteSettings"][0]{
   newsletterHeading,
   newsletterText,
   copyrightName,
-  "keepHeader": coalesce(keepHeader, false)
+  "keepHeader": coalesce(keepHeader, false),
+  "cookieBannerColour": select(cookieBannerColour in ["light", "dark", "fjord", "mud"] => cookieBannerColour, "fjord")
 }`
 
 const NAV_LINKS = `{"key": _key, label, "link": link${LINK}}`
@@ -455,6 +456,12 @@ export const SERVICE_TYPE_PICTURES_QUERY = `*[_type == "serviceType" && ${PUBLIS
 
 /** W90d4 (WQ183): the same for every session pass type (the passes the Session Pass cards sell), for a pass's line. */
 export const PASS_TYPE_PICTURES_QUERY = `*[_type == "sessionPassType" && ${PUBLISHED}] | order(_createdAt asc){"id": _id, "picture": ${pictureAt('images[0]')}}`
+
+/**
+ * W111: every published document sitemap.xml asks about, with when it last changed: those with a page of their own, and
+ * the settings of the three listings. Which of them show is settled in lib/seo/sitemap.ts.
+ */
+export const SITEMAP_QUERY = `*[_type in ["contentPage", "infoPage", "product", "giftCardType", "shopSettings", "event", "eventsSettings", "blogPost", "blogSettings"] && ${PUBLISHED}]{"id": _id, "type": _type, "slug": slug.current, "isHome": coalesce(${IS_HOME}, false), "updatedAt": _updatedAt}`
 
 /**
  * W72a: the document of one type ($type) that had this slug ($slug) before and has another now: where an old

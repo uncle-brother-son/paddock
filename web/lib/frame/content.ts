@@ -1,3 +1,4 @@
+import type { SectionTheme } from '@/lib/modules/section'
 import { sizedImage, type SizedImage } from '@/lib/sanity/image'
 import { linkHref } from '@/lib/sanity/links'
 import { stillOf, videoOf } from '@/lib/sanity/media'
@@ -44,6 +45,8 @@ export type FrameContent = {
   legalPages: { terms: string | null; privacy: string | null }
   /** W107 (WQ328): Site settings' "Keep the header on screen": the header never slides away as the page is scrolled. */
   headerStays: boolean
+  /** W111, item 9: Site settings' "Cookie banner colour": the theme the cookie banner is in. */
+  cookieBannerTheme: SectionTheme
 }
 
 const infoAddress = (page: { slug: string } | null | undefined): string | null => (page ? `/info/${page.slug}` : null)
@@ -106,6 +109,7 @@ export function frameContent(settings: SiteSettings | null, navigation: Navigati
     },
     legalPages: { terms: infoAddress(settings?.termsPage), privacy: infoAddress(settings?.privacyPage) },
     headerStays: settings?.keepHeader ?? false,
+    cookieBannerTheme: settings?.cookieBannerColour ?? 'fjord',
   }
 }
 

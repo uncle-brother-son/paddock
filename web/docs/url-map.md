@@ -85,3 +85,5 @@ Which account sections show is in backend log 25.
 | an old product or event slug | its current slug (301) | Sanity keeps previous slugs (build standards) |
 | an old page or info page slug | its current address (308) | W73b: /[slug] and /info/[slug], the same list of previous slugs |
 | /home (the home page's own slug) | / (308) | W73b: the page Site settings picks as home lives at / only |
+| www.thepaddockwellnessclub.co.uk/... | the same address on the bare domain (301) | W111: in the Worker's entry point. An old Wix address on www goes straight to its new one, in one redirect |
+| the old Wix site's addresses | their new ones (301) | W111: the list is `lib/seo/old-addresses.ts`, read before any page. With or without a trailing slash, in any letter case, and without its query string. An address in that list hides a page with the same slug |

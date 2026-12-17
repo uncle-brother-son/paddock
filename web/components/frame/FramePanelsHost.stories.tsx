@@ -112,6 +112,13 @@ const DIRECT: BagQuoteOutput = {
 const panelOf = (canvasElement: HTMLElement) => canvasElement.querySelector('[data-book="panel"]') as HTMLElement
 const shown = (panel: HTMLElement) => getComputedStyle(panel).visibility
 
+/** Chooses one person for the 08:00 session (the number starts at 0: W111, WQ364) and presses its Book. */
+const bookForOne = async (panel: HTMLElement) => {
+  const book = await waitFor(() => within(panel).getByRole('button', { name: 'Book 08:00' }), { timeout: 3000 })
+  await userEvent.click(within(within(panel).getByRole('group', { name: 'Number of people, 08:00' })).getByRole('button', { name: 'One more' }))
+  await userEvent.click(book)
+}
+
 /** Opens the panel as a visitor does (a history step for the same address), books the 08:00 session for one and presses Book now. */
 const pressBookNow = async ({ canvasElement }: Parameters<Play>[0]) => {
   bagStore.setState({ items: [], added: null })
@@ -119,8 +126,7 @@ const pressBookNow = async ({ canvasElement }: Parameters<Play>[0]) => {
   await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open the booking panel' }))
   await waitFor(() => expect(shown(panel)).toBe('visible'))
   await expect(window.history.state).toMatchObject({ [BOOK_STEP]: true })
-  const book = await waitFor(() => within(panel).getByRole('button', { name: 'Book 08:00' }), { timeout: 3000 })
-  await userEvent.click(book)
+  await bookForOne(panel)
   const summary = await waitFor(() => within(panel).getByRole('region', { name: 'Your booking' }))
   await userEvent.click(within(summary).getByRole('button', { name: 'Book now' }))
   return panel
@@ -191,7 +197,10 @@ export const AnalyticsOfABooking: Story = {
     await userEvent.click(within(panel).getByRole('radio', { name: 'Public' }))
     await userEvent.click(within(panel).getByRole('button', { name: /13 November/ }))
     await expect(heardEvents().at(-1)).toEqual({ name: 'book_day_chosen', weekday: 'Friday', days_ahead: 1, journey: 'session' })
+    // W111 (WQ364): with nobody chosen, Book sends nothing.
     await userEvent.click(await waitFor(() => within(panel).getByRole('button', { name: 'Book 08:00' }), { timeout: 3000 }))
+    await expect(heardEvents().at(-1)).toMatchObject({ name: 'book_day_chosen' })
+    await bookForOne(panel)
     await waitFor(() => expect(heardEvents().at(-1)).toEqual({ name: 'book_session_chosen', view: 'public', session_name: 'Contrast Therapy', session_time: '08:00', minutes: 60, band: 'Off-Peak', journey: 'session' }))
     const summary = await waitFor(() => within(panel).getByRole('region', { name: 'Your booking' }))
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))

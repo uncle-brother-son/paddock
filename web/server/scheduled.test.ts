@@ -584,7 +584,7 @@ describe('the wiring', () => {
   it("custom-worker.ts: OpenNext's generated worker wrapped with the schedule, and its Durable Object classes passed on", () => {
     const worker = read('custom-worker.ts')
     expect(worker).toContain("import { default as openNext } from './.open-next/worker.js'")
-    expect(worker).toContain('export default withScheduled(openNext)')
+    expect(worker).toContain('export default withScheduled(withOldAddresses(openNext))')
     expect(worker).toContain("export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from './.open-next/worker.js'")
   })
 })

@@ -445,7 +445,8 @@ describe('each of Meta\'s events, from Google Analytics\' own', () => {
     const uses = source.flatMap(({ file, text }) => text.split('\n').filter((line) => /^\s*useTrackOnce\(/.test(line)).map((line) => ({ file, line })))
     expect(uses.length).toBeGreaterThanOrEqual(13)
     for (const { file, line } of uses) expect(line, file).toMatch(/\(to\) => .*\bto\)\)$/)
-    expect(source.filter(({ text }) => /fbq|fbevents|connect\.facebook/.test(text)).map(({ file }) => file)).toEqual(['lib/analytics/meta.ts'])
+    // W111: lib/security/headers.ts lists the addresses the content security policy allows, and speaks to none of them.
+    expect(source.filter(({ file, text }) => file !== 'lib/security/headers.ts' && /fbq|fbevents|connect\.facebook/.test(text)).map(({ file }) => file)).toEqual(['lib/analytics/meta.ts'])
   })
 })
 
