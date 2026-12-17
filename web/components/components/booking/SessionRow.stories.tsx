@@ -240,15 +240,20 @@ export const PrivateCountsMobile: Story = {
 
 /**
  * W115 (WQ390, Wayne): a public session's price goes up with the people chosen: "£15 per person" with nobody chosen,
- * then the total, "£15" for 1 and "£45" for 3, over the spots left. Off-Peak, at £15.
+ * then the total, "£15" for 1 and "£45" for 3, over the spots left. Off-Peak, at £15. The price is said to a screen
+ * reader as it changes (W115 follow-up: "£45", once a press); the spots left are not, as they don't change.
  */
 export const PublicTotals: Story = {
   name: 'Public Off-Peak: the total for the people chosen (W115)',
   args: { start: 0 },
   play: async ({ canvas, canvasElement }) => {
+    const [, , , , price, spots] = [...rowIn(canvasElement).querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+    await expect([price.getAttribute('aria-live'), spots.closest('[aria-live]')]).toEqual(['polite', null])
     await expect(priceWords(canvasElement)).toEqual(['£15 per person', '3 Spots Left'])
     await expect(await pressedTo(canvas, canvasElement, 1)).toEqual(['£15', '3 Spots Left'])
     await expect(await pressedTo(canvas, canvasElement, 3)).toEqual(['£45', '3 Spots Left'])
+    // The same element throughout, so a screen reader that heard it from the start hears each new total.
+    await expect(rowIn(canvasElement).querySelectorAll('p')[4]).toBe(price)
     await expect(Math.round(box(rowIn(canvasElement)).height)).toBe(65)
   },
 }

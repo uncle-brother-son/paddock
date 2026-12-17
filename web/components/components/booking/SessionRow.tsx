@@ -50,7 +50,10 @@ type WordsProps = {
   price: string
   /** Under the price: "3 Spots Left", "1-6 People", "2 People", "Fully booked". */
   left: string
-  /** The price follows the stepper on a private session: said to a screen reader as it changes (the price only, W115). */
+  /**
+   * The price follows the stepper (a private session's group, W115 a public session's total): said to a screen reader
+   * as it changes, the price only. A Move panel's row has no stepper.
+   */
   priceChanges?: boolean
 }
 
@@ -153,7 +156,7 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false, 
   return (
     <li className={ROOM}>
       <div data-book="session" data-session={session.id} data-session-state={full ? 'full' : 'bookable'} className={`${ROW} ${full ? 'bg-surface-card-disabled' : 'bg-surface-card'}`}>
-        <Words session={session} band={isPrivate ? privateBand(session.band) : session.band} price={price} left={left} priceChanges={isPrivate} />
+        <Words session={session} band={isPrivate ? privateBand(session.band) : session.band} price={price} left={left} priceChanges />
         {full ? (
           <div className="relative flex @min-[640px]:shrink-0 @min-[640px]:justify-end">
             <ActionsRoom />
