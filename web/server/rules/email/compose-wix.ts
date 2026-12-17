@@ -15,6 +15,9 @@ import type { OutboxRow } from './outbox'
 const bold = (words: string) => ({ bold: words })
 const sessions = (count: number): string => (count === 1 ? '1 session' : `${count} sessions`)
 
+/** A Core plan costs what the member paid on Wix, so its price isn't called new. */
+const atPrice = (core: boolean): string => (core ? ', at ' : ', at the new price of ')
+
 /** W113: the words the client approved (17 Dec 2026). Those marked "not in the brief" are for cases it gives none for. */
 export const WIX_WORDS = {
   membership: {
@@ -29,10 +32,10 @@ export const WIX_WORDS = {
     ],
     /** `left` null: unlimited. */
     left: (left: number | null): EmailParagraph => ['You have ', bold(left === null ? 'unlimited sessions' : `${sessions(left)} left`), ' this month.'],
-    nextPayment: (day: string, price: string): EmailParagraph => ['Your next payment is on ', bold(day), ', at the new price of ', bold(price), '.'],
+    nextPayment: (day: string, price: string, core: boolean): EmailParagraph => ['Your next payment is on ', bold(day), atPrice(core), bold(price), '.'],
     /** Not in the brief: the payment's day had gone by, or was today, when this was sent. */
-    paymentWasDue: (day: string, price: string): EmailParagraph => ['Your payment was due on ', bold(day), ', at the new price of ', bold(price), '.'],
-    paymentDueToday: (day: string, price: string): EmailParagraph => ['Your payment is due today, ', bold(day), ', at the new price of ', bold(price), '.'],
+    paymentWasDue: (day: string, price: string, core: boolean): EmailParagraph => ['Your payment was due on ', bold(day), atPrice(core), bold(price), '.'],
+    paymentDueToday: (day: string, price: string, core: boolean): EmailParagraph => ['Your payment is due today, ', bold(day), atPrice(core), bold(price), '.'],
     price: (amount: string, billing: string) => `${amount} a ${billing === 'yearly' ? 'year' : 'month'}`,
     whyCard: (day: string) => `Because we’ve changed payment systems, we couldn’t bring your card details across. Please add a card before ${day} to keep your membership going.`,
     /** Not in the brief. `by`: the last day a card keeps it (W110b), as the account says. */
@@ -80,7 +83,7 @@ const made = async (to: string, subject: string, props: GenericEmailProps): Prom
 })
 
 const MEMBER_SQL = `
-SELECT mp.name, c.first_name, (c.closed_at IS NOT NULL) AS closed, ${WAITING_SQL('m')} AS waiting, (m.subscription_status = 'past_due') AS overdue, mp.is_unlimited, COALESCE(mp.sessions_included, 0) AS sessions_included, COALESCE(mp.level = 'all_access', false) AS all_access,
+SELECT mp.name, c.first_name, (c.closed_at IS NOT NULL) AS closed, ${WAITING_SQL('m')} AS waiting, (m.subscription_status = 'past_due') AS overdue, mp.is_unlimited, COALESCE(mp.sessions_included, 0) AS sessions_included, COALESCE(mp.level = 'all_access', false) AS all_access, COALESCE(mp.level = 'core', false) AS core,
        (m.subscription_status = 'active' AND m.cancel_effective_date >= ${TODAY}) AS ending, (m.cancel_effective_date)::text AS last_day,
        m.next_renewal_date::text AS renewal, (m.next_renewal_date - ${TODAY})::int AS days, ${RENEWAL_PRICE_SQL('m')} AS price, ${RENEWAL_BILLING_SQL('m')} AS renewal_billing,
        (SELECT p.credits_remaining FROM membership_current_credits p WHERE p.membership_id = m.id) AS sessions_left,
@@ -100,6 +103,7 @@ interface MemberRow {
   is_unlimited: boolean
   sessions_included: number
   all_access: boolean
+  core: boolean
   last_day: string | null
   renewal: string
   days: number
@@ -131,7 +135,7 @@ export async function wixMembership(db: Queryable, row: OutboxRow, config: Email
   const late = m.waiting && (m.overdue || m.days <= 0)
   const day = yearDayLine(m.renewal)
   const price = words.price(pounds(m.price), m.renewal_billing)
-  const payment = !late ? words.nextPayment(day, price) : m.days === 0 ? words.paymentDueToday(day, price) : words.paymentWasDue(day, price)
+  const payment = !late ? words.nextPayment(day, price, m.core) : m.days === 0 ? words.paymentDueToday(day, price, m.core) : words.paymentWasDue(day, price, m.core)
   // Late, the month it paid for has gone by: no sessions are said to be left of it.
   const left = late || (!m.is_unlimited && m.sessions_left === null) ? [] : [words.left(m.is_unlimited ? null : m.sessions_left)]
   return made(to, words.subject, {

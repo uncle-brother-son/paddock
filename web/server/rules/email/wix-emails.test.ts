@@ -202,7 +202,7 @@ describe('on: your membership has moved', () => {
     })
   })
 
-  it('W113: a Core plan, whose sessions can’t be used at peak times, is never said to cover any session; nor is a plan with no level', async () => {
+  it('W113: a Core plan, whose sessions can’t be used at peak times, is never said to cover any session, and its price, the same as on Wix, isn’t called new; nor is a plan with no level said to cover any', async () => {
     await run('membership-core', true, async () => {
       await queue()
       for (const level of ["'core'", 'NULL']) {
@@ -211,12 +211,19 @@ describe('on: your membership has moved', () => {
         if (level !== 'NULL') keepEmail('wix-membership-core', email)
         expect(bodyOf(email)[1], level).toBe('We’ve moved to a new website, and your membership has come with us. You’re now on Core, which gives you 4 sessions a month.')
         expect(email.text, level).not.toMatch(/peak|any session|any day/i)
+        expect(bodyOf(email)[2], level).toBe(`You have 4 sessions left this month. Your next payment is on 10 December 2026, at ${level === 'NULL' ? 'the new price of ' : ''}£40 a month.`)
       }
+      await plan("level = 'core'")
+      at('2026-12-10T09:00:00Z')
+      expect(bodyOf(await emailOf(MEMBERSHIP))[2]).toBe('Your payment is due today, 10 December 2026, at £40 a month.')
+      at('2026-12-12T09:00:00Z')
+      expect(bodyOf(await emailOf(MEMBERSHIP))[2]).toBe('Your payment was due on 10 December 2026, at £40 a month.')
     })
   })
 
   it('W113: a move to yearly waiting for that payment: its price is a year’s', async () => {
     await run('membership-yearly', true, async () => {
+      await plan("level = 'all_access'")
       await queue()
       await insert(db, 'membership_plan_changes', { membership_id: ID.membership, kind: 'renewal', status: 'scheduled', from_plan_id: ID.plan, to_plan_id: ID.plan, from_billing: 'monthly', to_billing: 'yearly', effective_date: '2026-12-10', channel: 'customer' })
       const text = bodyOf(await emailOf(MEMBERSHIP)).join('\n')
@@ -266,6 +273,7 @@ describe('on: your membership has moved', () => {
 
   it('W110b: the last day it gives is its three days’ own once they have started, and counted from now before; the payment day itself reads as due today', async () => {
     await run('membership-late-day', true, async () => {
+      await plan("level = 'all_access'")
       const says = async () => linesOf(await emailOf(MEMBERSHIP)).join('\n')
       at('2026-12-10T09:00:00Z')
       await queue()
