@@ -418,6 +418,7 @@ behind a press key, and has no switch kind.
   and, from W40, the Subscriptions list. Ported from the read part of the staff app's `shared/membershipPaymentDate.ts`.
   From W41 it is the rule's one home (the quote and the press read it too), with one change: a pending change holds
   the membership with no 15-minute expiry. `payment-date-status.test.ts` holds it to the frozen copy but for that.
+  W96: refused too for a member from Wix until their first payment here (`BEFORE_FIRST_PAYMENT_SQL`), in its own words.
 - All three routes: any active staff member (FB16: the old reads checked nobody).
 
 ## The reader: T1, the intent, finalise and cancel (W11)

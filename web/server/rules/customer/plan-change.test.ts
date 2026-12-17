@@ -8,6 +8,7 @@ import { composeEmail, type ComposedEmail, type EmailConfig } from '@/server/rul
 import { drainOutbox, type DrainConfig, type EmailSender, type SendRequest } from '@/server/rules/email/drain'
 import type { OutboxRow } from '@/server/rules/email/outbox'
 import { readOrderView } from '@/server/rules/orders/order-view'
+import { customerMemberships, listMemberships } from '@/server/rules/memberships/list'
 import { listOrderLines } from '@/server/rules/orders/admin'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { LOGINS_SQL, SAM } from '@/server/rules/testing/customer-changes'
@@ -454,10 +455,8 @@ describe('a member from Wix (WQ366)', () => {
         await db.query('UPDATE customer_memberships SET next_renewal_date = $2::date WHERE id = $1::uuid', [ID.membership, to])
         await stripe.subscriptions.update(sub, { trial_end: Date.parse(`${to}T12:00:00Z`) / 1000, proration_behavior: 'none' })
       }
-      // The desk's Change payment date refuses it today: Stripe has the subscription trialing until its first payment. Nothing taken.
-      const refused = await ask(paymentDateRoute, 'payment-date', { newRenewalDate: '2026-12-20', confirmed: { amount: 14.52 } })
-      expect([refusalOf(refused), await taken(stripe), (await membershipNow(db)).renewal]).toEqual([[409, 'CONFLICT', 'not_active'], [], '2026-12-10'])
-      // The change that failed moved nothing, so it counts for nothing.
+      // The desk's Change payment date refuses it (the test below), so the moved date is put in by hand. One that failed moved nothing, and counts for nothing.
+      await db.query("INSERT INTO membership_payment_date_changes (membership_id, old_renewal_date, new_renewal_date, extra_days, amount_charged, status) VALUES ($1::uuid, '2026-12-10', '2026-12-20', 10, 14.52, 'failed')", [ID.membership])
       expect(await free()).toBe(true)
 
       await moved('2026-12-10', '2026-12-20', 10)
@@ -476,6 +475,34 @@ describe('a member from Wix (WQ366)', () => {
       expect((await quotePlan('championAll', 'monthly', mine())).data).toMatchObject({ beforeFirstPayment: false, change: { kind: 'upgrade', amount: '14.19' } })
       await moved('2027-01-20', '2027-01-30', 10)
       expect(await free()).toBe(false)
+    }, (seedDb) => waitingMember(seedDb))
+  })
+
+  it('Change payment date is greyed until the first payment here, with its own words, before and after a card is saved; the press says the same and sends nothing', async () => {
+    await onMo(async (stripe) => {
+      const WORDS = "This member's first payment here hasn't happened yet. The date can be changed after it."
+      const blocked = async () => [
+        (await listMemberships(db, {} as Parameters<typeof listMemberships>[1])).find((one) => one.id === ID.membership)?.payment_date_change_blocked,
+        (await customerMemberships(db, ID.member)).find((one) => one.id === ID.membership)?.payment_date_change_blocked,
+      ]
+      const press = () => ask(paymentDateRoute, 'payment-date', { newRenewalDate: '2026-12-20', confirmed: { amount: 14.52 } })
+      const changes = async () => db.query('SELECT status FROM membership_payment_date_changes WHERE membership_id = $1::uuid', [ID.membership])
+
+      expect(await blocked()).toEqual([WORDS, WORDS])
+      expect(await addCard(stripe)).toBe(200)
+      expect(await blocked()).toEqual([WORDS, WORDS])
+      const before = stripe.calls.length
+      const refused = await press()
+      expect([refusalOf(refused), refused.error?.message]).toEqual([[409, 'CONFLICT', 'refused'], WORDS])
+      expect([stripe.calls.length, await changes(), (await membershipNow(db)).renewal]).toEqual([before, [], '2026-12-10'])
+
+      const sub = (await db.query<{ id: string }>('SELECT stripe_subscription_id AS id FROM customer_memberships WHERE id = $1::uuid', [ID.membership]))[0]?.id as string
+      vi.setSystemTime(new Date('2026-12-10T13:05:00.000Z'))
+      stripe.startRenewal(sub)
+      const paid = stripe.renewalPays(sub)
+      await dispatchStripeEvent(invoiceEvent('invoice.paid', sub, { id: paid.invoice, periodEnd: stripe.subscriptionSettings(sub)?.periodEnd as number, amountPaid: 4500 }), webhookRpc(db), stripe)
+      expect((await membershipNow(db)).renewal).toBe('2027-01-10')
+      expect(await blocked()).toEqual([null, null])
     }, (seedDb) => waitingMember(seedDb))
   })
 

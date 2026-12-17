@@ -240,6 +240,8 @@ export const PAYMENT_DATE_REFUSALS = {
   /** W96. */
   planChanging: 'A change of plan is being paid for on this membership',
   planScheduled: 'A change of plan is scheduled for this membership. Undo it first',
+  /** W96: a member from Wix, waiting for a card or with one saved: Stripe has no paid month to move yet. */
+  beforeFirstPayment: "This member's first payment here hasn't happened yet. The date can be changed after it.",
   noMonthlyPrice: 'The plan has no monthly price',
 } as const
 

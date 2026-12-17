@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { OLD_WORDS } from '@/server/rules/testing/old-words'
 import { staffAppDir } from '@/server/rules/testing/staff-app-dir'
 import { formatIsoDate, PAYMENT_DATE_FACTS_COLUMNS_SQL, PAYMENT_DATE_FACTS_JOIN_SQL, paymentDateRefusal, paymentDateStatus, type PaymentDateFacts } from './payment-date-status'
+import { BEFORE_FIRST_PAYMENT_SQL } from './waiting-sql'
 
 // Brief W39 item 2: the customer's profile carries why "Change payment date" is refused on each membership row. The
 // Worker's read rule (the facts' SQL and the order of the refusals) is held here to the old module,
@@ -29,8 +30,10 @@ const normal = (sql: string): string => sql.replace(/\s+/g, ' ').trim()
 /** The old rule's 15-minute expiry on a pending change: the one clause W41 takes out. */
 const EXPIRY = " AND pdc_p.created_at > now() - interval '15 minutes'"
 
-/** W96's own column, after the old ones: a change of plan being paid for, or scheduled. */
+/** W96's own columns, after the old ones: a change of plan being paid for, or scheduled; and no payment taken here yet. */
 const PLAN_CHANGE_COLUMN = ", (SELECT min(pdc_c.status) FROM membership_plan_changes pdc_c WHERE pdc_c.membership_id = cm.id AND pdc_c.status IN ('charging', 'scheduled')) AS pdc_plan_change"
+
+const FIRST_PAYMENT_COLUMN = `, ${normal(BEFORE_FIRST_PAYMENT_SQL('cm'))} AS pdc_before_first_payment`
 
 const ALLOWED: PaymentDateFacts = {
   billing_frequency: 'monthly',
@@ -46,6 +49,7 @@ const ALLOWED: PaymentDateFacts = {
   pdc_last_done_new_date: null,
   pdc_within_six_months: false,
   pdc_pending: false,
+  pdc_before_first_payment: false,
 }
 
 describe("the payment date button's refusal on the profile (brief W39 item 2)", () => {
@@ -53,9 +57,9 @@ describe("the payment date button's refusal on the profile (brief W39 item 2)", 
     let compared = 0
     for (const { from, columns, join } of oldSql()) {
       const old = normal(columns)
-      // The old SQL with its 15-minute expiry taken out, W96's column added at its end, and nothing else changed.
+      // The old SQL with its 15-minute expiry taken out, W96's two columns added at its end, and nothing else changed.
       expect(old.split(EXPIRY), from).toHaveLength(2)
-      expect(normal(PAYMENT_DATE_FACTS_COLUMNS_SQL), from).toBe(old.replace(EXPIRY, '') + PLAN_CHANGE_COLUMN)
+      expect(normal(PAYMENT_DATE_FACTS_COLUMNS_SQL), from).toBe(old.replace(EXPIRY, '') + PLAN_CHANGE_COLUMN + FIRST_PAYMENT_COLUMN)
       expect(PAYMENT_DATE_FACTS_COLUMNS_SQL).not.toContain('15 minutes')
       expect(normal(PAYMENT_DATE_FACTS_JOIN_SQL), from).toBe(normal(join))
       compared += 1
@@ -79,13 +83,15 @@ describe("the payment date button's refusal on the profile (brief W39 item 2)", 
       pdc_last_done_on: '2026-11-01',
       pdc_pending: true,
       pdc_plan_change: 'charging',
+      pdc_before_first_payment: true,
     }
     const steps: Array<[Partial<PaymentDateFacts>, string]> = [
       [{}, "Yearly memberships renew once a year, so the payment date can't be changed"],
       [{ billing_frequency: 'monthly' }, 'A payment is failing on this membership'],
       [{ subscription_status: 'cancelled' }, "This membership isn't active"],
       [{ subscription_status: 'active' }, 'A cancellation is scheduled on this membership'],
-      [{ pdc_cancel_effective_date: null }, 'The renewal payment is overdue'],
+      [{ pdc_cancel_effective_date: null }, "This member's first payment here hasn't happened yet. The date can be changed after it."],
+      [{ pdc_before_first_payment: false }, 'The renewal payment is overdue'],
       [{ pdc_next_renewal_date: '2026-12-10' }, 'Bookings on this membership are waiting for payment (Payment needed)'],
       [{ pdc_has_payment_needed: false }, 'This membership has no Stripe subscription'],
       [{ stripe_subscription_id: 'sub_1' }, 'The customer has no saved card for the charge'],

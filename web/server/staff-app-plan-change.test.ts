@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ACCOUNT_MEMBERSHIP_COPY } from '@/lib/account/words'
 import { staffAppDir } from './rules/testing/staff-app-dir'
 
 // Brief W96: the staff app's three thin wrappers for Change plan against a stand-in for the Worker, the window's own words, and its
@@ -120,7 +121,7 @@ describe('the words', () => {
     planId: PLAN, name: 'Yearling - All-Access', level: 'all_access', sessions: 8, unlimited: false, addons: 2, billing: 'monthly', kind: 'upgrade', price: '105.00', amount: '20.00',
     effectiveOn: '2026-11-30', nextPaymentOn: '2026-12-10', sessionsLeft: 5, addonsLeft: 2, creditsUntil: '2026-12-10', peakStops: false, joinsHerd: false, replaces: null,
   }
-  const quote = { current: { name: 'Foal - Core', billing: 'monthly' }, card: { brand: 'visa', last4: '4242' }, beforeFirstPayment: false }
+  const quote = { current: { name: 'Foal - Core', billing: 'monthly' }, card: { brand: 'visa', last4: '4242' }, beforeFirstPayment: false, herd: { member: true, on: null } }
   const words = () => frontend('utils/planChange.ts')
 
   it('an upgrade: what is charged and to which card, the credits left, the next payment', async () => {
@@ -133,6 +134,18 @@ describe('the words', () => {
     expect(w.planChangeButton(figures)).toBe('Charge £20.00 and change plan')
     expect(w.planChangedWords({ changed: true, ...figures, amountCharged: '20.00' }, false)).toBe('Now on Yearling - All-Access (monthly). £20.00 charged.')
     expect(w.planChangeButton({ ...figures, amount: '0.00' })).toBe('Change plan now')
+  })
+
+  it('add-on credits before the Herd: the website’s line after them, with the day when it is known; none once in it, with no add-on credits, or for a change at the renewal', async () => {
+    const w = await words()
+    const credits = (herd: { member: boolean; on: string | null }, change = {}) => w.planChangeLines({ ...quote, herd }, { ...figures, ...change }, false)[1]
+    const line = ACCOUNT_MEMBERSHIP_COPY.unlocked
+    expect(line).toBe('Unlocked when you join the Herd')
+    expect(credits({ member: false, on: '2027-03-12' })).toBe(`5 of 8 sessions left until 10 Dec 2026; 2 add-on credits. ${line} on 12 Mar 2027.`)
+    expect(credits({ member: false, on: null })).toBe(`5 of 8 sessions left until 10 Dec 2026; 2 add-on credits. ${line}.`)
+    expect(credits({ member: true, on: null })).toBe('5 of 8 sessions left until 10 Dec 2026; 2 add-on credits.')
+    expect(credits({ member: false, on: '2027-03-12' }, { addonsLeft: 0 })).toBe('5 of 8 sessions left until 10 Dec 2026; 0 add-on credits.')
+    expect(w.planChangeLines({ ...quote, herd: { member: false, on: '2027-03-12' } }, { ...figures, kind: 'renewal', amount: '0.00' }, false).join(' ')).not.toContain(line)
   })
 
   it('All-Access to Core: the warning before staff confirm, dearer (straight away) or cheaper (from the day)', async () => {

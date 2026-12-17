@@ -6,6 +6,7 @@
 // 15-minute expiry (brief W41 item 4; reconcile ends it).
 import 'server-only'
 import { PAYMENT_DATE_NEW_WORDS, PAYMENT_DATE_REFUSALS } from './failure-messages'
+import { BEFORE_FIRST_PAYMENT_SQL } from './waiting-sql'
 
 /** The facts the refusal is worked out from. Needs `cm` (customer_memberships) and `c` (customers), and the join below. */
 export const PAYMENT_DATE_FACTS_COLUMNS_SQL = `
@@ -22,7 +23,8 @@ export const PAYMENT_DATE_FACTS_COLUMNS_SQL = `
   EXISTS (SELECT 1 FROM membership_payment_date_changes pdc_p
           WHERE pdc_p.membership_id = cm.id AND pdc_p.status = 'pending') AS pdc_pending,
   (SELECT min(pdc_c.status) FROM membership_plan_changes pdc_c
-          WHERE pdc_c.membership_id = cm.id AND pdc_c.status IN ('charging', 'scheduled')) AS pdc_plan_change`
+          WHERE pdc_c.membership_id = cm.id AND pdc_c.status IN ('charging', 'scheduled')) AS pdc_plan_change,
+  ${BEFORE_FIRST_PAYMENT_SQL('cm')} AS pdc_before_first_payment`
 
 /** The membership's latest finished payment date change. */
 export const PAYMENT_DATE_FACTS_JOIN_SQL = `
@@ -49,6 +51,8 @@ export interface PaymentDateFacts {
   pdc_pending: boolean
   /** W96: a change of plan being paid for (`charging`), or else waiting for the renewal (`scheduled`): its day is the renewal's. */
   pdc_plan_change?: 'charging' | 'scheduled' | null
+  /** W96: a member from Wix whose first payment here is still to come (waiting-sql.ts). */
+  pdc_before_first_payment: boolean
 }
 
 /** What the profile shows beside a membership's next payment date. */
@@ -83,6 +87,8 @@ export function paymentDateRefusal(f: PaymentDateFacts, renewalDay = false): str
   if (f.subscription_status === 'past_due') return PAYMENT_DATE_REFUSALS.paymentFailing
   if (f.subscription_status !== 'active') return PAYMENT_DATE_REFUSALS.notActive
   if (f.pdc_cancel_effective_date) return PAYMENT_DATE_REFUSALS.cancelScheduled
+  // Before the renewal's own refusals and "no Stripe subscription": for a member from Wix this is why, whichever of those is also true.
+  if (f.pdc_before_first_payment) return PAYMENT_DATE_REFUSALS.beforeFirstPayment
   if (renewalDay && f.pdc_next_renewal_date && f.pdc_next_renewal_date <= f.pdc_today) return PAYMENT_DATE_NEW_WORDS.renewalDueToday
   if (!f.pdc_next_renewal_date || f.pdc_next_renewal_date < f.pdc_today) return PAYMENT_DATE_REFUSALS.renewalOverdue
   if (f.pdc_has_payment_needed) return PAYMENT_DATE_REFUSALS.paymentNeeded

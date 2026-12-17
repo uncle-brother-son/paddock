@@ -48,10 +48,11 @@ describe("the membership cancel's reasons and words, moved (brief W36 item 1)", 
 
 describe("the payment date change's words, moved (brief W36 item 1)", () => {
   it("each of the quote's refusals is a string of shared/membershipPaymentDate, in the old order", () => {
-    // W96, a named difference: two of its own (a change of plan being paid for, or scheduled), in no old code.
-    const fixed = stringsOf(words.PAYMENT_DATE_REFUSALS).filter(([name]) => name !== 'planChanging' && name !== 'planScheduled')
+    // W96, a named difference: three of its own (a change of plan being paid for, or scheduled; no payment here yet), in no old code.
+    const added = ['planChanging', 'planScheduled', 'beforeFirstPayment']
+    const fixed = stringsOf(words.PAYMENT_DATE_REFUSALS).filter(([name]) => !added.includes(name))
     expect(fixed.map(([name]) => name)).toEqual(['yearly', 'paymentFailing', 'notActive', 'cancelScheduled', 'renewalOverdue', 'paymentNeeded', 'noSubscription', 'noSavedCard', 'inProgress', 'noMonthlyPrice'])
-    expect(Object.keys(words.PAYMENT_DATE_REFUSALS)).toEqual(expect.arrayContaining(['planChanging', 'planScheduled']))
+    expect(Object.keys(words.PAYMENT_DATE_REFUSALS)).toEqual(expect.arrayContaining(added))
     for (const [name, text] of fixed) expect(functions.strings.has(text), name).toBe(true)
     // The old order, as the function tests them (the plan's price comes last, in loadPaymentDateQuote).
     const source = frozenOrder(fixed.map(([, text]) => text))
