@@ -31,12 +31,14 @@ export const STILL_OPEN = (m: string, s: string): string => `(${RECORDS(m, s)} A
 /**
  * W96 (WQ366): no payment has been taken here for `m` yet, so its plan can change for free: it is waiting for a card, or it has
  * its subscription and that subscription's first payment is still to come (its record ended `made` with nothing charged, and
- * the renewal it was for is still the next one). Always true or false.
+ * the renewal it was for is still the next one, or is it moved on by exactly the days of the payment date changes made
+ * since: a payment moves it on a month with no such record). Always true or false.
  */
 export const BEFORE_FIRST_PAYMENT_SQL = (m: string): string => `(${WAITING_SQL(m)} OR EXISTS (SELECT 1 FROM audit_log bm JOIN audit_log bs ON ${RECORDS(m, 'bs')}
      AND bs.details->>'state' = 'started' AND bs.details->>'startId' = bm.details->>'startId'
    WHERE ${RECORDS(m, 'bm')} AND bm.details->>'state' = 'made' AND bm.details->>'charge' = 'later' AND bm.details->>'subscriptionId' = ${m}.stripe_subscription_id
-     AND bs.details->>'renewal' = ${m}.next_renewal_date::text))`
+     AND bs.details->>'renewal' = (${m}.next_renewal_date - COALESCE((SELECT sum(bp.extra_days) FROM membership_payment_date_changes bp
+          WHERE bp.membership_id = ${m}.id AND bp.status = 'done' AND bp.created_at >= bm.at), 0)::int)::text))`
 /** A card is being set up for `m`: its record is open. */
 export const OPEN_SQL = (m: string): string => `EXISTS (SELECT 1 FROM audit_log fs WHERE ${STILL_OPEN(m, 'fs')})`
 /** How `m`'s newest ended record ended. */

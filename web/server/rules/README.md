@@ -264,7 +264,8 @@ held and reconciled, and the card never charged a second time.
 
 - **What each change is.** Dearer at the same billing: at once, the difference for the days left charged to the saved
   card. The same price: at once, free. Cheaper, or monthly to yearly: from the renewal. A member from Wix with no
-  payment taken here yet: at once and free, either way. £45 to £105 with 10 of 30 days left is £20.00.
+  payment taken here yet: at once and free, either way, a payment date moved meanwhile included
+  (`BEFORE_FIRST_PAYMENT_SQL`). £45 to £105 with 10 of 30 days left is £20.00.
 - **The charge is ours, not Stripe's proration**: one payment under `<changeId>:charge`, then the subscription's price
   moved with `proration_behavior: 'none'`. An unclear answer is held (`charging`) and reconcile settles it
   (`PAYMENT_UNCONFIRMED`); it is never charged again. Paid, but the membership has changed meanwhile: refunded once.

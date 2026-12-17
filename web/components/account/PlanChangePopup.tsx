@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 
 import { DetailRow } from '@/components/components/cards/DetailRow'
 import { useAccount } from '@/components/frame/useAccount'
@@ -232,7 +232,14 @@ function PlanSteps({ open, membershipId, firstPaymentDue, calls, token = loginTo
         <>
           <ul data-plan-change="summary" className="flex flex-col gap-4 rounded-s bg-surface-card p-16 md:gap-8">
             {shownConfirm.rows.map((row) => (
-              <DetailRow key={row.key} label={row.label} status={null} value={row.value} wraps />
+              <Fragment key={row.key}>
+                <DetailRow label={row.label} status={null} value={row.value} wraps />
+                {row.note ? (
+                  <li data-plan-change="row-note" className="text-copy-12 text-text-muted-primary">
+                    {row.note}
+                  </li>
+                ) : null}
+              </Fragment>
             ))}
           </ul>
           {shownConfirm.warning ? (

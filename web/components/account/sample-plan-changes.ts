@@ -50,6 +50,8 @@ function choicesFor(planId: string, billing: 'monthly' | 'yearly', { free = fals
     membershipId: ACTIVE.membershipId,
     current: { ...factsOf(current), billing, price: pounds(current[billing]) },
     beforeFirstPayment: free,
+    // As the memberships below: a monthly one joins on 12 March 2027, a yearly one is in it.
+    herd: billing === 'yearly' ? { member: true, on: null } : { member: false, on: '2027-03-12' },
     nextPaymentOn: billing === 'yearly' ? '2027-02-01' : '2026-11-12',
     card: free ? null : { brand: 'visa', last4: '1234' },
     scheduled: null,

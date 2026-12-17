@@ -126,6 +126,20 @@ describe('the popup’s second step', () => {
     expect(confirmOf(UPGRADE_NO_CARD_QUOTE)).toMatchObject({ needsCard: 'Add a card first. We’ll take the difference from it.', notes: ['You only pay the difference for the days left until your next payment.'] })
   })
 
+  it('add-on credits before the Herd: the card’s own line under them, with the day when it is known; none once in it, or with no add-on row', () => {
+    const notesUnder = (quote: PlanChangeQuote) => {
+      const view = planConfirmView(quote, false)
+      return view.kind === 'confirm' ? view.confirm.rows.filter((row) => row.note !== undefined).map((row) => [row.key, row.note]) : view.words
+    }
+    const onTheCard = membershipCard(CAN_CHANGE, MEMBERSHIP_PRESSES).addOnCredits?.note
+    expect(onTheCard).toBe('Unlocked when you join the Herd on the 12 March 2027')
+    expect(notesUnder(UPGRADE_QUOTE)).toEqual([['addons', onTheCard]])
+    expect(notesUnder(WAITING_QUOTE)).toEqual([['addons', onTheCard]])
+    expect(notesUnder({ ...UPGRADE_QUOTE, herd: { member: false, on: null } })).toEqual([['addons', 'Unlocked when you join the Herd']])
+    expect(notesUnder({ ...UPGRADE_QUOTE, herd: { member: true, on: null } })).toEqual([])
+    expect(notesUnder(DOWNGRADE_QUOTE)).toEqual([])
+  })
+
   it('Wayne’s second answer: dearer but Core from All-Access warns, before they confirm, that Peak stops at once; cheaper, that it stops on the day', () => {
     expect(confirmOf(UPGRADE_TO_CORE_QUOTE).warning).toBe('Your new plan doesn’t cover Peak sessions, so you won’t be able to book them with your credits from today. Sessions you’ve already booked aren’t affected.')
     expect(confirmOf(UPGRADE_TO_CORE_QUOTE).rows).toContainEqual(['Session credits', 'Unlimited'])

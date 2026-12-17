@@ -24,6 +24,7 @@ import { CREATE_FAILED_SQL } from '@/server/rules/catalog/plan-stripe'
 import { UNPAID_ORDER_SQL } from '@/server/rules/customer/sign-in'
 import { pence } from '@/server/rules/orders/collect-saved-card'
 import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
+import { HERD_FROM_SQL } from './herd-from-sql'
 import { stepStillBeingSent } from './left'
 import type { PlanChangeRefusalReason } from './plan-change-words'
 import { BEFORE_FIRST_PAYMENT_SQL, CARD_BEING_SET_UP_SQL, WAITING_SQL } from './waiting-sql'
@@ -63,6 +64,8 @@ export interface PlanChangeFacts {
   today: string
   is_herd: boolean
   herd_override: boolean | null
+  /** The day it joins the Herd by the rule. */
+  herd_from: string | null
   waiting: boolean
   card_being_set_up: boolean
   /** No payment has been taken here yet: waiting, or with a subscription whose first payment is still to come. */
@@ -118,7 +121,7 @@ SELECT cm.id, cm.customer_id, cm.plan_id, CASE WHEN cm.billing_frequency = 'year
        ${Object.entries(STANDING)
          .map(([name, sql]) => `${sql} AS ${name}`)
          .join(', ')},
-       cm.is_herd, cm.herd_override, ${BEFORE_FIRST_PAYMENT_SQL('cm')} AS before_first_payment,
+       cm.is_herd, cm.herd_override, ${HERD_FROM_SQL('cm')}::text AS herd_from, ${BEFORE_FIRST_PAYMENT_SQL('cm')} AS before_first_payment,
        mp.name AS plan_name, mp.level AS plan_level, mp.active AS plan_active, mp.is_unlimited, mp.sessions_included, mp.addons_included,
        ${PRICE_OF('mp', 'cm.billing_frequency')} AS price,
        CASE WHEN cm.billing_frequency = 'yearly' THEN mp.stripe_price_id_yearly ELSE mp.stripe_price_id END AS price_id,
@@ -312,6 +315,8 @@ export async function quoteOf(q: Queryable, facts: PlanChangeFacts, plans: reado
     membershipId: facts.id,
     current: { ...planFacts({ id: facts.plan_id, name: facts.plan_name, level: facts.plan_level, is_unlimited: facts.is_unlimited, sessions_included: facts.sessions_included, addons_included: facts.addons_included }), billing: facts.billing, price: facts.price },
     beforeFirstPayment: facts.before_first_payment,
+    // As the Membership page says it (customer/account-memberships.ts): no day when the club keeps it out by hand.
+    herd: { member: facts.is_herd, on: !facts.is_herd && facts.herd_override === null ? facts.herd_from : null },
     nextPaymentOn: facts.next_renewal_date,
     card: facts.stripe_customer_id && facts.saved_payment_method_id ? { brand: facts.saved_card_brand, last4: facts.saved_card_last4 } : null,
     scheduled: scheduledOf(facts),

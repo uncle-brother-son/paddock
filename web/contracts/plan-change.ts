@@ -84,6 +84,8 @@ export const planChangeQuoteSchema = z.strictObject({
   current: z.strictObject({ ...planFacts, billing, price: money.nullable() }),
   /** No payment has been taken here yet, so a change is free (a member from Wix). */
   beforeFirstPayment: z.boolean(),
+  /** The Herd: add-on credits can be spent only once in it. Not yet: `on`, the day they join, null when it isn't known (kept out by hand). */
+  herd: z.strictObject({ member: z.boolean(), on: day.nullable() }),
   nextPaymentOn: day.nullable(),
   card: z.strictObject({ brand: z.string().nullable(), last4: z.string().nullable() }).nullable(),
   scheduled: scheduledPlanChangeSchema.nullable(),

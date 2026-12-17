@@ -35,6 +35,7 @@ import { getSubscriptionLatestInvoiceId } from '@/app/api/stripe/webhook/dispatc
 import type { CustomerMembership, CustomerMembershipNextTry, CustomerMembershipPeriod, CustomerMembershipsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { cancelOffered, MINIMUM_TERM_MONTHS, membershipEnd } from '@/server/rules/memberships/cancel'
+import { HERD_FROM_SQL } from '@/server/rules/memberships/herd-from-sql'
 import { londonDateOfSeconds } from '@/server/rules/memberships/payment-date'
 import { RENEWAL_PRICE_SQL, SCHEDULED_CHANGE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { CARD_BEING_SET_UP_SQL, CARD_BY_SQL, NO_CARD_SINCE_SQL, RENEWAL_MOMENT, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
@@ -43,23 +44,6 @@ import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { londonIsoOfMoment } from './account-bookings'
 import { BOOKING_NOT_UNPAID_SQL, MEMBERSHIP_NOT_UNPAID_SQL } from './sign-in'
-
-/** The waiting months before a monthly membership joins the Herd, as `refresh_herd_flags()` reads them. */
-const WAIT_MONTHS_SQL = 'COALESCE((SELECT addon_credit_wait_months FROM membership_settings WHERE id), 6)'
-
-/**
- * The first day `refresh_herd_flags()` makes membership `m` Herd: yearly, its first day (the job's test is true from
- * the start); monthly, the first of the four days from start + the waiting months (a day the later month lacks moves
- * the sum back, at most three days) on which the job's own test, `start_date <= day - wait months`, passes.
- */
-const HERD_FROM_SQL = `
-CASE WHEN m.billing_frequency = 'yearly' THEN m.start_date
-     ELSE (SELECT min(d)::date
-             FROM generate_series((m.start_date + make_interval(months => w.months))::timestamp,
-                                  (m.start_date + make_interval(months => w.months))::timestamp + interval '3 days',
-                                  interval '1 day') AS d
-            WHERE m.start_date <= d - (w.months || ' months')::interval)
-END`
 
 /**
  * A booking `b` that membership `m`'s credits paid for and that waits for a payment since the renewal failed
@@ -75,14 +59,13 @@ const BOOKINGS_TO_PAY_SQL = `b.redeemed_membership_id = m.id AND b.redemption_so
  * it. Stripe's ids are for the next try's read only.
  */
 const MEMBERSHIPS_SQL = `
-WITH w AS (SELECT ${WAIT_MONTHS_SQL} AS months)
 SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
        m.start_date::text AS start_date, m.next_renewal_date::text AS next_renewal_date,
        m.cancel_effective_date::text AS last_day, (m.cancel_effective_date + 1)::text AS end_date,
        to_char(rl.refunded_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') AS refunded_on,
        ${LONDON_NOW_SQL}::date::text AS today,
        mp.is_unlimited, COALESCE(mp.addons_included, 0) AS addons_included, m.addon_credits_remaining, m.bonus_addon_credits,
-       m.is_herd, (m.herd_override IS NULL) AS herd_by_rule, (${HERD_FROM_SQL})::text AS herd_from,
+       m.is_herd, (m.herd_override IS NULL) AS herd_by_rule, ${HERD_FROM_SQL('m')}::text AS herd_from,
        ${RENEWAL_PRICE_SQL('m')} AS price, ${SCHEDULED_CHANGE_SQL('m')} AS scheduled_plan,
        c.saved_card_brand, c.saved_card_last4, ${WAITING_SQL('m')} AS waiting, ${CARD_BEING_SET_UP_SQL('m')} AS setting_up,
        COALESCE(now() >= ${RENEWAL_MOMENT('m')}, false) AS renewal_come, ${CARD_BY_SQL(NO_CARD_SINCE_SQL('m'))}::text AS card_by,
@@ -109,7 +92,6 @@ SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
            FROM membership_credit_periods p
           WHERE p.membership_id = m.id AND p.period_end >= ${LONDON_NOW_SQL}::date), '[]'::json) AS periods
   FROM customer_memberships m
-  CROSS JOIN w
   JOIN customers c ON c.id = m.customer_id
   JOIN membership_plans mp ON mp.id = m.plan_id
   LEFT JOIN order_line_items rl ON rl.id = m.order_line_item_id

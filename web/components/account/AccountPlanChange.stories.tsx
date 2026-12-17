@@ -193,6 +193,9 @@ export const Upgrade: Story = {
   play: async ({ canvasElement }) => {
     const popup = await chosen(canvasElement, /^Yearling - All-Access/)
     await expect(rowsOf(part(popup, 'summary'))).toContainEqual(['To pay now', '£19.35'])
+    // Straight under its row, in the card's own words.
+    await expect(part(popup, 'row-note')).toHaveTextContent('Unlocked when you join the Herd on the 12 March 2027')
+    await expect(part(popup, 'row-note')?.previousElementSibling).toHaveTextContent('Add-on credits')
     await expect(part(popup, 'note')).toHaveTextContent('We’ll take it from your card ending 1234.')
     await expect(buttonsOf(popup)).toEqual(['Pay £19.35 and change plan', 'Back'])
     await expect(CHANGE_CALL).not.toHaveBeenCalled()

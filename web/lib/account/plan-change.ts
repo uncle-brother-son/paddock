@@ -19,7 +19,8 @@ export type PlanChoice = { key: string; planId: string; billing: PlanBilling; na
 /** The first step: the plan they have, and the others by how they are paid for. Yearly to monthly isn't offered, so `monthly` may be empty. */
 export type PlanChoices = { current: string; monthly: PlanChoice[]; yearly: PlanChoice[] }
 
-export type PlanChangeRow = { key: string; label: string; value: string }
+/** `note`: a line of its own under the row. */
+export type PlanChangeRow = { key: string; label: string; value: string; note?: string }
 
 /**
  * The second step: the summary; what stops or changes for the worse (`warning`, shown as the question is); the notes;
@@ -71,13 +72,15 @@ const startsOf = (figures: PlanChangeFigures, firstPaymentDue: boolean): string 
 function rowsOf(quote: PlanChangeQuote, figures: PlanChangeFigures, firstPaymentDue: boolean): PlanChangeRow[] {
   const now = figures.kind !== 'renewal'
   const sessions = figures.unlimited ? ACCOUNT_MEMBERSHIP_COPY.unlimited : figures.sessionsLeft !== null && figures.creditsUntil ? WORDS.leftUntil(figures.sessionsLeft, dayMonthLine(figures.creditsUntil)) : null
+  // The card's own line: until they are in the Herd these can't be spent.
+  const unlocks = quote.herd.member ? null : quote.herd.on ? ACCOUNT_MEMBERSHIP_COPY.unlockedOn(yearDayLine(quote.herd.on)) : ACCOUNT_MEMBERSHIP_COPY.unlocked
   const next = figures.nextPaymentOn === null ? null : firstPaymentDue ? WORDS.onceCardAdded(pounds(figures.price)) : ACCOUNT_MEMBERSHIP_COPY.paymentOn(pounds(figures.price), yearDayLine(figures.nextPaymentOn))
   return [
     { key: 'plan', label: WORDS.newPlan, value: planTitle(figures) },
     { key: 'starts', label: WORDS.starts, value: startsOf(figures, firstPaymentDue) },
     { key: 'now', label: WORDS.toPayNow, value: taken(figures.amount) ? pounds(figures.amount) : WORDS.nothing },
     ...(now && sessions ? [{ key: 'sessions', label: ACCOUNT_MEMBERSHIP_COPY.sessionCredits, value: sessions }] : []),
-    ...(now && figures.addonsLeft !== null && figures.addonsLeft > 0 ? [{ key: 'addons', label: ACCOUNT_MEMBERSHIP_COPY.addOnCredits, value: String(figures.addonsLeft) }] : []),
+    ...(now && figures.addonsLeft !== null && figures.addonsLeft > 0 ? [{ key: 'addons', label: ACCOUNT_MEMBERSHIP_COPY.addOnCredits, value: String(figures.addonsLeft), ...(unlocks ? { note: unlocks } : {}) }] : []),
     ...(next ? [{ key: 'next', label: quote.beforeFirstPayment ? WORDS.firstPayment : ACCOUNT_MEMBERSHIP_COPY.nextPayment, value: next }] : []),
   ]
 }

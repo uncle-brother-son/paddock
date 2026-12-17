@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dispatchStripeEvent } from '@/app/api/stripe/webhook/dispatch'
 import { POST as savedCardRoute } from '@/app/api/v1/staff/customers/[customerId]/saved-card/route'
+import { POST as paymentDateRoute } from '@/app/api/v1/staff/memberships/[membershipId]/payment-date/route'
 import { planChangeRefusalSchema } from '@/contracts'
 import type { Db } from '@/server/db'
 import { composeEmail, type ComposedEmail, type EmailConfig } from '@/server/rules/email/compose'
@@ -10,7 +11,7 @@ import { readOrderView } from '@/server/rules/orders/order-view'
 import { listOrderLines } from '@/server/rules/orders/admin'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { LOGINS_SQL, SAM } from '@/server/rules/testing/customer-changes'
-import { changePlanAsShown, changeRows, membershipNow, MO, onPlan, PLAN, PLANS_ON, pressPlan, PRICE, quotePlan, refusalOf, RENEWAL_AT, seedMember, STAFF_KEY, stripePrice, taken, TEN_DAYS_LEFT, undoPlan, useSessions, waitingMember, writes, type Press } from '@/server/rules/testing/plan-changes'
+import { ask, changePlanAsShown, changeRows, membershipNow, MO, onPlan, PLAN, PLANS_ON, pressPlan, PRICE, quotePlan, refusalOf, RENEWAL_AT, seedMember, STAFF_KEY, stripePrice, taken, TEN_DAYS_LEFT, undoPlan, useSessions, waitingMember, writes, type Press } from '@/server/rules/testing/plan-changes'
 import { ID, MO_SUBSCRIPTION } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { replay, REPLAY_USER, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
@@ -226,6 +227,22 @@ describe('the rest of the account', () => {
     })
   })
 
+  it.each([
+    ['not in it yet: the day they join', ['2026-09-10', false, null], { member: false, on: '2027-03-10' }],
+    ['kept out by hand: no day', ['2026-09-10', false, false], { member: false, on: null }],
+    ['in it', ['2026-01-10', true, null], { member: true, on: null }],
+  ] as const)('the quote gives the Herd as the Membership page does: %s', async (_name, set, herd) => {
+    await onMo(
+      async (stripe) => {
+        expect([(await quotePlan('yearlingAll', 'monthly', mine())).data?.herd, (await quotePlan('yearlingAll')).data?.herd]).toEqual([herd, herd])
+        const shown = (await page(stripe))?.herd
+        expect(shown?.member).toBe(herd.member)
+        if (!herd.member) expect(shown).toEqual(herd)
+      },
+      (seedDb) => seedDb.query('UPDATE customer_memberships SET start_date = $2::date, is_herd = $3::boolean, herd_override = $4::boolean WHERE id = $1::uuid', [ID.membership, ...set])
+    )
+  })
+
   it('a change booked in: the page says it, and the next payment is the coming plan’s', async () => {
     await onMo(
       async (stripe) => {
@@ -424,6 +441,41 @@ describe('a member from Wix (WQ366)', () => {
       expect(charged()).toEqual([1935])
       expect((await changePlanAsShown('foal', 'monthly', mine())).data).toMatchObject({ kind: 'renewal', amountCharged: '0.00', effectiveOn: '2027-01-10' })
       expect([charged(), (await membershipNow(db)).plan]).toEqual([[1935], 'Yearling - All-Access'])
+    }, (seedDb) => waitingMember(seedDb))
+  })
+
+  it('the payment date moved before the first payment here: still free until that payment is taken, and not after it, whatever is moved then', async () => {
+    await onMo(async (stripe) => {
+      expect(await addCard(stripe)).toBe(200)
+      const sub = (await db.query<{ id: string }>('SELECT stripe_subscription_id AS id FROM customer_memberships WHERE id = $1::uuid', [ID.membership]))[0]?.id as string
+      const free = async () => (await quotePlan('championAll', 'monthly', mine())).data?.beforeFirstPayment
+      const moved = async (from: string, to: string, days: number) => {
+        await db.query("INSERT INTO membership_payment_date_changes (membership_id, old_renewal_date, new_renewal_date, extra_days, amount_charged, status) VALUES ($1::uuid, $2::date, $3::date, $4::int, 14.52, 'done')", [ID.membership, from, to, days])
+        await db.query('UPDATE customer_memberships SET next_renewal_date = $2::date WHERE id = $1::uuid', [ID.membership, to])
+        await stripe.subscriptions.update(sub, { trial_end: Date.parse(`${to}T12:00:00Z`) / 1000, proration_behavior: 'none' })
+      }
+      // The desk's Change payment date refuses it today: Stripe has the subscription trialing until its first payment. Nothing taken.
+      const refused = await ask(paymentDateRoute, 'payment-date', { newRenewalDate: '2026-12-20', confirmed: { amount: 14.52 } })
+      expect([refusalOf(refused), await taken(stripe), (await membershipNow(db)).renewal]).toEqual([[409, 'CONFLICT', 'not_active'], [], '2026-12-10'])
+      // The change that failed moved nothing, so it counts for nothing.
+      expect(await free()).toBe(true)
+
+      await moved('2026-12-10', '2026-12-20', 10)
+      later(20)
+      expect((await quotePlan('yearlingAll', 'monthly', mine())).data).toMatchObject({ beforeFirstPayment: true, change: { kind: 'waiting', amount: '0.00', nextPaymentOn: '2026-12-20' } })
+      expect((await changePlanAsShown('yearlingAll', 'monthly', mine())).data).toMatchObject({ kind: 'waiting', amountCharged: '0.00' })
+      expect(await taken(stripe)).toEqual([])
+
+      vi.setSystemTime(new Date('2026-12-20T13:05:00.000Z'))
+      stripe.startRenewal(sub)
+      const paid = stripe.renewalPays(sub)
+      await dispatchStripeEvent(invoiceEvent('invoice.paid', sub, { id: paid.invoice, periodEnd: stripe.subscriptionSettings(sub)?.periodEnd as number, amountPaid: 10500 }), webhookRpc(db), stripe)
+      expect((await membershipNow(db)).renewal).toBe('2027-01-20')
+      vi.setSystemTime(new Date('2027-01-10T10:00:00.000Z'))
+      // £44 a month more, 10 of the month's 31 days left.
+      expect((await quotePlan('championAll', 'monthly', mine())).data).toMatchObject({ beforeFirstPayment: false, change: { kind: 'upgrade', amount: '14.19' } })
+      await moved('2027-01-20', '2027-01-30', 10)
+      expect(await free()).toBe(false)
     }, (seedDb) => waitingMember(seedDb))
   })
 
