@@ -7,6 +7,7 @@ import type { ExtendGiftCardInput, ExtendGiftCardOutput, GiftCardFlagOutput, Gif
 import { audit } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { accountRefusal, type AccountOptions } from '@/server/rules/account/refusal'
+import { codeKey } from '@/lib/checkout/code-key'
 import { likeContaining } from '@/server/rules/admin/like'
 import { GIFT_CARD_EXTEND_MAX_MONTHS, GIFT_CARD_EXTEND_NEW_WORDS, GIFT_CARD_EXTEND_WORDS, GIFT_CARD_FLAG_WORDS } from './failure-messages'
 
@@ -227,6 +228,7 @@ ${LIST_ORDER}`
 const LIST_SEARCH_SQL = `${LIST_SELECT}
 WHERE gc.code ILIKE $1 ESCAPE '\\' OR gc.recipient_name ILIKE $1 ESCAPE '\\' OR gc.recipient_email ILIKE $1 ESCAPE '\\'
    OR p.first_name ILIKE $1 ESCAPE '\\' OR p.last_name ILIKE $1 ESCAPE '\\' OR p.email ILIKE $1 ESCAPE '\\'
+   OR position($2::text IN upper(translate(gc.code, ' -', ''))) > 0
 ${LIST_ORDER}`
 
 /**
@@ -238,7 +240,8 @@ ${LIST_ORDER}`
 export async function listGiftCards(db: Queryable, search: string | undefined): Promise<GiftCardListRow[]> {
   const wanted = search?.trim()
   type Read = GiftCardListRow & { voided_by_refund?: boolean; voided_to_store_credit?: boolean }
-  const rows = wanted ? await db.query<Read>(LIST_SEARCH_SQL, [likeContaining(wanted)]) : await db.query<Read>(LIST_ALL_SQL)
+  // W110: a code is found however it is typed, its spaces and dashes left out (none of it left: no code is asked for).
+  const rows = wanted ? await db.query<Read>(LIST_SEARCH_SQL, [likeContaining(wanted), codeKey(wanted) || null]) : await db.query<Read>(LIST_ALL_SQL)
   return rows.map(({ voided_by_refund: byRefund, voided_to_store_credit: toStoreCredit, ...row }) => ({
     ...withTimes(row as GiftCardListRow, TIMES),
     reactivate_refused: byRefund ? GIFT_CARD_EXTEND_NEW_WORDS.voidedByRefund : toStoreCredit ? GIFT_CARD_EXTEND_NEW_WORDS.voidedToStoreCredit : null,

@@ -138,7 +138,10 @@ CREATE TABLE public.bookings (
   special_requests text,
   guests_over_18_confirmed_at timestamp with time zone,
   part_refunded_amount numeric(10,2) DEFAULT 0 NOT NULL,
-  refund_owed_amount numeric(10,2) DEFAULT 0 NOT NULL
+  refund_owed_amount numeric(10,2) DEFAULT 0 NOT NULL,
+  wix_booking_id text,
+  paid_elsewhere text,
+  wix_overlap boolean DEFAULT false NOT NULL
 );
 
 CREATE TABLE public.closed_dates (
@@ -176,7 +179,9 @@ CREATE TABLE public.customer_memberships (
   cancel_effective_date date,
   is_herd boolean DEFAULT false NOT NULL,
   herd_override boolean,
-  addon_credits_period_id uuid
+  addon_credits_period_id uuid,
+  wix_order_id text,
+  credits_from date
 );
 
 CREATE TABLE public.customer_session_passes (
@@ -188,7 +193,8 @@ CREATE TABLE public.customer_session_passes (
   expiry_date date NOT NULL,
   created_at timestamp with time zone DEFAULT now() NOT NULL,
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
-  order_line_item_id uuid
+  order_line_item_id uuid,
+  wix_order_id text
 );
 
 CREATE TABLE public.customers (
@@ -250,7 +256,8 @@ CREATE TABLE public.email_settings (
   emails_from timestamp with time zone DEFAULT now() NOT NULL,
   new_booking_emails boolean DEFAULT true NOT NULL,
   new_booking_emails_from timestamp with time zone DEFAULT now() NOT NULL,
-  updated_at timestamp with time zone DEFAULT now() NOT NULL
+  updated_at timestamp with time zone DEFAULT now() NOT NULL,
+  wix_emails boolean DEFAULT false NOT NULL
 );
 
 CREATE TABLE public.event_attendees (
@@ -384,6 +391,24 @@ CREATE TABLE public.gift_cards (
   voided boolean DEFAULT false,
   shipped_at timestamp with time zone,
   shipped_by uuid
+);
+
+CREATE TABLE public.import_batches (
+  id uuid DEFAULT gen_random_uuid() NOT NULL,
+  source text NOT NULL,
+  created_at timestamp with time zone DEFAULT now() NOT NULL,
+  undone_at timestamp with time zone
+);
+
+CREATE TABLE public.import_rows (
+  id uuid DEFAULT gen_random_uuid() NOT NULL,
+  batch_id uuid NOT NULL,
+  kind text NOT NULL,
+  wix_id text NOT NULL,
+  entity_id uuid NOT NULL,
+  made boolean NOT NULL,
+  details jsonb DEFAULT '{}'::jsonb NOT NULL,
+  created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE public.klaviyo_outbox (
@@ -781,12 +806,13 @@ declare
   inserted integer := 0;
 begin
   with eligible as (
-    select cm.id as membership_id, cm.start_date, cm.cancel_effective_date,
+    select cm.id as membership_id, coalesce(cm.credits_from, cm.start_date) as start_date, cm.cancel_effective_date,
            p.sessions_included, p.is_unlimited,
-           -- whole months elapsed since start (anchored to start day), never negative
+           -- whole months elapsed since start (anchored to start day), never negative. 055: a membership imported from
+           -- Wix counts from its first renewal here, so it has no period of ours until that day.
            greatest(0,
-             (extract(year from age(today, cm.start_date))::int * 12
-              + extract(month from age(today, cm.start_date))::int)) as n
+             (extract(year from age(today, coalesce(cm.credits_from, cm.start_date)))::int * 12
+              + extract(month from age(today, coalesce(cm.credits_from, cm.start_date)))::int)) as n
     from customer_memberships cm
     join membership_plans p on p.id = cm.plan_id
     where cm.start_date is not null
@@ -900,6 +926,20 @@ AS $function$
 DECLARE
   v_day DATE;
 BEGIN
+  -- 055: an imported booking is let in whatever Wix allowed, and may change its status while it stays where it is. Once it
+  -- moves it is a booking like any other, and the overlap rule counts it again.
+  IF NEW.wix_booking_id IS NOT NULL THEN
+    IF TG_OP = 'INSERT' THEN
+      RETURN NEW;
+    END IF;
+    IF NEW.session_id = OLD.session_id AND NEW.customer_id = OLD.customer_id THEN
+      RETURN NEW;
+    END IF;
+    IF NEW.session_id <> OLD.session_id THEN
+      NEW.wix_overlap := false;
+    END IF;
+  END IF;
+
   IF NEW.status NOT IN ('pending', 'confirmed', 'payment_needed') THEN
     RETURN NEW;
   END IF;
@@ -1623,12 +1663,13 @@ ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_pay_by_check CHE
 ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_pkey PRIMARY KEY (id);
 ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_unit_price_check CHECK ((unit_price >= (0)::numeric));
 ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_waiver_method_check CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text, 'checkout'::text])));
-ALTER TABLE public.bookings ADD CONSTRAINT bookings_no_cross_session_overlap EXCLUDE USING gist (tstzrange(start_time, end_time, '[)'::text) WITH &&, session_id WITH <>) WHERE ((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'payment_needed'::text])));
+ALTER TABLE public.bookings ADD CONSTRAINT bookings_no_cross_session_overlap EXCLUDE USING gist (tstzrange(start_time, end_time, '[)'::text) WITH &&, session_id WITH <>) WHERE (((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'payment_needed'::text])) AND (NOT wix_overlap)));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_part_refunded_amount_check CHECK ((part_refunded_amount >= (0)::numeric));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_pkey PRIMARY KEY (id);
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_redemption_source_check CHECK ((redemption_source = ANY (ARRAY['paid'::text, 'membership_credit'::text, 'session_pass_credit'::text])));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_refund_owed_amount_check CHECK ((refund_owed_amount >= (0)::numeric));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'payment_needed'::text, 'cancelled'::text, 'completed'::text, 'no-show'::text])));
+ALTER TABLE public.bookings ADD CONSTRAINT bookings_wix_overlap_check CHECK (((NOT wix_overlap) OR (wix_booking_id IS NOT NULL)));
 ALTER TABLE public.closed_dates ADD CONSTRAINT closed_dates_pkey PRIMARY KEY (closed_on);
 ALTER TABLE public.contact_messages ADD CONSTRAINT contact_messages_pkey PRIMARY KEY (id);
 ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_addon_credits_remaining_check CHECK ((addon_credits_remaining >= 0));
@@ -1645,7 +1686,7 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonne
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text, 'wix_membership'::text, 'wix_card_reminder'::text, 'wix_pass'::text])));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
 ALTER TABLE public.email_settings ADD CONSTRAINT email_settings_id_check CHECK (id);
@@ -1689,6 +1730,11 @@ ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_fulfillment_method_check
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_origin_check CHECK ((origin = ANY (ARRAY['customer_purchase'::text, 'issued_as_credit'::text])));
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_pkey PRIMARY KEY (id);
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_type_check CHECK ((type = ANY (ARRAY['monetary'::text, 'session_based'::text])));
+ALTER TABLE public.import_batches ADD CONSTRAINT import_batches_pkey PRIMARY KEY (id);
+ALTER TABLE public.import_batches ADD CONSTRAINT import_batches_source_check CHECK ((source = ANY (ARRAY['wix'::text, 'rehearsal'::text])));
+ALTER TABLE public.import_rows ADD CONSTRAINT import_rows_kind_check CHECK ((kind = ANY (ARRAY['customer'::text, 'membership'::text, 'pass'::text, 'session'::text, 'booking'::text, 'gift_card'::text])));
+ALTER TABLE public.import_rows ADD CONSTRAINT import_rows_once UNIQUE (kind, wix_id);
+ALTER TABLE public.import_rows ADD CONSTRAINT import_rows_pkey PRIMARY KEY (id);
 ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_key_key UNIQUE (key);
 ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_kind_check CHECK ((kind = ANY (ARRAY['newsletter'::text, 'order'::text, 'remove'::text])));
@@ -1864,6 +1910,7 @@ ALTER TABLE public.gift_card_redemptions ADD CONSTRAINT gift_card_redemptions_gi
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_picked_up_by_fkey FOREIGN KEY (picked_up_by) REFERENCES staff(id);
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_purchaser_id_fkey FOREIGN KEY (purchaser_id) REFERENCES customers(id);
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_shipped_by_fkey FOREIGN KEY (shipped_by) REFERENCES staff(id);
+ALTER TABLE public.import_rows ADD CONSTRAINT import_rows_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES import_batches(id);
 ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE;
 ALTER TABLE public.klaviyo_people ADD CONSTRAINT klaviyo_people_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE;
 ALTER TABLE public.membership_band_terms ADD CONSTRAINT membership_band_terms_band_id_fkey FOREIGN KEY (band_id) REFERENCES session_bands(id) ON DELETE CASCADE;
@@ -1910,6 +1957,9 @@ CREATE INDEX audit_log_action_entity_idx ON public.audit_log USING btree (action
 CREATE INDEX audit_log_actor_idx ON public.audit_log USING btree (actor_id, at);
 CREATE INDEX audit_log_entity_idx ON public.audit_log USING btree (entity_type, entity_id);
 CREATE INDEX audit_log_refund_claims_idx ON public.audit_log USING btree (action, at) WHERE (action = ANY (ARRAY['booking.refund_claimed'::text, 'order.refund_claimed'::text, 'event_booking.refund_claimed'::text]));
+CREATE UNIQUE INDEX bookings_wix_booking_id_key ON public.bookings USING btree (wix_booking_id) WHERE (wix_booking_id IS NOT NULL);
+CREATE UNIQUE INDEX customer_memberships_wix_order_id_key ON public.customer_memberships USING btree (wix_order_id) WHERE (wix_order_id IS NOT NULL);
+CREATE UNIQUE INDEX customer_session_passes_wix_order_id_key ON public.customer_session_passes USING btree (wix_order_id) WHERE (wix_order_id IS NOT NULL);
 CREATE UNIQUE INDEX customers_auth_user_id_key ON public.customers USING btree (auth_user_id) WHERE (auth_user_id IS NOT NULL);
 CREATE INDEX customers_closed_auth_user_id_idx ON public.customers USING btree (closed_auth_user_id) WHERE (closed_auth_user_id IS NOT NULL);
 CREATE UNIQUE INDEX customers_email_lower_key ON public.customers USING btree (lower(email));
@@ -1963,6 +2013,7 @@ CREATE INDEX idx_staff_role ON public.staff USING btree (role);
 CREATE INDEX idx_stock_adjustments_variant_created ON public.stock_adjustments USING btree (variant_id, created_at DESC);
 CREATE INDEX idx_variants_product ON public.product_variants USING btree (product_id);
 CREATE INDEX idx_variants_sku ON public.product_variants USING btree (sku);
+CREATE INDEX import_rows_batch_id_idx ON public.import_rows USING btree (batch_id);
 CREATE INDEX klaviyo_outbox_emails_idx ON public.klaviyo_outbox USING btree (created_at) WHERE (emails <> '{}'::text[]);
 CREATE INDEX klaviyo_outbox_order_id_idx ON public.klaviyo_outbox USING btree (order_id);
 CREATE INDEX klaviyo_outbox_owed_idx ON public.klaviyo_outbox USING btree (next_attempt_at) WHERE ((sent_at IS NULL) AND (skipped_reason IS NULL) AND (given_up_at IS NULL));

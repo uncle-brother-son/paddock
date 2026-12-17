@@ -87,6 +87,18 @@ export const membershipCancelOutputSchema = z.object({
 })
 export type MembershipCancelOutput = z.infer<typeof membershipCancelOutputSchema>
 
+/**
+ * W110: a membership from Wix with no card here yet: the day its next payment needs one by. `problem`: `confirming` (a card
+ * was added, with no clear answer from Stripe yet), `declined` (the bank said no) or `refused` (Stripe did, or the plan's
+ * price isn't right there: tried again each hour), with what was said in `message`; null, no card has been added.
+ */
+export const waitingForCardSchema = z.object({
+  renewal: dateText,
+  problem: z.enum(['confirming', 'declined', 'refused']).nullable(),
+  message: z.string().nullable(),
+})
+export type WaitingForCard = z.infer<typeof waitingForCardSchema>
+
 // --- GET /api/v1/staff/memberships (getSubscriptions)
 
 export const membershipListInputSchema = z.object({ search: z.string().optional() })
@@ -119,6 +131,8 @@ export const membershipListRowSchema = z.object({
   ...paymentDateStatus,
   /** W40 (W35 row 10, lead call L9): the membership's order line has been refunded. */
   refunded: z.boolean().optional(),
+  /** W110: waiting for a card; null for every other membership. */
+  waiting_for_card: waitingForCardSchema.nullable().optional(),
 })
 export type MembershipListRow = z.infer<typeof membershipListRowSchema>
 export const membershipListOutputSchema = z.array(membershipListRowSchema)
@@ -357,6 +371,8 @@ export const customerMembershipRowSchema = z.object({
   ...paymentDateStatus,
   /** W40 (W35 row 10, lead call L9): the membership's order line has been refunded. */
   refunded: z.boolean().optional(),
+  /** W110: waiting for a card; null for every other membership. */
+  waiting_for_card: waitingForCardSchema.nullable().optional(),
 })
 export type CustomerMembershipRow = z.infer<typeof customerMembershipRowSchema>
 
@@ -541,6 +557,8 @@ export const giftCardRedemptionsOutputSchema = z.array(giftCardRedemptionRowSche
 export const savedCardMembershipsSchema = z.object({
   membershipsMoved: z.number(),
   membershipsToMove: z.number(),
+  /** W110: a membership from Wix was waiting for this card, and its payment couldn't be set up on it. `message`: staff's words. */
+  membershipNotSetUp: z.object({ outcome: z.enum(['declined', 'refused']), amount: z.string(), message: z.string() }).optional(),
 })
 export type SavedCardMemberships = z.infer<typeof savedCardMembershipsSchema>
 

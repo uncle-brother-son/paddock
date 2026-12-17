@@ -97,6 +97,11 @@ export async function queueBookingsToPay(tx: Tx, subscriptionId: string, answer:
   return (await tx.query<{ key: string }>(QUEUE_BOOKINGS_SQL, [subscriptionId, null, null, null, false]))[0]?.key ?? null
 }
 
+/** W110: the same for a membership from Wix whose renewal came with no card (memberships/waiting-for-card.ts), by its own id. */
+export async function queueBookingsToPayOf(tx: Tx, membershipId: string): Promise<string | null> {
+  return (await tx.query<{ key: string }>(QUEUE_BOOKINGS_SQL, [null, membershipId, null, null, false]))[0]?.key ?? null
+}
+
 /** A membership that ended, with what its ending flagged. */
 export interface EndedWithBookings {
   /** Which membership: Stripe's subscription, or its own id. */
@@ -128,7 +133,7 @@ ON CONFLICT (key) DO NOTHING
 RETURNING key`
 
 /**
- * `$1` the subscription. Only a membership that is over here: one a cancel gave a last day still ahead runs until then
+ * `$1` the subscription, or (W110) `$2` the membership's own id. Only a membership that is over here: one a cancel gave a last day still ahead runs until then
  * (the database keeps that day), and its member was told of it when it was cancelled.
  */
 const QUEUE_ENDED_SQL = `
@@ -137,10 +142,15 @@ SELECT 'membership_ended:' || m.id, 'membership_ended', l.order_id, m.id, btrim(
   FROM customer_memberships m
   JOIN customers c ON c.id = m.customer_id
   LEFT JOIN order_line_items l ON l.id = m.order_line_item_id
- WHERE m.stripe_subscription_id = $1::text AND ${OVER}
+ WHERE (m.stripe_subscription_id = $1::text OR m.id = $2::uuid) AND ${OVER}
    AND ${EMAIL_GIVEN('c.email')} AND ${KIND_LIVE('membership_ended')}
 ON CONFLICT (key) DO NOTHING
 RETURNING key`
+
+/** W110: `membership_ended` for one from Wix that ended with no card added, in the transaction that ends it. */
+export async function queueUnpaidEnded(tx: Tx, membershipId: string): Promise<string | null> {
+  return (await tx.query<{ key: string }>(QUEUE_ENDED_SQL, [null, membershipId]))[0]?.key ?? null
+}
 
 /** W104 (item 1): `$1` the subscription, `$2` the renewal's facts. Once for an invoice, whichever notice or press recorded it. */
 const QUEUE_RENEWED_SQL = `
@@ -162,7 +172,7 @@ export type MembershipPaymentEvent =
 /** The email that event owes. Answers the key written, or null (written already, no address, or not one to tell them of). */
 export function oweMembershipPayment(db: Db, event: MembershipPaymentEvent): Promise<string | null> {
   return db.transaction(async (tx) => {
-    if (event.kind === 'ended') return (await tx.query<{ key: string }>(QUEUE_ENDED_SQL, [event.subscriptionId]))[0]?.key ?? null
+    if (event.kind === 'ended') return (await tx.query<{ key: string }>(QUEUE_ENDED_SQL, [event.subscriptionId, null]))[0]?.key ?? null
     if (event.kind === 'renewed') {
       const { invoice, number, amount, from, until } = event
       return (await tx.query<{ key: string }>(QUEUE_RENEWED_SQL, [event.subscriptionId, { invoice, number, amount, from, until }]))[0]?.key ?? null

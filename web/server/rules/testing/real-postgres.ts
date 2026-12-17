@@ -15,6 +15,8 @@ const PASSWORD = 'test-only'
 export interface RealPostgres {
   /** A new Worker client, with its own connections, as a separate request would have. */
   connect(): Db
+  /** Where a Worker client connects, for a program run beside the test (W110: the import tool). */
+  workerUrl: string
   /** The superuser, on one session, for what paddock_worker can't see (other sessions' locks). */
   admin: postgres.Sql
   stop(): Promise<void>
@@ -84,6 +86,7 @@ export async function startRealPostgres(): Promise<RealPostgres> {
 
   return {
     admin,
+    workerUrl: url('paddock_worker'),
     connect() {
       const db = createDb(createPostgresDriver(url('paddock_worker')))
       clients.push(db)

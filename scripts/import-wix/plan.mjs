@@ -1,0 +1,463 @@
+// Brief W110: what the import would write, worked out from the Wix files and from what the database holds now. Pure: it
+// reads and writes nothing, so the dry run and the real run can't differ, and every mapping is tested on its own.
+//
+// `notes` is the report's list of everything a person should look at. It names Wix ids only: never a name, an address, a
+// phone number or a gift card's code.
+import { codeKey, sha256 } from './files.mjs'
+
+/** Wix's monthly plans and packages, and ours (WQ345). `sessions` is how many a package was sold with. */
+export const PLANS = {
+  '4 Sessions (Monthly)': 'Foal - All-Access',
+  '8 Sessions (Monthly)': 'Yearling - All-Access',
+  'Unlimited Sessions (Monthly)': 'Champion - All-Access',
+}
+/** The 2 Session Package has no type of its own: a pass keeps its own count and expiry, so the 5-session type holds it. */
+export const PASSES = {
+  '2 Session Package': '5 Session - All-Access',
+  '5 Session Package': '5 Session - All-Access',
+  '10 Session Package': '10 Session - All-Access',
+}
+
+export const PAID_ON_WIX = 'Paid on Wix'
+export const PAID_WITH_WIX_MEMBERSHIP = 'Paid on Wix with a membership'
+export const FREE_ON_WIX = 'Nothing to pay on Wix'
+export const NOT_PAID_ON_WIX = 'Not paid on Wix'
+export const WIX_WAIVER = 'Wix'
+/** gift_cards.expiry_date can't be empty: a card Wix gave no expiry is kept good. */
+export const NO_EXPIRY = '2099-12-31'
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** Which of our services a Wix booking's title is, or why it is none. */
+export function serviceOf(title) {
+  const plain = title
+    .toLowerCase()
+    .replace(/[‘’ʼ]/g, "'")
+    .replace(/^[\s.]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (/\b90\b/.test(plain)) return { none: 'ninety_minutes' }
+  if (/^private session\b.*\b60\b/.test(plain)) return { service: 'private' }
+  if (/^(weekday|friday-sunday|weekend) contrast therapy\b.*\b60\b/.test(plain)) return { service: 'public' }
+  // Wix has the solstice misspelt ("Soltice").
+  if (/^(xmas day|christmas day|boxing day|new year'?s day|winter sols?tice|women'?s only|silent session)\b/.test(plain)) return { service: 'public' }
+  return { none: 'title_not_known' }
+}
+
+const addDays = (day, days) => {
+  const date = new Date(`${day}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+/** The same day `months` earlier, or that month's last day. */
+export const monthsBefore = (day, months) => {
+  const [y, m, d] = day.split('-').map(Number)
+  const first = new Date(Date.UTC(y, m - 1 - months, 1))
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  first.setUTCDate(Math.min(d, last))
+  return first.toISOString().slice(0, 10)
+}
+/** A moment as London's wall clock reads it, "2027-04-02T10:00:00.000Z": how sessions are stored. */
+export function londonDigits(moment) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+      .formatToParts(moment)
+      .map((part) => [part.type, part.value])
+  )
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.000Z`
+}
+/** Money text as pence, or null when it isn't an amount. */
+const penceOf = (text) => {
+  const plain = text.replace(/[£,\s]/g, '')
+  return /^\d+(\.\d{1,2})?$/.test(plain) ? Math.round(Number(plain) * 100) : null
+}
+const pounds = (pence) => (pence / 100).toFixed(2)
+const wholeNumber = (text) => (/^\d+$/.test(text) ? Number(text) : null)
+
+/** The key a customer is kept by: their address's hash, so the import's own table never holds an address. */
+export const customerKey = (email) => sha256(`wix-contact:${email}`)
+
+/**
+ * `files` from readFolder, `facts` from readFacts (write.mjs), both as they are now. `newId()` makes a row's id.
+ * Answers the rows to write and the report's numbers and notes.
+ */
+export function makePlan(files, facts, newId) {
+  const notes = []
+  const note = (kind, id, why, more = {}) => notes.push({ kind, id, why, ...more })
+  const imported = (kind, id) => facts.imported.get(`${kind}:${id}`) ?? null
+  const counts = {
+    contacts: files.contacts.length,
+    contactsWithNoEmail: 0,
+    customersNew: 0,
+    customersMatched: 0,
+    customersAlreadyImported: 0,
+    customersWithNoName: 0,
+    newsTicks: 0,
+    textTicks: 0,
+    memberships: {},
+    passes: {},
+    bookings: {},
+    giftCards: 0,
+    giftCardsValue: 0,
+    alreadyImported: { membership: 0, pass: 0, booking: 0, gift_card: 0 },
+  }
+  const tally = (into, key) => {
+    into[key] = (into[key] ?? 0) + 1
+  }
+
+  // --- 1. Customers: one per address, by its newest row
+
+  const contacts = new Map()
+  for (const row of files.contacts) {
+    if (row.email === '') {
+      counts.contactsWithNoEmail += 1
+      continue
+    }
+    contacts.set(row.email, [...(contacts.get(row.email) ?? []), row])
+  }
+  // Somebody with a plan, a booking or a gift card who isn't among the contacts is a customer all the same.
+  const needed = [...files.orders.map((row) => row.email), ...files.bookings.map((row) => row.email)].filter((email) => email !== '' && !contacts.has(email))
+  for (const email of new Set(needed)) {
+    contacts.set(email, [{ firstName: '', lastName: '', email, phone: '', created: '', news: '', texts: '' }])
+    note('customer', customerKey(email).slice(0, 12), 'not_a_contact')
+  }
+
+  const customers = []
+  const matched = []
+  /** Each address's customer, and whether this run makes them. */
+  const people = new Map()
+  for (const [email, rows] of contacts) {
+    const key = customerKey(email)
+    const before = imported('customer', key)
+    if (before) {
+      people.set(email, { id: before, made: false })
+      counts.customersAlreadyImported += 1
+      continue
+    }
+    const here = facts.customersByEmail.get(email)
+    if (here) {
+      people.set(email, { id: here.id, made: false })
+      matched.push({ key, id: here.id })
+      counts.customersMatched += 1
+      continue
+    }
+    // The newest first; rows made in the same minute, the later in the file first.
+    const newest = rows.map((row, i) => ({ row, i })).sort((a, b) => (a.row.created === b.row.created ? b.i - a.i : a.row.created < b.row.created ? 1 : -1)).map((one) => one.row)
+    // Their bookings' names and phones after the contacts', for somebody the contacts have none for.
+    const rowsOfTheirs = [...newest, ...files.bookings.filter((row) => row.email === email)]
+    const named = rowsOfTheirs.find((row) => row.firstName || row.lastName)
+    // Wix puts an apostrophe before a number that starts with +, so a spreadsheet reads it as text.
+    const phone = (rowsOfTheirs.find((row) => row.phone)?.phone ?? '').replace(/^'+/, '').trim()
+    const news = rows.some((row) => row.news === 'Subscribed') && !rows.some((row) => row.news === 'Unsubscribed')
+    const texts = rows.some((row) => row.texts === 'Subscribed') && !rows.some((row) => row.texts === 'Unsubscribed')
+    const id = newId()
+    customers.push({ key, id, email, first_name: named?.firstName || '', last_name: named?.lastName || '', phone: phone || null, news, texts })
+    people.set(email, { id, made: true })
+    counts.customersNew += 1
+    if (!named) counts.customersWithNoName += 1
+    if (news) counts.newsTicks += 1
+    if (texts) counts.textTicks += 1
+  }
+
+  // --- 2. Memberships
+
+  const memberships = []
+  const monthly = new Map()
+  for (const order of files.orders) {
+    if (PASSES[order.plan]) continue
+    if (!PLANS[order.plan]) {
+      note('membership', order.orderId, 'plan_not_known', { plan: order.plan })
+      continue
+    }
+    if (order.status !== 'ACTIVE') {
+      note('membership', order.orderId, order.status === 'PAUSED' ? 'paused' : 'status_not_known', { plan: order.plan, status: order.status })
+      continue
+    }
+    if (order.email === '') {
+      note('membership', order.orderId, 'no_email', { plan: order.plan })
+      continue
+    }
+    monthly.set(order.email, [...(monthly.get(order.email) ?? []), order])
+  }
+  for (const [email, orders] of monthly) {
+    // W110b: one membership each. The one imported before stays the one kept, whatever its payment says now; else a paid one
+    // before one that isn't, and the earliest of two alike.
+    const rank = (one) => (imported('membership', one.orderId) ? 0 : one.pay === 'PAID' ? 1 : 2)
+    const [order, ...others] = orders.sort((a, b) => rank(a) - rank(b) || (a.start === b.start ? (a.created < b.created ? -1 : 1) : a.start < b.start ? -1 : 1))
+    for (const other of others) note('membership', other.orderId, 'second_membership', { plan: other.plan, pay: other.pay, nextPayment: other.nextPayment, kept: order.orderId, 'kept pay': order.pay })
+    if (imported('membership', order.orderId)) {
+      counts.alreadyImported.membership += 1
+      continue
+    }
+    const person = people.get(email)
+    if (facts.liveMembers.has(person.id)) {
+      note('membership', order.orderId, 'has_a_membership_here', { plan: order.plan })
+      continue
+    }
+    const plan = facts.plansByName.get(PLANS[order.plan])
+    if (!plan) throw new Error(`The database has no plan called ${PLANS[order.plan]}.`)
+    const cancelling = order.autoRenewCanceled === '1'
+    const until = cancelling ? order.end : order.nextPayment
+    if (!DAY.test(order.start) || !DAY.test(until)) {
+      note('membership', order.orderId, 'date_missing', { plan: order.plan })
+      continue
+    }
+    const left = plan.is_unlimited ? 0 : wholeNumber(order.sessionsLeft)
+    if (left === null) {
+      note('membership', order.orderId, 'sessions_left_missing', { plan: order.plan })
+      continue
+    }
+    // A cancelled one is theirs to its Wix end date, that day too. Any other is paid for to the day before its next payment.
+    const lastDay = cancelling ? order.end : addDays(order.nextPayment, -1)
+    const renewal = addDays(lastDay, 1)
+    if (cancelling && lastDay < facts.today) {
+      note('membership', order.orderId, 'ended_already', { plan: order.plan, end: order.end })
+      continue
+    }
+    // The month it is in: never from after today (a date Wix moved on), nor from before the membership.
+    const monthStart = monthsBefore(renewal, 1)
+    const latest = [facts.today, lastDay].sort()[0]
+    const from = [order.start, monthStart < latest ? monthStart : latest].sort()[1]
+    const periodStart = from <= lastDay ? from : lastDay
+    const herd = order.start <= monthsBefore(facts.today, facts.herdWaitMonths)
+    memberships.push({
+      wix: order.orderId,
+      id: newId(),
+      period_id: newId(),
+      customer_id: person.id,
+      plan_id: plan.id,
+      start_date: order.start,
+      next_renewal_date: renewal,
+      cancel_effective_date: cancelling ? lastDay : null,
+      // A cancelling one's too, though it never gets there: counted from its start, the hourly job's month would run into
+      // the one written here, and the job would then stop for everybody.
+      credits_from: renewal,
+      is_herd: herd,
+      addon_credits_remaining: herd ? (plan.addons_included ?? 0) : 0,
+      period_start: periodStart,
+      period_end: lastDay,
+      credits_allocated: left,
+      is_unlimited: plan.is_unlimited,
+    })
+    tally(counts.memberships, plan.name)
+    if (cancelling) note('membership', order.orderId, 'cancelling', { plan: order.plan, end: order.end })
+    if (order.pay !== 'PAID') note('membership', order.orderId, 'payment_not_taken', { plan: order.plan, pay: order.pay, nextPayment: order.nextPayment })
+    if (!cancelling && renewal <= facts.today) note('membership', order.orderId, 'renewal_date_passed', { plan: order.plan, nextPayment: order.nextPayment })
+    if (!cancelling && Number(order.start.slice(8)) !== Number(order.nextPayment.slice(8))) note('membership', order.orderId, 'payment_day_moved', { start: order.start, nextPayment: order.nextPayment })
+    if (!plan.is_unlimited && left > (plan.sessions_included ?? 0)) note('membership', order.orderId, 'more_sessions_than_the_plan', { plan: order.plan, sessionsLeft: left })
+  }
+
+  // --- 3. Passes
+
+  const passes = []
+  for (const order of files.orders) {
+    const typeName = PASSES[order.plan]
+    if (!typeName) continue
+    if (imported('pass', order.orderId)) {
+      counts.alreadyImported.pass += 1
+      continue
+    }
+    const left = wholeNumber(order.sessionsLeft)
+    const why = order.status !== 'ACTIVE' ? 'status_not_known' : order.email === '' ? 'no_email' : !DAY.test(order.end) || !DAY.test(order.created) ? 'date_missing' : left === null ? 'sessions_left_missing' : null
+    if (why) {
+      note('pass', order.orderId, why, { plan: order.plan, status: order.status })
+      continue
+    }
+    const type = facts.passTypesByName.get(typeName)
+    if (!type) throw new Error(`The database has no session pass called ${typeName}.`)
+    passes.push({ wix: order.orderId, id: newId(), customer_id: people.get(order.email).id, pass_type_id: type.id, purchase_date: order.created, sessions_remaining: left, expiry_date: order.end })
+    tally(counts.passes, order.plan)
+    if (order.plan === '2 Session Package') note('pass', order.orderId, 'two_session_package', { type: typeName, sessionsLeft: left, expiry: order.end })
+    if (order.pay !== 'PAID') note('pass', order.orderId, 'payment_not_taken', { plan: order.plan, pay: order.pay })
+    if (left === 0) note('pass', order.orderId, 'no_sessions_left', { plan: order.plan })
+    if (order.end < facts.today) note('pass', order.orderId, 'expired', { plan: order.plan, expiry: order.end })
+  }
+
+  // --- 4. Bookings
+
+  const sessions = []
+  const bookings = []
+  const taken = new Map(facts.sessions.map((session) => [session.id, session.total_booked]))
+  const sessionAt = new Map(facts.sessions.map((session) => [`${session.service_type_id} ${session.start_time}`, session]))
+  /** Every live booking from now on, ours and this run's: who, and when. */
+  const live = [...facts.liveBookings]
+  const seen = new Set()
+  for (const row of [...files.bookings].sort((a, b) => (a.startUTC === b.startUTC ? (a.key < b.key ? -1 : 1) : a.startUTC < b.startUTC ? -1 : 1))) {
+    if (!/^[0-9a-z]{8}$/.test(row.key)) throw new Error('A booking has no id of eight characters or more.')
+    if (seen.has(row.key)) throw new Error(`Two bookings share the id ${row.key}.`)
+    seen.add(row.key)
+    const about = { title: row.title, start: row.startUTC, pay: row.pay, payOption: row.payOption }
+    if (row.status !== 'CONFIRMED') {
+      note('booking', row.key, row.status === 'CREATED' ? 'unfinished_checkout' : 'status_not_known', { ...about, status: row.status })
+      continue
+    }
+    const moment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(row.startUTC) ? new Date(`${row.startUTC.replace(/(Z|\+00:00)$/, '')}Z`) : null
+    if (!moment || Number.isNaN(moment.getTime())) {
+      note('booking', row.key, 'date_missing', about)
+      continue
+    }
+    if (imported('booking', row.key)) {
+      counts.alreadyImported.booking += 1
+      continue
+    }
+    if (moment.getTime() <= facts.now) {
+      note('booking', row.key, 'started_already', about)
+      continue
+    }
+    const mapped = serviceOf(row.title)
+    if (mapped.none) {
+      note('booking', row.key, mapped.none, about)
+      continue
+    }
+    if (row.email === '') {
+      note('booking', row.key, 'no_email', about)
+      continue
+    }
+    const paid = paymentOf(row)
+    if (paid.none) {
+      note('booking', row.key, paid.none, about)
+      continue
+    }
+    const service = facts.services[mapped.service]
+    const blank = row.people === ''
+    const people_ = blank ? 1 : wholeNumber(row.people)
+    if (!people_) {
+      note('booking', row.key, 'party_size_not_known', about)
+      continue
+    }
+    const start = londonDigits(moment)
+    const at = `${service.id} ${start}`
+    let session = sessionAt.get(at)
+    if (!session) {
+      const end = new Date(new Date(start).getTime() + service.duration * 60_000).toISOString()
+      session = { id: newId(), service_type_id: service.id, start_time: start, end_time: end, capacity: service.capacity, total_booked: 0, status: 'open', band_id: facts.bandAt(start), type: mapped.service, made: true }
+      sessions.push(session)
+      sessionAt.set(at, session)
+      taken.set(session.id, 0)
+      // The club's own sessions it runs into: the database lets nobody book those while a booking stands on this one.
+      const across = facts.sessions.filter((one) => one.status === 'open' && one.start_time !== start && one.start_time < end && one.end_time > start)
+      const runsInto = [...new Set(across.map((one) => one.start_time.slice(11, 16)))].sort().join(' and ')
+      note('session', row.key, 'one_off_session_made', { service: service.name, start: start.slice(0, 16), ...(runsInto ? { 'runs into our sessions at': runsInto } : {}), ...(facts.closedDates.has(start.slice(0, 10)) ? { 'the club is closed that day': true } : {}) })
+    }
+    if (session.status === 'blocked') note('booking', row.key, 'session_is_blocked', about)
+    const person = people.get(row.email)
+    const already = taken.get(session.id) ?? 0
+    const over = mapped.service === 'private' ? already > 0 || people_ > session.capacity : already + people_ > session.capacity
+    if (over) note('booking', row.key, 'over_capacity', { ...about, capacity: session.capacity, booked: already, people: people_ })
+    taken.set(session.id, mapped.service === 'private' ? Math.max(already, session.capacity) : already + people_)
+    const day = start.slice(0, 10)
+    if (live.some((one) => one.customer_id === person.id && one.start_time.slice(0, 10) === day)) note('booking', row.key, 'second_booking_that_day', about)
+    const overlaps = live.some((one) => one.session_id !== session.id && one.start_time < session.end_time && one.end_time > session.start_time)
+    if (overlaps) note('booking', row.key, 'overlaps_another_booking', about)
+
+    const price = mapped.service === 'public' ? facts.bandPrice(session.band_id) : facts.privatePrice(session.band_id, people_)
+    const wixPence = row.amount === '' ? null : penceOf(row.amount)
+    const owing = paid.status === 'payment_needed'
+    // What is owed: Wix's own figure, else our price for them all today. It sits on the booker's place, which is the one
+    // Take payment charges (bookings/settle.ts).
+    const owed = owing ? (wixPence ?? (price === null ? null : mapped.service === 'public' ? price * people_ : price)) : 0
+    if (owing && owed === null) {
+      note('booking', row.key, 'no_price', about)
+      continue
+    }
+    const paidPence = paid.note === PAID_ON_WIX && wixPence !== null ? wixPence : 0
+    if (paid.note === PAID_ON_WIX && wixPence === null) note('booking', row.key, 'paid_amount_not_known', about)
+    if (owing) note('booking', row.key, 'owes_at_the_desk', { ...about, owed: pounds(owed), from: wixPence === null ? 'our price' : 'Wix' })
+    if (paid.note === FREE_ON_WIX) note('booking', row.key, 'nothing_to_pay', about)
+    if (blank) note('booking', row.key, mapped.service === 'private' ? 'group_size_to_confirm' : 'party_size_blank', about)
+
+    // Each place's share, so removing a guest gives back theirs: the odd pennies on the first places.
+    const share = (i) => Math.floor(paidPence / people_) + (i < paidPence % people_ ? 1 : 0)
+    bookings.push({
+      wix: row.key,
+      id: newId(),
+      session_id: session.id,
+      customer_id: person.id,
+      type: mapped.service,
+      party_size: people_,
+      status: paid.status,
+      price_paid: pounds(paidPence),
+      paid_elsewhere: paid.note,
+      start_time: session.start_time,
+      end_time: session.end_time,
+      band_id: session.band_id,
+      wix_overlap: overlaps,
+      signed_at: /^\d{4}-\d{2}-\d{2}/.test(row.created) ? row.created : null,
+      seats: Array.from({ length: people_ }, (_, i) => ({
+        no: i + 1,
+        guest_type: i === 0 ? 'account_holder' : 'additional_guest',
+        // The booker's own name is put in by the database, from their customer row.
+        guest_name: i === 0 ? null : `Guest ${i}`,
+        unit_price: owing ? pounds(i === 0 ? owed : 0) : mapped.service === 'private' ? null : pounds(share(i)),
+      })),
+    })
+    live.push({ customer_id: person.id, session_id: session.id, start_time: session.start_time, end_time: session.end_time })
+    tally(counts.bookings, service.name)
+  }
+
+  // --- 5. Gift cards
+
+  const giftCards = []
+  const codes = new Set()
+  for (const card of files.giftCards) {
+    const label = card.id || `row ${card.row}`
+    const balance = penceOf(card.balance)
+    if (balance === null) {
+      note('gift_card', label, 'balance_missing')
+      continue
+    }
+    if (card.code === '') {
+      note('gift_card', label, 'code_to_come', { balance: pounds(balance), expiry: card.expires || 'none' })
+      counts.giftCards += 1
+      counts.giftCardsValue += balance
+      continue
+    }
+    const key = codeKey(card.code)
+    const wix = sha256(`wix-gift-card:${key}`)
+    if (codes.has(key)) throw new Error(`Two gift cards have the same code (${label}).`)
+    codes.add(key)
+    if (imported('gift_card', wix)) {
+      counts.alreadyImported.gift_card += 1
+      continue
+    }
+    if (facts.codesHere.has(key)) {
+      note('gift_card', label, 'code_is_ours_already')
+      continue
+    }
+    const expires = card.expires === '' ? null : card.expires.slice(0, 10)
+    if (expires !== null && !DAY.test(expires)) {
+      note('gift_card', label, 'date_missing')
+      continue
+    }
+    if (expires === null) note('gift_card', label, 'no_expiry', { expiry: NO_EXPIRY })
+    else if (expires < facts.today) note('gift_card', label, 'expired', { expiry: expires })
+    const buyer = card.buyerEmail ? (people.get(card.buyerEmail) ?? facts.customersByEmail.get(card.buyerEmail) ?? null) : null
+    giftCards.push({
+      wix,
+      id: newId(),
+      code: card.code.trim().toUpperCase(),
+      original_value: pounds(penceOf(card.initial) ?? balance),
+      remaining_balance: pounds(balance),
+      purchaser_id: buyer?.id ?? null,
+      recipient_name: card.recipientName || null,
+      recipient_email: card.recipientEmail || (buyer ? null : card.buyerEmail || null),
+      issue_date: DAY.test(card.created.slice(0, 10)) ? card.created.slice(0, 10) : facts.today,
+      expiry_date: expires ?? NO_EXPIRY,
+    })
+    counts.giftCards += 1
+    counts.giftCardsValue += balance
+  }
+  counts.giftCardsValue = pounds(counts.giftCardsValue)
+
+  return { customers, matched, memberships, passes, sessions, bookings, giftCards, notes, counts }
+}
+
+/** How a Wix booking was paid for, as it stands here. */
+export function paymentOf(row) {
+  if (row.pay === 'PAID') {
+    if (row.payOption === 'MEMBERSHIP') return { status: 'confirmed', note: PAID_WITH_WIX_MEMBERSHIP }
+    if (row.payOption === 'ONLINE' || row.payOption === 'OFFLINE') return { status: 'confirmed', note: PAID_ON_WIX }
+  }
+  if (row.pay === 'NOT_PAID' && (row.payOption === 'OFFLINE' || row.payOption === 'MEMBERSHIP_OFFLINE')) return { status: 'payment_needed', note: NOT_PAID_ON_WIX }
+  if (row.pay === 'EXEMPT') return { status: 'confirmed', note: FREE_ON_WIX }
+  return { none: 'payment_not_known' }
+}

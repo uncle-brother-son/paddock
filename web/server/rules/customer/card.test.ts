@@ -1123,7 +1123,9 @@ describe("W92i2 (the batch 3 review's S2): the card presses are counted in the c
 
 describe('the words (drafts for Wayne)', () => {
   it('are these', () => {
-    expect(WORDS).toEqual({
+    const { membershipDeclined, ...WORDS_SAID } = WORDS
+    expect(membershipDeclined('59.00')).toBe('Your bank declined your membership payment of £59, so it hasn’t been taken. Please try a different card.')
+    expect(WORDS_SAID).toEqual({
       switchedOff: 'Sorry, we can’t make this change online right now. Please try again later.',
       tooManyTries: 'Too many tries. Please wait a minute and try again.',
       notFound: 'We couldn’t find that card. Nothing has changed. Please try again.',

@@ -40,6 +40,8 @@ type CardPopupProps = {
   recurring: RecurringRequest | null | undefined
   /** The popup's presses (lib/account/writes.ts): the card's two and, W92i, the failed renewal's quote and payment; a story gives its own. */
   calls: CardCalls
+  /** W110: what saving a card takes at once (a membership from Wix whose payment day came with no card); none, it only saves one. */
+  takes?: string | undefined
   /** Stripe, as the checkout loads it (lib/checkout/stripe.ts); a story gives a fake. */
   seam?: PaymentSeam | undefined
   /** The login's token; a story gives its own. */
@@ -150,7 +152,7 @@ type CardPopupProps = {
  *  - nothing to pay from here (the quote gives no amount, is refused, or can't be read): the popup is W92h's own, only
  *    saving a card, with the Worker's words for why when it gave some.
  */
-export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STRIPE_SEAM, token = loginToken, onClose, onSaved, onPaid, onStale }: CardPopupProps) {
+export function CardPopup({ open, mode, pay = null, takes, recurring, calls, seam = STRIPE_SEAM, token = loginToken, onClose, onSaved, onPaid, onStale }: CardPopupProps) {
   const titleId = useId()
   const popup = useRef<HTMLDivElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -161,12 +163,12 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
    * as (a card saved from Add card makes the page's popup Update card as this one slides away; W92i: a renewal paid is
    * no longer one to pay), so what it is for never changes under an opening.
    */
-  const [turn, setTurn] = useState<({ count: number } & CardPopupTurn) | null>(open ? { count: 1, mode, pay } : null)
+  const [turn, setTurn] = useState<({ count: number } & CardPopupTurn) | null>(open ? { count: 1, mode, pay, ...(takes ? { takes } : {}) } : null)
   // Opened again, it starts afresh (state adjusted as the popup is drawn: React's way for a change of what it is given).
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setTurn((last) => ({ count: (last?.count ?? 0) + 1, mode, pay }))
+    if (open) setTurn((last) => ({ count: (last?.count ?? 0) + 1, mode, pay, ...(takes ? { takes } : {}) }))
   }
   /**
    * The last opening that has slid shut: what it held is gone. W93a item 0: kept apart from `turn`, which is set only
@@ -229,6 +231,7 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
                 mode={held.mode}
                 // Only with somewhere to say it was paid (the props give the two together).
                 pay={onPaid ? held.pay : null}
+                takes={held.takes}
                 recurring={recurring}
                 calls={calls}
                 seam={seam}
@@ -251,7 +254,7 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
   )
 }
 
-type CardPopupBodyProps = Pick<CardPopupProps, 'open' | 'mode' | 'recurring' | 'calls' | 'onClose' | 'onSaved' | 'onStale'> & {
+type CardPopupBodyProps = Pick<CardPopupProps, 'open' | 'mode' | 'takes' | 'recurring' | 'calls' | 'onClose' | 'onSaved' | 'onStale'> & {
   /** W92i: the membership whose failed renewal this opening offers to pay; null, it only saves a card. */
   pay: CardPopupTurn['pay']
   onPaid: ((paid: CustomerPaymentRetryOutput) => void) | undefined
@@ -269,7 +272,7 @@ type CardPopupBodyProps = Pick<CardPopupProps, 'open' | 'mode' | 'recurring' | '
 type Paying = { membershipId: string; amount: string }
 
 /** One opening of the popup: everything under its header. Made afresh each time the popup opens. */
-function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working, onWorking, popup, closeButton, onClose, onGone, onSaved, onPaid, onStale }: CardPopupBodyProps) {
+function CardPopupBody({ open, mode, pay, takes, recurring, calls, seam, token, working, onWorking, popup, closeButton, onClose, onGone, onSaved, onPaid, onStale }: CardPopupBodyProps) {
   const words = cardPopupWords(mode)
   const account = useAccount()
   const press = useAccountPress(token)
@@ -330,7 +333,8 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
   /** W92i: the saved card, when it is how this press pays ("Pay £45": no card is given to Stripe). */
   const savedCard: PayCard | null = payWith === 'saved_card' ? (payable?.savedCard ?? null) : null
   /** W92i: the popup's words while there is something to pay: the button, the line above it, the line over a wallet's own button. */
-  const payWords = payable ? cardPayWords(payable.amount, savedCard) : null
+  // W110: and while saving the card itself takes a payment.
+  const payWords = payable ? cardPayWords(payable.amount, savedCard) : takes ? cardPayWords(takes, null) : null
   const walletKind: WalletKind | null = payWith === 'apple_pay' || payWith === 'google_pay' ? payWith : null
   const payWithRef = useRef(payWith)
   useEffect(() => {

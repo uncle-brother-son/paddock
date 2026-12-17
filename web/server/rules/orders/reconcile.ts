@@ -162,6 +162,7 @@ import {
   type ProductCheckDue,
 } from '@/server/rules/catalog/plan-stripe'
 import { endMembershipWithoutSubscription, membershipsToEnd } from '@/server/rules/memberships/no-subscription'
+import { endUnpaid, firstPaymentsDue, missRenewal, settleFirstPayment, unpaidWaiting, type FirstPaymentDue } from '@/server/rules/memberships/waiting-for-card'
 import { checkStillLive, MAX_STILL_LIVE_READS_PER_RUN, MEMBERSHIP_STILL_LIVE, stillLiveDue, stillLiveKey, type StillLiveDue } from '@/server/rules/memberships/still-live'
 import { checkFrequency, frequencyKey, frequencyReadsDue, MEMBERSHIP_FREQUENCY_MISMATCH, recordFrequencyReads, type FrequencyDue } from '@/server/rules/memberships/frequency-check'
 import {
@@ -1873,6 +1874,30 @@ async function endWithoutSubscription(run: Run, membershipId: string): Promise<R
   }
 }
 
+// --- A membership from Wix waiting for a card (W110)
+
+/** One whose card is with Stripe: its record taken to its end (memberships/waiting-for-card.ts). */
+async function setUpFirstPayment(run: Run, due: FirstPaymentDue): Promise<ReconcileItem> {
+  const by = { actor: run.options.actor, requestId: run.options.requestId }
+  const first = await settleFirstPayment(run.db, run.stripe, due, { ...by, timing: run.timing })
+  const on = `membership ${due.id} from Wix`
+  if (first.kind === 'none') return { kind: 'step', id: due.id, outcome: 'settled_elsewhere', detail: 'closed' }
+  if (first.kind === 'made') {
+    if (first.steps) await sendCardSteps(run.db, run.stripe, first.steps, { ...by, timing: run.timing })
+    return { kind: 'step', id: due.id, outcome: 'finalised', detail: `${on}: its card is set up${first.charge === 'now' ? ' and the payment that was due was taken' : ''}` }
+  }
+  if (first.kind === 'declined') return { kind: 'step', id: due.id, outcome: 'undone', detail: `${on}: the bank declined its payment: ${first.message}` }
+  return left('step', due.id, first.kind === 'refused' ? 'step_refused' : 'stripe_unclear', `${on}: its card isn't set up yet: ${first.message}`)
+}
+
+/** One with no card by its renewal (`missed`), or three days after it. No Stripe call. */
+async function noCardYet(run: Run, membershipId: string, missed: boolean): Promise<ReconcileItem> {
+  const written = await (missed ? missRenewal : endUnpaid)(run.db, membershipId, { actor: run.options.actor, requestId: run.options.requestId })
+  if (!written.done) return { kind: 'step', id: membershipId, outcome: 'settled_elsewhere', detail: 'closed' }
+  const bookings = written.bookingsFlagged > 0 ? `, ${written.bookingsFlagged} credit booking${written.bookingsFlagged === 1 ? '' : 's'} now payment needed` : ''
+  return { kind: 'step', id: membershipId, outcome: 'finalised', detail: `membership ${membershipId} from Wix had no card for its payment on ${written.renewal}: ${missed ? 'marked past due' : 'ended'}${bookings}` }
+}
+
 // --- A membership past its last day whose subscription is still live in Stripe (W47r-e)
 
 /**
@@ -2140,6 +2165,9 @@ export async function reconcile(db: Db, stripeClient: StripeClient, options: Rec
   const checks = checksWaiting.slice(0, MAX_STEP_CHECKS_PER_RUN)
   // W46: memberships with no subscription whose last day has passed (memberships/no-subscription.ts). No Stripe call.
   const endings = await membershipsToEnd(db)
+  // W110: memberships from Wix: cards still with Stripe (the press's window past), renewals with no card, and those three days on.
+  const firstPayments = await firstPaymentsDue(db, window)
+  const noCard = await unpaidWaiting(db)
   // W47r-e: memberships past their last day that have not ended here, each read in Stripe (still-live.ts): at most
   // MAX_STILL_LIVE_READS_PER_RUN a run, by when they were last read, as the checks. A read each, never a send.
   const liveWaiting = byLastTried(await stillLiveDue(db), stillLiveKey, tried.live)
@@ -2253,6 +2281,9 @@ export async function reconcile(db: Db, stripeClient: StripeClient, options: Rec
     ...refundCancels.map((due) => ({ kind: 'order' as const, id: due.orderId, go: () => retryRefundCancel(run, due) })),
     // W46: memberships with no subscription past their last day: a database change each, before anything that reads Stripe.
     ...endings.map((membershipId) => ({ kind: 'step' as const, id: membershipId, go: () => endWithoutSubscription(run, membershipId) })),
+    ...noCard.missed.map((id) => ({ kind: 'step' as const, id, go: () => noCardYet(run, id, true) })),
+    ...noCard.lapsed.map((id) => ({ kind: 'step' as const, id, go: () => noCardYet(run, id, false) })),
+    ...firstPayments.map((due) => ({ kind: 'step' as const, id: due.id, go: () => setUpFirstPayment(run, due) })),
     // W36: memberships' Stripe steps left to do. After everything that is waiting on money, as the left cancels: a
     // step Stripe keeps giving no answer on can't keep a run from anything else.
     // W40c: closed steps' checks, before the run's own steps: a read each, and a wish left again here is inside its

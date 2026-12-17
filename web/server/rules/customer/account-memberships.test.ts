@@ -553,6 +553,7 @@ describe('W92c: GET memberships', () => {
       'card',
       'paymentFailed',
       'offers',
+      'waitingForCard',
     ])
     replayStripe.current = failedRenewal().stripe
     const text = JSON.stringify(data(await membershipsOf(SAM)))
@@ -591,6 +592,8 @@ describe('W92c: WQ194, the next try at a failed payment, read from Stripe (reads
   it("Stripe's next try, as a London day (winter and summer), and what is still to pay on its invoice", async () => {
     let failed = failedOf(await samsWith(() => failedRenewal(Date.UTC(2026, 10, 13, 23, 30) / 1000).stripe))
     expect(failed?.paymentFailed).toMatchObject({ amount: '40.00', nextTry: { kind: 'on', day: '2026-11-13' } })
+    // W110b: the words for a member from Wix with no card here are never this one's.
+    expect(failed?.paymentFailed).not.toHaveProperty('noCardYet')
     // 23:30 UTC on 12 October is 00:30 on the 13th in London (summer time).
     failed = failedOf(await samsWith(() => failedRenewal(Date.UTC(2026, 9, 12, 23, 30) / 1000).stripe))
     expect(failed?.paymentFailed?.nextTry).toEqual({ kind: 'on', day: '2026-10-13' })

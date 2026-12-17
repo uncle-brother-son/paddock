@@ -101,6 +101,7 @@ import { openSteps } from './left'
 import { listPaidAfterEnd, readRefunds } from './paid-after-end'
 import { londonDateOfSeconds, NOTHING_TAKEN, paymentStillGoingReason } from './payment-date'
 import { formatIsoDate } from './payment-date-status'
+import { WAITING_SQL } from './waiting-sql'
 import { PAYMENT_RETRY_ACTION, PAYMENT_RETRY_CLOSING_SQL, PAYMENT_RETRY_CLOSING_STATES, PAYMENT_RETRY_ENTITY, type PaymentRetryClosingState } from './retry-record'
 
 // The record's names live in retry-record.ts (W47r-a), which imports nothing; they are exported from here as before.
@@ -152,6 +153,8 @@ interface Facts {
   saved_card_brand: string | null
   bookings_waiting: number | string
   date_change_pending: boolean
+  /** W110: from Wix, with no card here yet. */
+  waiting_for_card: boolean
 }
 
 /** The row, its customer's card, how many of its credit bookings are waiting for payment, and whether a date change is pending. `$1`: the membership. */
@@ -164,7 +167,8 @@ SELECT cm.id, cm.customer_id, cm.subscription_status, cm.stripe_subscription_id,
        c.stripe_customer_id, c.saved_payment_method_id, c.saved_card_last4, c.saved_card_brand,
        (SELECT count(*)::int FROM bookings b
         WHERE b.redeemed_membership_id = cm.id AND b.redemption_source = 'membership_credit' AND b.status = 'payment_needed') AS bookings_waiting,
-       EXISTS (SELECT 1 FROM membership_payment_date_changes p WHERE p.membership_id = cm.id AND p.status = 'pending') AS date_change_pending
+       EXISTS (SELECT 1 FROM membership_payment_date_changes p WHERE p.membership_id = cm.id AND p.status = 'pending') AS date_change_pending,
+       ${WAITING_SQL('cm')} AS waiting_for_card
 FROM customer_memberships cm
 JOIN membership_plans mp ON mp.id = cm.plan_id
 JOIN customers c ON c.id = cm.customer_id
@@ -198,7 +202,7 @@ type Ready = Facts & { stripe_subscription_id: string; stripe_customer_id: strin
 function rowRefusal(row: Facts): Refusal | null {
   if (row.subscription_status !== 'past_due') return no('CONFLICT', 'not_past_due', PAYMENT_RETRY_REFUSALS.notPastDue)
   if (row.last_day && row.last_day_passed === true) return no('CONFLICT', 'last_day_passed', PAYMENT_RETRY_REFUSALS.lastDayPassed(formatIsoDate(row.last_day)))
-  if (!row.stripe_subscription_id) return no('CONFLICT', 'no_subscription', PAYMENT_RETRY_REFUSALS.noSubscription)
+  if (!row.stripe_subscription_id) return no('CONFLICT', 'no_subscription', row.waiting_for_card ? PAYMENT_RETRY_REFUSALS.waitingForCard : PAYMENT_RETRY_REFUSALS.noSubscription)
   if (!row.stripe_customer_id || !row.saved_payment_method_id) return no('CONFLICT', 'no_saved_card', PAYMENT_RETRY_REFUSALS.noSavedCard)
   return null
 }

@@ -70,6 +70,7 @@ import type { StepBy } from '@/server/rules/memberships/left'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, type StripeTiming } from '@/server/stripe/deadline'
 import { notReusableMessage, resolveSavedCard, SavedCardError, type CardSource, type ResolvedCard } from '@/server/stripe/saved-card'
+import { leaveFirstPayments, sendFirstPayment } from '@/server/rules/memberships/waiting-for-card'
 import { leaveCardSteps, liveMemberships, lockCustomerForCardSteps, lockMemberships, sendCardSteps, type CardStepsLeft } from './card-steps'
 import { SAVED_CARD_WORDS } from './failure-messages'
 
@@ -102,6 +103,8 @@ export interface ReplaceCardOptions {
 interface Saved {
   row: SaveCustomerCardOutput
   left: CardStepsLeft
+  /** W110: the customer's memberships from Wix that were waiting for a card, each with its first payment to set up. */
+  waiting: string[]
 }
 
 /** Read in its own statement, after the locks: a statement that waited for a lock still sees the rows as they were when it started. */
@@ -144,7 +147,8 @@ async function saveAndLeave(tx: Tx, customerId: string, card: ResolvedCard, sour
     details: { paymentMethodId: card.paymentMethodId, last4: card.last4, brand: card.brand, ...source, replaced: before.saved_payment_method_id, subscriptions: live.map((membership) => membership.stripe_subscription_id) },
   })
   const steps = await leaveCardSteps(tx, live, card.paymentMethodId, by)
-  return { row, left: { customerId: row.id, stripeCustomerId: before.stripe_customer_id, paymentMethodId: card.paymentMethodId, steps } }
+  const waiting = await leaveFirstPayments(tx, customerId, by)
+  return { row, left: { customerId: row.id, stripeCustomerId: before.stripe_customer_id, paymentMethodId: card.paymentMethodId, steps }, waiting }
 }
 
 const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
@@ -201,5 +205,19 @@ export async function replaceCustomerCard(db: Db, stripe: StripeClient, input: S
   const saved = await inK1(db, options, (tx) => saveAndLeave(tx, customerId, card, source, by))
 
   const sent = await sendCardSteps(db, stripe, saved.left, { ...by, timing: options.timing })
-  return { ...saved.row, membershipsMoved: sent.moved, membershipsToMove: sent.toMove }
+  const answer: SavedCardRouteOutput = { ...saved.row, membershipsMoved: sent.moved, membershipsToMove: sent.toMove }
+  // W110: after the cards, each membership from Wix that was waiting for one (memberships/waiting-for-card.ts). The card is
+  // saved whatever the bank says. One with no clear answer, or that fails here, is reconcile's, as a card step is.
+  for (const membershipId of saved.waiting) {
+    const first = await sendFirstPayment(db, stripe, membershipId, { ...by, timing: options.timing }).catch((err: unknown) => {
+      console.error(`The first payment of membership ${membershipId} wasn't finished:`, err)
+      return { kind: 'unclear' as const, message: '' }
+    })
+    if (first.kind === 'made') {
+      answer.membershipsMoved += 1
+      if (first.steps) await sendCardSteps(db, stripe, first.steps, { ...by, timing: options.timing })
+    } else if (first.kind === 'unclear') answer.membershipsToMove += 1
+    else if (first.kind !== 'none') answer.membershipNotSetUp = { outcome: first.kind, amount: first.amount, message: SAVED_CARD_WORDS.notSetUp[first.kind](first.amount, first.message) }
+  }
+  return answer
 }

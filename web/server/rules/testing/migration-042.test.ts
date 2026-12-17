@@ -5,6 +5,7 @@ import type { Db } from '@/server/db'
 import { ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL, CLAIM_ADDON_CREDITS_SQL } from '@/server/rules/credits/addon-credits'
 import { fixtures, insert } from './database'
 import { allocationIn as functionIn, MIGRATION_042 as MIGRATION } from './migration-042'
+import { AFTER_055, DOWN_055 } from './migration-055'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W92c2 (WQ201, 4 Dec 2026): migration 042 tops a membership's add-on credits up at each credit period after its
@@ -156,6 +157,9 @@ describe('migration 042 (brief W92c2, WQ201): add-on credits are given each cred
   beforeAll(async () => {
     pg = await startRealPostgres()
     db = pg.connect()
+    // W110: 055 changes this function again, and the saved schema carries it. Taken out first, by its own Down, so this
+    // file holds 042 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_055))
     // How the saved schema was given 042 (as W90d4 did for 041): with W92C2_CATALOG_OUT set, the file is applied to this
     // throwaway Postgres if the saved schema doesn't have it, and the catalogue is written to that path for
     // `npm run schema:test -- --from <path>`. Never run against live.
@@ -227,11 +231,11 @@ describe('migration 042 (brief W92c2, WQ201): add-on credits are given each cred
     ])
   })
 
-  it('the saved schema carries 042 (both files hold its function word for word); with its Down run the catalogue differs only in its objects; applied again it is the saved schema, to the last character; the grants are as they were', async () => {
+  it('the saved schema carries 042 (W110: both files hold its function as 055 leaves it, word for word); with its Down run the catalogue differs only in its objects; applied again it is the saved schema, to the last character; the grants are as they were', async () => {
     const savedJson = JSON.parse(readFileSync(path.join(__dirname, 'live-catalog.json'), 'utf8')) as Catalog | Array<{ catalog: Catalog }>
     const savedFile = Array.isArray(savedJson) ? (savedJson[0]?.catalog as Catalog) : savedJson
-    expect(`${savedFile.functions.find((fn) => fn.name === FUNCTION)?.definition.trim()}\n`).toBe(AFTER_042)
-    expect(readFileSync(path.join(__dirname, 'live-schema.sql'), 'utf8')).toContain(`${AFTER_042.trim()};`)
+    expect(`${savedFile.functions.find((fn) => fn.name === FUNCTION)?.definition.trim()}\n`).toBe(AFTER_055)
+    expect(readFileSync(path.join(__dirname, 'live-schema.sql'), 'utf8')).toContain(`${AFTER_055.trim()};`)
 
     const grants = async () => (await pg.admin.unsafe<{ acl: string | null }[]>(`SELECT proacl::text AS acl FROM pg_proc WHERE oid = 'public.${FUNCTION}()'::regprocedure`))[0]?.acl
     const saved = await catalog()

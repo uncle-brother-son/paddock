@@ -884,6 +884,16 @@ describe("W89c2: the W89c review's fixes", () => {
     await giftCard('PWC-W89C1950', '19.50')
   })
 
+  it('W110: a card from Wix, its code typed another way, pays for the order it is quoted on', async () => {
+    await giftCard('WXRH-3B8V-LN6C-5HJE', '50.00')
+    const body = { bookings: [booking(day(4), 1, { guests: [you('Wyn Wixcard')] })], codes: ['wxrh 3b8v ln6c 5hje'], contact: { email: 'wyn.wixcard@example.test' } }
+    const shown = await quote(body, null)
+    expect([shown.checkout?.toPay, shown.checkout?.cardNeeded]).toEqual(['0.00', false])
+    const answer = await placed(body, null)
+    expect([answer.status, answer.payment]).toEqual(['paid', null])
+    expect(await balanceOf('WXRH-3B8V-LN6C-5HJE')).toBe('30.00')
+  })
+
   describe('S1: the card is never asked for 1p to 29p (R3)', () => {
     it("Stripe's 30p minimum, as the fake now holds it: a 15p intent is refused amount_too_small", async () => {
       await expect(stripe.paymentIntents.create({ amount: 15, currency: 'gbp', payment_method_types: ['card'] })).rejects.toMatchObject({ code: 'amount_too_small' })

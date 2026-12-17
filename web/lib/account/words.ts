@@ -396,6 +396,15 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   updateToKeep: 'Update your card to keep your membership.',
   /** WQ230 (W92i3): in its place when no card is saved (there is none to update; the button beside it reads "Add card"). Not drawn. */
   addToKeep: 'Add a card to keep your membership.',
+  /** W110, not drawn (draft for Wayne): a membership from Wix with no card here yet. "£59 a month", "30 December 2026". */
+  waitingForCard: (amount: string | null, day: string): string => `Add a card before ${day} to keep your membership.${amount ? ` We’ll take ${amount} from it that day, and nothing before.` : ''}`,
+  /**
+   * W110b, not drawn (placeholders: the lead gives the final words): its payment day has come with no card, and no payment was
+   * ever tried here. The last day a card keeps it ("22 December 2026"), or none while its three days haven’t started.
+   */
+  stillNeedCard: (by: string | null): string => `We still need a card for your membership. Add one ${by ? `by ${by} ` : ''}to keep it.`,
+  /** W110, not drawn: the card was added, and the payment provider hasn’t answered yet. */
+  settingUpCard: 'We’re setting up your card with our payment provider. There’s nothing more you need to do.',
   /** "1 booking needs paying by 10:00 - Monday 14 November." (W92e2: the moment, as the Dashboard's items give it.) */
   bookingsToPay: (count: number, when: string | null): string => `${count === 1 ? '1 booking needs' : `${count} bookings need`} paying${when ? ` by ${when}` : ''}.`,
 
@@ -431,6 +440,8 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
 
   // --- The summary's rows.
   nextPayment: 'Next payment',
+  /** W110b, not drawn: in its place once the day has come with no card (a membership from Wix). */
+  paymentDue: 'Payment due',
   /** "£45 on 12 November 2026". */
   paymentOn: (amount: string, day: string): string => `${amount} on ${day}`,
   minimumTerm: 'Minimum term',

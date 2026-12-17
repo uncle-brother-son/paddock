@@ -91,6 +91,7 @@ import { ReminderEmail, REMINDER_EMAIL_WORDS, type ReminderEmailProps } from '@/
 import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from '@/lib/email/waiver-emails'
 import { pounds } from '@/lib/shop/money'
 import { CLUB_COMPOSERS } from './compose-club'
+import { wixCardReminder, wixMembership, wixPass } from './compose-wix'
 import { DUE_COMPOSERS } from './compose-due'
 import type { CancelledFacts } from './cancel-emails'
 import type { MovedFacts } from './change-emails'
@@ -2161,6 +2162,12 @@ async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Pr
     case 'staff_alert':
     case 'staff_new_booking':
       return CLUB_COMPOSERS[row.kind](db, row, config)
+    case 'wix_membership':
+      return wixMembership(db, row, config)
+    case 'wix_card_reminder':
+      return wixCardReminder(db, row, config)
+    case 'wix_pass':
+      return wixPass(db, row, config)
     default:
       return DUE_COMPOSERS[row.kind](db, row, config)
   }

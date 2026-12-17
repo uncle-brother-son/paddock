@@ -50,6 +50,8 @@
 //    (due-emails.ts) and the club's own (club-emails.ts: the next day's summary, something that needs a person, a new
 //    private hire or event booking). A renewal's receipt (`membership_renewed`) is the webhook's (payment-emails.ts).
 //    Migration 053 lets the table hold the eighteen.
+//  - W110: the members and pass holders who came from Wix are told so by three of their own (wix-emails.ts, from the same
+//    schedule). Those, and every other email about a membership or pass from Wix, wait unclaimed until Wayne turns them on.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -74,6 +76,7 @@ import type { CardExpiringFacts, ExpiryFacts, ExtensionFacts, PaymentDateFacts, 
 import type { MembershipCancelFacts } from './membership-emails'
 import type { BookingsToPayFacts, PaymentFailedFacts, RenewedFacts } from './payment-emails'
 import { EMAIL_GIVEN } from './sql'
+import { WIX_HOLD_SQL, type CardReminderFacts } from './wix-emails'
 
 export const EMAIL_KINDS = [
   'order_confirmation',
@@ -133,6 +136,10 @@ export const EMAIL_KINDS = [
   'staff_daily_summary',
   'staff_alert',
   'staff_new_booking',
+  // W110: migration 055 adds these three, last and in this order.
+  'wix_membership',
+  'wix_card_reminder',
+  'wix_pass',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -201,6 +208,8 @@ export interface OutboxRow {
     summary?: SummaryFacts
     alert?: AlertFacts
     newBooking?: NewBookingFacts
+    /** W110: the payment day a `wix_card_reminder` is about. */
+    cardReminder?: CardReminderFacts
   }
   attempts: number
   created_at: string
@@ -402,10 +411,11 @@ UPDATE email_outbox x
        last_error = CASE WHEN ${OUT_OF_TRIES_SQL} THEN '${STOPPED_WORDS}' ELSE x.last_error END,
        details = CASE WHEN x.claimed_until IS NOT NULL THEN x.details || ${UNANSWERED_SQL} ELSE x.details END
  WHERE x.id = (
-   SELECT id FROM email_outbox
+   SELECT id FROM email_outbox q
     WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
       AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until <= now())
       AND ($1::uuid IS NULL OR order_id = $1::uuid) AND ($2::text[] IS NULL OR key = ANY($2::text[]))
+      AND NOT ${WIX_HOLD_SQL('q')}
     ORDER BY claimed_until IS NOT NULL, next_attempt_at, created_at, key
     LIMIT 1
     FOR UPDATE SKIP LOCKED)
@@ -538,6 +548,9 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   staff_daily_summary: 'the club’s daily summary',
   staff_alert: 'the club’s needs attention email',
   staff_new_booking: 'the club’s new booking email',
+  wix_membership: 'the “Your membership has moved” email',
+  wix_card_reminder: 'the reminder to add a card for a membership',
+  wix_pass: 'the “Your sessions have moved” email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

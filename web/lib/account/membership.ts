@@ -95,6 +95,11 @@ function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
  * the popup's title never differ.
  */
 export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, presses: MembershipPresses, popup: CardPopupMode): string[] {
+  // W110b: from Wix with no card here: nothing was tried, so nothing failed. The card it needs, and its last day.
+  if (failed.noCardYet) {
+    const line = failed.noCardYet.settingUp ? COPY.settingUpCard : COPY.stillNeedCard(failed.noCardYet.by ? yearDayLine(failed.noCardYet.by) : null)
+    return failed.bookingsToPay > 0 ? [line, COPY.bookingsToPay(failed.bookingsToPay, failed.payBy ? whenLine(failed.payBy) : null)] : [line]
+  }
   const amount = failed.amount ? pounds(failed.amount) : null
   const day = failed.dueOn ? dayMonthLine(failed.dueOn) : null
   const couldnt = amount && day ? COPY.couldntTake(amount, day) : amount ? COPY.couldntTakeAmount(amount) : day ? COPY.couldntTakeOn(day) : COPY.couldntTakePayment
@@ -105,8 +110,18 @@ export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, pres
   return [first, COPY.bookingsToPay(failed.bookingsToPay, failed.payBy ? whenLine(failed.payBy) : null)]
 }
 
+/** W110: a membership from Wix with no card yet says what it needs and by when, where a failed payment says its own. */
+function waitingNote(membership: CustomerMembership): string[] | null {
+  if (!membership.waitingForCard) return null
+  if (membership.waitingForCard.settingUp) return [COPY.settingUpCard]
+  const next = membership.nextPayment
+  if (membership.waitingForCard.due) return [COPY.stillNeedCard(null)]
+  return membership.paymentFailed || !next ? null : [COPY.waitingForCard(pounds(next.amount), yearDayLine(next.on))]
+}
+
 const failedNoteOf = (membership: CustomerMembership, presses: MembershipPresses): string[] =>
-  membership.paymentFailed ? failedPaymentLines(membership.paymentFailed, presses, cardTurnOf(membership, presses).mode) : []
+  waitingNote(membership) ??
+  (membership.paymentFailed ? failedPaymentLines(membership.paymentFailed, presses, cardTurnOf(membership, presses).mode) : [])
 
 /**
  * Add-on credits: a Herd member's "1 of 1 left" (what the plan gives; "3 credits" when it gives none or they hold more)
@@ -157,7 +172,8 @@ function rowsOf(membership: CustomerMembership): MembershipRowView[] {
   }
   const next = membership.nextPayment
   const running: Array<MembershipRowView | null> = [
-    next ? { key: 'next', label: COPY.nextPayment, value: COPY.paymentOn(pounds(next.amount), yearDayLine(next.on)) } : null,
+    // W110b: one from Wix whose day has come with no card says it is due.
+    next ? { key: 'next', label: membership.waitingForCard?.due ? COPY.paymentDue : COPY.nextPayment, value: COPY.paymentOn(pounds(next.amount), yearDayLine(next.on)) } : null,
     membership.endsOn ? { key: 'ends', label: COPY.membershipEnds, value: yearDayLine(membership.endsOn) } : null,
     membership.minimumTerm ? { key: 'term', label: COPY.minimumTerm, value: COPY.months(membership.minimumTerm.months) } : null,
     membership.herd ? { key: 'herd', label: COPY.herdStatus, value: herdWords(membership.herd) } : null,
@@ -183,7 +199,7 @@ function actionsOf(membership: CustomerMembership, presses: MembershipPresses, r
     const opens = cardTurnOf(membership, presses)
     // WQ228: the button reads what its press opens: "Add card" when no card is saved, "Update card (••••1234)" when one is.
     const words = opens.mode === 'add' ? COPY.addCard : COPY.updateCard(membership.card?.last4 ?? null)
-    actions.push({ kind: 'update_card', words, primary: membership.status === 'payment_failed', opens })
+    actions.push({ kind: 'update_card', words, primary: membership.status === 'payment_failed' || membership.waitingForCard?.settingUp === false, opens })
   }
   if (membership.status === 'cancelling') {
     if (presses.keepMembership) actions.push({ kind: 'keep', words: COPY.keepMembership, primary: false })

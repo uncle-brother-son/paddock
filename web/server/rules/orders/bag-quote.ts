@@ -45,6 +45,7 @@ import {
   buyerOwes,
   checkoutFields,
   choosePayment,
+  codesToFind,
   codesTyped,
   creditRowsShown,
   discountCode,
@@ -58,6 +59,7 @@ import {
   type CodeLimiter,
   type SortedCode,
 } from './checkout-quote'
+import { GIFT_CARD_KEY_SQL } from './gift-card-code'
 import { loadBasketFactsWith, type BasketFacts } from './load-basket'
 import { priceFromFacts, type PriceBasketOptions } from './price-basket'
 
@@ -139,7 +141,7 @@ SELECT
   (SELECT jsonb_build_object('date_of_birth', c.date_of_birth::text, 'saved_card_brand', c.saved_card_brand, 'saved_card_last4', c.saved_card_last4)
    FROM customers c WHERE c.id = $7::uuid) AS customer,
   (SELECT COALESCE(jsonb_agg(jsonb_build_object('code', g.code, 'id', g.id)), '[]'::jsonb)
-   FROM gift_cards g WHERE g.code = ANY($8::text[])) AS gift_card_codes,
+   FROM gift_cards g WHERE ${GIFT_CARD_KEY_SQL} = ANY($8::text[])) AS gift_card_codes,
   (SELECT COALESCE(jsonb_agg(DISTINCT upper(pc.code)), '[]'::jsonb)
    FROM promo_codes pc WHERE upper(pc.code) = ANY($8::text[])) AS promo_codes
 `
@@ -489,7 +491,7 @@ export async function readBagIds(db: Queryable, input: Pick<BagQuoteInput, 'prod
     input.sessionPass?.sessionPass ?? null,
     [...new Set(sent.giftCards.map((line) => line.giftCard))],
     customer,
-    [...typed],
+    codesToFind(typed),
   ])
   return found as BagIdsWithCodes
 }

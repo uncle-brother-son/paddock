@@ -13,6 +13,7 @@ import 'server-only'
 import type { CustomerMembershipRow, MembershipListInput, MembershipListRow } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { PAYMENT_DATE_FACTS_COLUMNS_SQL, PAYMENT_DATE_FACTS_JOIN_SQL, paymentDateStatus, type PaymentDateFacts } from './payment-date-status'
+import { WAITING_FOR_CARD_SQL } from './waiting-sql'
 
 const iso = (value: unknown): string => (value instanceof Date ? value.toISOString() : String(value))
 
@@ -69,6 +70,7 @@ const SHARED_COLUMNS_SQL = `
        mcc.period_end::text AS current_period_end, mcc.credits_allocated AS current_period_credits_allocated,
        mcc.credits_remaining AS current_period_credits_remaining,
        ${REFUNDED_SQL},
+       ${WAITING_FOR_CARD_SQL('cm')} AS waiting_for_card,
        ${PAYMENT_DATE_FACTS_COLUMNS_SQL}`
 const FROM_SQL = `
 FROM customer_memberships cm

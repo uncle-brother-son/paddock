@@ -109,6 +109,8 @@ const billingOf = (facts: MembershipFacts): CustomerMembershipCancelQuote['billi
 function minimumTermOf(facts: MembershipFacts): CustomerMembershipCancelQuote['minimumTerm'] {
   if (billingOf(facts) === 'yearly') return null
   const next = facts.next_renewal_date
+  // W110: one waiting for a card can be cancelled any time before its renewal date.
+  if (facts.waiting) return { months: MINIMUM_TERM_MONTHS, complete: true }
   return { months: MINIMUM_TERM_MONTHS, complete: next !== null && membershipEnd({ startDate: facts.start_date, nextRenewalDate: next, billingFrequency: facts.billing_frequency }).endDate === next }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_EVENT_ANSWER_FIELDS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
+import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_EVENT_ANSWER_FIELDS, LATER_MEMBERSHIP_FIELDS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
 
 // W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
 // naming its event booking), through compareRecordings itself. Each passes over only the one thing it names: anything
@@ -11,7 +11,7 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none", () => {
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none; W110 (055): and what came from Wix, at none", () => {
     expect(LATER_COLUMNS).toEqual({
       event_bookings: { refund_owed_amount: '0.00' },
       customers: {
@@ -25,9 +25,31 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
         anonymised_at: null,
       },
       events: { needs_disclaimer: true },
-      customer_memberships: { addon_credits_period_id: null },
+      customer_memberships: { addon_credits_period_id: null, wix_order_id: null, credits_from: null },
+      customer_session_passes: { wix_order_id: null },
+      bookings: { wix_booking_id: null, paid_elsewhere: null, wix_overlap: false },
       addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
     })
+  })
+
+  it('W110 (055): a booking, a pass and a membership the recording holds without where they came from, at none: no difference; one from Wix, a difference', () => {
+    const before = recording({ bookings: added({ id: 'bookings#1' }), customer_session_passes: added({ id: 'customer_session_passes#1' }), customer_memberships: added({ id: 'customer_memberships#1' }) })
+    const none = { wix_booking_id: null, paid_elsewhere: null, wix_overlap: false }
+    const now = (booking: Row) => recording({ bookings: added({ id: 'bookings#1', ...booking }), customer_session_passes: added({ id: 'customer_session_passes#1', wix_order_id: null }), customer_memberships: added({ id: 'customer_memberships#1', wix_order_id: null, credits_from: null }) })
+    expect(compareRecordings(before, now(none))).toEqual([])
+    for (const odd of [{ wix_booking_id: 'w1' }, { paid_elsewhere: 'Wix' }, { wix_overlap: true }]) expect(compareRecordings(before, now({ ...none, ...odd })), JSON.stringify(odd)).toHaveLength(1)
+  })
+
+  it('W110: a membership staff are shown, waiting for no card: no difference; waiting for one, or another answer’s field, a difference', () => {
+    expect(LATER_MEMBERSHIP_FIELDS).toEqual({ waiting_for_card: "the Subscriptions page's rows (getSubscriptions) and a profile's memberships (getCustomerDetail)" })
+    const row = { id: 'customer_memberships#1', is_herd: true, payment_date_change_blocked: null }
+    const shown = (extra: Row = {}) => [recording({}, [[{ ...row, ...extra }]]), recording({}, [{ memberships: [{ ...row, ...extra }] }])] as const
+    for (const i of [0, 1] as const) {
+      expect(compareRecordings(shown()[i], shown({ waiting_for_card: null })[i])).toEqual([])
+      expect(compareRecordings(shown()[i], shown({ waiting_for_card: { renewal: '2026-12-30' } })[i])).toHaveLength(1)
+    }
+    expect(compareRecordings(recording({}, [[{ id: 'bookings#1' }]]), recording({}, [[{ id: 'bookings#1', waiting_for_card: null }]]))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [row]), recording({}, [{ ...row, waiting_for_card: null }]))).toHaveLength(1)
   })
 
   it('W92c2 (042): a credit line and a membership the recording holds without the new columns, at none: no difference; a period named or a bonus spent, a difference', () => {

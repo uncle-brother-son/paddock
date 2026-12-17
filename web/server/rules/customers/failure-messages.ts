@@ -96,4 +96,9 @@ export const SAVED_CARD_DIALOG_WORDS = {
 export const SAVED_CARD_WORDS = {
   otherCustomer:
     "This card was tapped for a different customer, so it can't be saved to this one. Nothing was saved. Start again from this customer's own page and ask them to tap their card.",
+  /** W110: the card is saved, and a membership from Wix still has none to pay with. `said`: the bank's or Stripe's words. */
+  notSetUp: {
+    declined: (amount: string, said: string): string => `The card is saved, but the bank declined the membership payment of £${amount}, so nothing was taken: ${said} Save a different card to try again.`,
+    refused: (_amount: string, said: string): string => `The card is saved, but the membership payment couldn’t be set up in Stripe: ${said} It will be tried again every hour.`,
+  },
 } as const

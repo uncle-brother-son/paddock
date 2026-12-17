@@ -63,6 +63,7 @@ import { MEMBERSHIP_CANCEL_DIALOG_WORDS, MEMBERSHIP_CANCEL_NEW_WORDS, MEMBERSHIP
 import { leaveStepReplacing, newestOf, recordStepDone, stepEndEntry, stepStillBeingSent, trySendStep, type LeftStep, type OpenStep, type StepBy } from './left'
 import { formatIsoDate } from './payment-date-status'
 import { dayBefore, endAtRenewal, londonDateOf, readStripeTerm, type StripeTerm } from './renewal-moments'
+import { CARD_BEING_SET_UP_SQL, WAITING_SQL } from './waiting-sql'
 
 export const CANCEL_SCHEDULED_ACTION = 'membership.cancel_scheduled'
 export const CANCEL_UNDONE_ACTION = 'membership.cancel_undone'
@@ -200,6 +201,10 @@ export interface MembershipFacts {
   price: string | null
   /** W92g (WQ103): an unpaid checkout holds it (its own line on an order still being paid, or whose payment failed). */
   held_unpaid: boolean
+  /** W110: imported from Wix and waiting for a card (waiting-for-card.ts): nothing is paid here yet, so a cancel ends it at its renewal date. */
+  waiting: boolean
+  /** W110: and its card is with Stripe now. */
+  card_being_set_up: boolean
 }
 
 /**
@@ -219,7 +224,8 @@ SELECT cm.id, cm.customer_id, cm.start_date::text AS start_date, cm.next_renewal
        (SELECT (CASE WHEN cm.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text
           FROM membership_plans mp WHERE mp.id = cm.plan_id) AS price,
        EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
-               WHERE l.id = cm.order_line_item_id AND ${UNPAID_ORDER_SQL}) AS held_unpaid
+               WHERE l.id = cm.order_line_item_id AND ${UNPAID_ORDER_SQL}) AS held_unpaid,
+       ${WAITING_SQL('cm')} AS waiting, ${CARD_BEING_SET_UP_SQL('cm')} AS card_being_set_up
 FROM customer_memberships cm
 WHERE cm.id = $1::uuid`
 
@@ -348,6 +354,8 @@ export async function checkCancel(q: Queryable, facts: MembershipFacts): Promise
   if (facts.stripe_subscription_id && (await stepStillBeingSent(q, facts.stripe_subscription_id, 'cancel_at'))) {
     throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
   }
+  // W110: its first payment is being set up in Stripe, so whether there is a subscription to end isn't known yet.
+  if (facts.card_being_set_up) throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
   return { ...facts, next_renewal_date: nextRenewalDate }
 }
 
@@ -402,7 +410,8 @@ export async function stripeSeenFor(facts: MembershipFacts, stripe: () => Stripe
  */
 export function endOf(facts: CancellableFacts, seen: StripeSeen | null): CancelEnd {
   const term: MembershipTerm = { startDate: facts.start_date, nextRenewalDate: facts.next_renewal_date, billingFrequency: facts.billing_frequency }
-  const w40 = membershipEnd(term)
+  // W110: a membership waiting for a card ends at its renewal date whatever its first day here: no payment is taken before it.
+  const w40 = facts.waiting ? membershipEnd({ ...term, billingFrequency: 'yearly' }) : membershipEnd(term)
   if ((seen?.subscriptionId ?? null) !== (facts.stripe_subscription_id || null)) {
     throw accountRefusal('CONFLICT', 'cancel', 'stripe_dates_differ', MEMBERSHIP_CANCEL_NEW_WORDS.stripeDatesUnclear)
   }

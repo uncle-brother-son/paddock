@@ -35,7 +35,12 @@ export function cardPopupWords(mode: CardPopupMode): CardPopupWords {
  * What the popup is opened as: Add card or Update card, and (W92i) the membership whose failed renewal it then offers to
  * pay (lib/account/card-pay.ts); `pay` null, it only saves a card.
  */
-export type CardPopupTurn = { mode: CardPopupMode; pay: { membershipId: string } | null }
+export type CardPopupTurn = {
+  mode: CardPopupMode
+  pay: { membershipId: string } | null
+  /** W110: what saving a card takes at once ("59.00"): a membership from Wix whose payment day came with no card. */
+  takes?: string
+}
 
 /** Update card with nothing to pay: a card expiring's Replace card, and the popup before it is first opened. */
 export const UPDATE_CARD_ONLY: CardPopupTurn = { mode: 'update', pay: null }
@@ -45,7 +50,20 @@ export const UPDATE_CARD_ONLY: CardPopupTurn = { mode: 'update', pay: null }
  * read names no card for it (the W92h report's noticed 5: there is none to update); and for its failed renewal when one
  * is owed and paying it is built (`payNow`, W92i).
  */
-export function cardTurnOf(membership: { membershipId: string; card: object | null; paymentFailed: object | null }, presses: Pick<MembershipPresses, 'payNow'>): CardPopupTurn {
+export function cardTurnOf(
+  membership: {
+    membershipId: string
+    card: object | null
+    paymentFailed: { amount: string | null; takenOnSave?: true | undefined } | null
+    nextPayment?: { amount: string } | null
+    waitingForCard?: { due?: true | undefined } | undefined
+  },
+  presses: Pick<MembershipPresses, 'payNow'>
+): CardPopupTurn {
+  // W110b: its payment day has come, though nothing here has been marked unpaid yet: the same.
+  if (membership.waitingForCard?.due) return { mode: 'add', pay: null, ...(membership.nextPayment ? { takes: membership.nextPayment.amount } : {}) }
+  // W110: there is no subscription to pay: the save itself takes the payment, and the popup says so.
+  if (membership.paymentFailed?.takenOnSave) return { mode: membership.card ? 'update' : 'add', pay: null, ...(membership.paymentFailed.amount ? { takes: membership.paymentFailed.amount } : {}) }
   return { mode: membership.card ? 'update' : 'add', pay: membership.paymentFailed && presses.payNow ? { membershipId: membership.membershipId } : null }
 }
 

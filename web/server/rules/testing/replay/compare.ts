@@ -452,7 +452,11 @@ export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, stri
   // 042 (brief W92c2, WQ201): the credit period a membership's add-on count is for, none until a later period tops it
   // up (no recorded scenario reaches one); a credit line's period, the same, and its credits from bonus, none until a
   // scenario spends a bonus (none recorded before 042 could).
-  customer_memberships: { addon_credits_period_id: null },
+  // 055 (brief W110): which Wix order it came from, and the day its credits count from: none on any made here.
+  customer_memberships: { addon_credits_period_id: null, wix_order_id: null, credits_from: null },
+  customer_session_passes: { wix_order_id: null },
+  // 055: which Wix booking it was, how it was paid for there, and whether it may overlap another: no, on any made here.
+  bookings: { wix_booking_id: null, paid_elsewhere: null, wix_overlap: false },
   addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
 }
 const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
@@ -554,6 +558,17 @@ export const laterEventAnswerField = (path: string, key: string, expected: Row, 
     (LIST_ANSWER_ROW_PATH.test(path) && bothHave(EVENT_LIST_ROW_FIELDS, expected, actual)))
 
 /**
+ * W110: a membership on the Subscriptions page (getSubscriptions, `.results[i][j]`) and on a customer's profile
+ * (getCustomerDetail, `.results[i].memberships[j]`) says whether it waits for a card. A recording made before then holds no
+ * such field. It is passed over only on a row that both sides read as one of those (it has `payment_date_change_blocked` and
+ * `is_herd`, as only those do), and only as null, which every membership not from Wix has.
+ */
+export const LATER_MEMBERSHIP_FIELDS: Readonly<Record<string, string>> = { waiting_for_card: "the Subscriptions page's rows (getSubscriptions) and a profile's memberships (getCustomerDetail)" }
+const ANSWER_MEMBERSHIP_PATH = /^\.results\[\d+\](?:\.memberships)?\[\d+\]$/
+export const laterMembershipField = (path: string, key: string, expected: Row, actual: Row): boolean =>
+  Object.hasOwn(LATER_MEMBERSHIP_FIELDS, key) && actual[key] === null && ANSWER_MEMBERSHIP_PATH.test(path) && bothHave(['payment_date_change_blocked', 'is_herd'], expected, actual)
+
+/**
  * W86c2 (brief item 2): an event's store credit refund names its event booking (`event_booking_id`), so two events in
  * one order each have their own. Every recording made before W86c2 holds null there. The new side's value is passed
  * over only on a store credit row that is a refund on both sides, held null by the recording and naming an event
@@ -591,6 +606,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
       // W90d4 (WQ178): the event attendee list's event says whether it asks for the disclaimer, which the recording's
       // didn't; W90d5: so does each row of the events list.
       if (!(key in a) && laterEventAnswerField(path, key, a, b)) continue
+      // W110: a membership staff are shown says whether it waits for a card.
+      if (!(key in a) && laterMembershipField(path, key, a, b)) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })
       // W53 (migration 033): one of the fourteen columns' text, the same to the penny (`0` and `0.00`).

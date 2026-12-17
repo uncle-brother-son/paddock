@@ -107,9 +107,10 @@ export const CUSTOMER_PASS_COLUMNS = ['id', 'customer_id', 'pass_type_id', 'purc
  * The one column of each table the old `*` brought along and the profile is not sent (W36's contract, held by
  * w36-contracts.test.ts): the order line that sold the membership or the pass. No screen's type names it. W92c2
  * (WQ201): and the credit period a membership's add-on credits are for (migration 042), the Worker's own bookkeeping
- * for giving credits back where they came from; the profile shows the counts as before.
+ * for giving credits back where they came from; the profile shows the counts as before. W110 (migration 055): and which
+ * Wix order it came from, and the day its credits count from (the profile is told `waiting_for_card` instead).
  */
-export const CUSTOMER_COLUMNS_NOT_SENT = ['order_line_item_id', 'addon_credits_period_id'] as const
+export const CUSTOMER_COLUMNS_NOT_SENT = ['order_line_item_id', 'addon_credits_period_id', 'wix_order_id', 'credits_from'] as const
 
 const DATES: ReadonlySet<string> = new Set(['purchase_date', 'expiry_date'])
 const columns = (alias: string, names: readonly string[]): string => names.map((name) => (DATES.has(name) ? `${alias}.${name}::text AS ${name}` : `${alias}.${name}`)).join(', ')

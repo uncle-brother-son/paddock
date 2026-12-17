@@ -1412,14 +1412,18 @@ describe("who writes a subscription's card (W40 review L5, W40c review L6)", () 
       return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [file] : []
     })
 
-  it('only a step (left.ts) and a new subscription (orders/membership.ts) send default_payment_method; the invoice default has two senders', () => {
+  it('only a step (left.ts) and a new subscription (orders/membership.ts; W110: waiting-for-card.ts) send default_payment_method; the invoice default has two senders', () => {
     const naming = [...sources(path.join(web, 'server')), ...sources(path.join(web, 'app')), ...sources(path.join(web, 'lib'))]
       .filter((file) => !file.endsWith(path.join('stripe', 'fake.ts')))
       .filter((file) => /default_payment_method\s*:/.test(readFileSync(file, 'utf8')))
       .map((file) => path.relative(web, file).split(path.sep).join('/'))
       .sort()
     // W42a: the invoice default's send moved, with the step-leaving, into card-steps.ts (shared with an order's T2).
-    expect(naming).toEqual(['server/rules/customers/card-steps.ts', 'server/rules/memberships/left.ts', 'server/rules/orders/membership.ts'])
+    expect(naming).toEqual(['server/rules/customers/card-steps.ts', 'server/rules/memberships/left.ts', 'server/rules/memberships/waiting-for-card.ts', 'server/rules/orders/membership.ts'])
+    // W110: its only use is the subscription it makes, on the card its record names.
+    const first = readFileSync(path.join(web, 'server/rules/memberships/waiting-for-card.ts'), 'utf8')
+    expect(first.match(/default_payment_method\s*:/g)).toHaveLength(1)
+    expect(first).not.toContain('subscriptions.update')
     // That file's only use is the customer's invoice default; a subscription's card goes through a step.
     const own = readFileSync(path.join(web, 'server/rules/customers/card-steps.ts'), 'utf8')
     expect(own.match(/default_payment_method\s*:/g)).toHaveLength(1)
@@ -1445,6 +1449,16 @@ describe('the staff app (brief W42 item 5): saveCustomerCardOnFile and the words
       // A failure with no reason of its own is still thrown, in the Worker's words, as before W42.
       await expect(saveCard({ params: { customerId: '10000000-0000-4000-8000-0000000042ff', setupIntentId: await tapped(stripe, MO_STRIPE, 'pm_x') }, user: REPLAY_USER })).rejects.toThrow('Customer not found')
     }, secondMembership())
+  })
+
+  it('W110: the wrapper says why a membership from Wix waiting for this card couldn’t be set up on it, with the card saved', async () => {
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date('2026-12-10T12:30:00Z'))
+      stripe.declineCard('pm_mos_new_card')
+      const saved = await (await wrapper())({ params: { customerId: ID.member, setupIntentId: await tapped(stripe, MO_STRIPE, 'pm_mos_new_card') }, user: REPLAY_USER })
+      expect(saved).toMatchObject({ saved_payment_method_id: 'pm_mos_new_card', moved: 0, toMove: 0, notSetUp: { outcome: 'declined', amount: '40.00', message: SAVED_CARD_WORDS.notSetUp.declined('40.00', 'Your card was declined.') } })
+      expect(saved).not.toHaveProperty('membershipNotSetUp')
+    }, set("UPDATE customer_memberships SET wix_order_id = 'wix-mo', credits_from = '2026-12-10', stripe_subscription_id = NULL WHERE id = $1"))
   })
 
   it('W68 (H5): with `card_moves` off the wrapper answers the refusal as data, with the switch\'s words, and nothing is saved', async () => {
@@ -1477,5 +1491,10 @@ describe('the staff app (brief W42 item 5): saveCustomerCardOnFile and the words
     const flow = readFileSync(path.join(staffAppDir(), 'frontend/utils/saveCardViaReader.ts'), 'utf8')
     expect(flow).toContain('if (saveResult?.refused) {')
     expect(flow).toContain('membershipsMoved: saveResult.moved ?? null')
+    // W110: and why a membership from Wix couldn't be set up on it, with the button left for another card.
+    expect(flow).toContain('membershipNotSetUp: saveResult.notSetUp?.message ?? null')
+    expect(button).toContain('{saved.membershipNotSetUp ? (')
+    expect(button).toContain('{!saved || saved.membershipNotSetUp ? (')
+    expect(readFileSync(path.join(staffAppDir(), 'frontend/components/checkout/PaymentStep.tsx'), 'utf8')).toContain('{savedCardResult.membershipNotSetUp ? <div')
   })
 })

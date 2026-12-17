@@ -3,6 +3,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { fixtures } from './database'
 import { AFTER_042 } from './migration-042'
+import { AFTER_055 } from './migration-055'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W45a item 1 (W45 audit S1): migration 029 is written but NOT applied to live, and the saved schema
@@ -167,13 +168,14 @@ describe('migration 029 (brief W45a item 1; W45 audit S1): the credit allocation
   // Brief W46 item 1: the lead applied 029 on live on 18 Nov and the snapshot was refreshed from live's catalogue
   // (briefs/W46-logs/live-catalog-answer-2026-11-18-029.json). The refresh's whole diff was this one line.
   // W92c2 (WQ201): the saved schema carries 042 before the lead applies it, and 042 changes this function again (it keeps
-  // 029's line; migration-042.test.ts holds the rest), so the saved files hold 029's or 042's.
+  // 029's line; migration-042.test.ts holds the rest), so the saved files hold 029's or 042's. W110: or 055's, which
+  // changes it once more and keeps the line (migration-055.test.ts).
   it("W46: the saved schema is live's after 029: both saved files hold the function as 029 leaves it (W92c2: or as 042 leaves it, with 029's line), word for word, and no longer the line it replaced", () => {
     const saved = JSON.parse(readFileSync(path.join(__dirname, 'live-catalog.json'), 'utf8')) as Catalog
     const allocation = saved.functions.filter((fn) => fn.name === FUNCTION)
     expect(allocation).toHaveLength(1)
     const definition = `${allocation[0]?.definition.trim()}\n`
-    expect([AFTER_029, AFTER_042]).toContain(definition)
+    expect([AFTER_029, AFTER_042, AFTER_055]).toContain(definition)
     expect(definition.split('\n')).toContain(LINE_AFTER)
     const schema = readFileSync(path.join(__dirname, 'live-schema.sql'), 'utf8')
     expect(schema.split(`\n${LINE_AFTER}\n`)).toHaveLength(2)
@@ -231,7 +233,7 @@ describe('migration 029 (brief W45a item 1; W45 audit S1): the credit allocation
     expect(definition(applied)).toBe(AFTER_029)
     // Before the lead applies it and the snapshot is refreshed, the saved schema has the old function; after, this one.
     // W92c2: or 042's, which the saved schema carries before the lead applies it (the rest of the catalogue is the same).
-    expect([BEFORE_029, AFTER_029, AFTER_042]).toContain(definition(saved))
+    expect([BEFORE_029, AFTER_029, AFTER_042, AFTER_055]).toContain(definition(saved))
     if (definition(saved) === AFTER_029) expect(applied).toEqual(saved)
     expect(await grants()).toBe(grantsBefore)
 

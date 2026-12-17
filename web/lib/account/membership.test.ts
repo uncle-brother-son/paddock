@@ -6,6 +6,7 @@ import {
   CANCELLING_IN_TERM,
   ENDED,
   EVERY_STATE,
+  FROM_WIX,
   HERD_ACTIVE,
   HERD_BY_HAND,
   HERD_CANCELLING,
@@ -20,10 +21,14 @@ import {
   ONE_ENDED,
   ONE_HERD,
   PAYMENT_FAILED,
+  SETTING_UP_CARD,
   TRY_UNKNOWN,
   TWO_ENDED,
   TWO_RUNNING,
   UNLIMITED,
+  WAITING_FOR_CARD,
+  WAITING_NOT_TOLD,
+  WAITING_PAYMENT_DUE,
 } from '@/components/account/sample-memberships'
 import { customerMembershipsOutputSchema, type CustomerMembership } from '@/contracts/customer-account'
 import { shortDayMonthLine } from '@/lib/dates'
@@ -329,6 +334,44 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
     }
   })
 
+  it('W110: a membership from Wix with no card yet asks for one before its payment day, and the button stands out; its cancel stays', () => {
+    const words = card(WAITING_FOR_CARD, ON)
+    expect([words.tag, words.failedNote]).toEqual(['Active', ['Add a card before 12 November 2026 to keep your membership. We’ll take £45 from it that day, and nothing before.']])
+    expect(words.rows[0]).toEqual(['Next payment', '£45 on 12 November 2026'])
+    expect(words.rows.map(([label]) => label)).not.toContain('Minimum term')
+    expect(words.actions).toEqual([['Add card', 'primary'], ['Cancel membership', 'secondary']])
+    // One cancelling has nothing more to pay: it asks for no card.
+    expect(card({ ...CANCELLING, card: null, waitingForCard: { settingUp: false } }, ON).failedNote).toEqual([])
+  })
+
+  it('W110: a card added and still being set up says so, and asks for nothing; before and after the payment day', () => {
+    const SETTING_UP = ['We’re setting up your card with our payment provider. There’s nothing more you need to do.']
+    expect([card(SETTING_UP_CARD, ON).failedNote, card(SETTING_UP_CARD, ON).actions[0]]).toEqual([SETTING_UP, ['Add card', 'secondary']])
+    expect(card({ ...WAITING_PAYMENT_DUE, waitingForCard: { settingUp: true } }, ON).failedNote).toEqual(SETTING_UP)
+  })
+
+  it('W110: its payment day come with no card looks as a failed payment, and Add card says what saving the card takes; W110b: in its own words, as nothing was ever tried', () => {
+    const words = card(WAITING_PAYMENT_DUE, ON)
+    expect([words.tag, words.failedNote, words.actions]).toEqual([
+      'Payment failed',
+      ['We still need a card for your membership. Add one by 14 November 2026 to keep it.', '1 booking needs paying by 18:00 - Saturday 14 November.'],
+      [['Add card', 'primary']],
+    ])
+    // Nobody else's last try reads so, card or no card.
+    for (const membership of [LAST_TRY, { ...LAST_TRY, card: null }]) expect(card(membership, ON).failedNote[0]).toContain('That was our last try')
+    const opens = (membership: CustomerMembership) => membershipCard(membership, MEMBERSHIP_PRESSES).actions.map((action) => (action.kind === 'update_card' ? action.opens : null))[0]
+    // The save itself takes it: there is no renewal at Stripe for the popup to pay.
+    expect(opens(WAITING_PAYMENT_DUE)).toEqual({ mode: 'add', pay: null, takes: '45.00' })
+    expect(opens(WAITING_FOR_CARD)).toEqual({ mode: 'add', pay: null })
+    expect(opens(WAITING_NOT_TOLD)).toEqual({ mode: 'add', pay: null, takes: '45.00' })
+  })
+
+  it('W110b: its payment day come before anybody was told: it runs on, says the payment is due, and never to add a card before a day gone by', () => {
+    const words = card(WAITING_NOT_TOLD, ON)
+    expect([words.tag, words.failedNote, words.rows[0]]).toEqual(['Active', ['We still need a card for your membership. Add one to keep it.'], ['Payment due', '£45 on 12 November 2026']])
+    expect(words.actions).toEqual([['Add card', 'primary'], ['Cancel membership', 'secondary']])
+  })
+
   it('a period’s days as the Herd card writes them: "12 Oct", "1 Sep"', () => {
     expect(['2026-10-12', '2026-09-01', '2027-01-31', 'not a day'].map(shortDayMonthLine)).toEqual(['12 Oct', '1 Sep', '31 Jan', ''])
   })
@@ -446,7 +489,7 @@ describe('the read', () => {
   })
 
   it('the stories’ samples are answers the Worker could give, through its contract', () => {
-    for (const answer of [ONE_ACTIVE, ONE_HERD, ONE_ENDED, NO_MEMBERSHIPS, TWO_RUNNING, TWO_ENDED, EVERY_STATE, NOT_DRAWN]) {
+    for (const answer of [ONE_ACTIVE, ONE_HERD, ONE_ENDED, NO_MEMBERSHIPS, TWO_RUNNING, TWO_ENDED, EVERY_STATE, NOT_DRAWN, FROM_WIX]) {
       expect(customerMembershipsOutputSchema.safeParse(answer).success).toBe(true)
     }
   })

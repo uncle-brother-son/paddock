@@ -1,0 +1,355 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { Db } from '@/server/db'
+import { openProblems, queueClubEmails } from '@/server/rules/email/club-emails'
+import { queueDueEmails } from '@/server/rules/email/due-emails'
+import { claimOwedEmail, EMAIL_KIND_WORDS, EMAIL_KINDS } from '@/server/rules/email/outbox'
+import { FIRST_PAYMENT_ACTION, NO_CARD_ACTION } from '@/server/rules/memberships/waiting-sql'
+import { LOGINS_SQL, seedToMove } from '@/server/rules/testing/customer-changes'
+import { insert } from '@/server/rules/testing/database'
+import { CLOSE_ACCOUNT_SQL, EMAILS_FROM_SQL, keepEmail, linesOf, outboxReads } from '@/server/rules/testing/outbox-emails'
+import { ID } from '@/server/rules/testing/replay/scenarios'
+import { replay, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
+import { workerSide } from '@/server/rules/testing/sweep/worker'
+
+// Brief W110 items 7 and 8: the emails to the members and pass holders from Wix, and the switch that holds them and every
+// other email about an imported membership or pass. Mo's membership (£40, 4 sessions a month, next payment 10 December) and
+// Sam's pass (3 sessions, until 2030) are the imported ones. The clock starts at 10 Nov 2026 09:00 (London is on GMT).
+
+vi.setConfig({ testTimeout: 120_000 })
+
+const holder = vi.hoisted(() => ({ db: null as unknown }))
+vi.mock('@/server/db/connection', () => ({ openRequestDb: () => holder.db as Db, closeRequestDb: () => {} }))
+
+let environment: ReplayEnvironment
+let db: Db
+beforeAll(async () => {
+  environment = await startReplay()
+  db = environment.database.db
+  holder.db = db
+  await environment.database.pg.exec(LOGINS_SQL)
+})
+afterAll(() => environment.stop())
+
+const { row, made, emailOf } = outboxReads(() => db)
+const at = (moment: string) => vi.setSystemTime(Date.parse(moment))
+const turn = (on: boolean) => db.query('UPDATE email_settings SET wix_emails = $1', [on])
+// eslint-disable-next-line no-restricted-syntax -- test data only: every `sql` is a literal written in this file; the id goes in as a parameter
+const set = (sql: string) => db.query(`UPDATE customer_memberships SET ${sql} WHERE id = $1`, [ID.membership])
+
+const run = (name: string, on: boolean, steps: () => Promise<void>) =>
+  replay(
+    environment,
+    {
+      name: `w110-emails-${name}`,
+      async seed(seedDb, stripe) {
+        await seedToMove(seedDb, stripe)
+        await seedDb.query(EMAILS_FROM_SQL)
+        await seedDb.query('UPDATE email_settings SET wix_emails = $1', [on])
+        await seedDb.query("UPDATE customer_memberships SET wix_order_id = 'wix-mo', credits_from = '2026-12-10', next_renewal_date = '2026-12-10', is_herd = false, stripe_subscription_id = NULL WHERE id = $1", [ID.membership])
+        await seedDb.query("UPDATE customer_session_passes SET wix_order_id = 'wix-sam' WHERE id = $1", [ID.ownedPass])
+      },
+      run: steps,
+    },
+    workerSide()
+  )
+
+async function queue(): Promise<string[]> {
+  const answer = await queueDueEmails(db)
+  expect(answer.failed).toEqual([])
+  return answer.keys.filter((key) => key.startsWith('wix_'))
+}
+const MEMBERSHIP = `wix_membership:${ID.membership}`
+const PASS = `wix_pass:${ID.ownedPass}`
+const reminder = (days: number) => `wix_card_reminder:${ID.membership}:2026-12-10:${days}`
+const owe = (key: string, kind: string, subject: string, details: Record<string, unknown> = {}) => insert(db, 'email_outbox', { key, kind, subject_id: subject, recipient: 'mo@example.com', details: JSON.stringify(details) })
+const claimed = async (key: string): Promise<boolean> => (await claimOwedEmail(db, { keys: [key] } as Parameters<typeof claimOwedEmail>[1])) !== null
+
+describe('the switch', () => {
+  it('is off in the database as it starts, and the three kinds are the outbox’s last', async () => {
+    await run('default', false, async () => {
+      expect(await db.query("SELECT column_default AS d FROM information_schema.columns WHERE table_name = 'email_settings' AND column_name = 'wix_emails'")).toEqual([{ d: 'false' }])
+    })
+    expect(EMAIL_KINDS.slice(-3)).toEqual(['wix_membership', 'wix_card_reminder', 'wix_pass'])
+    for (const kind of EMAIL_KINDS) expect(EMAIL_KIND_WORDS[kind]).toBeTruthy()
+  })
+
+  it('off: none of the three is written, on any day', async () => {
+    await run('off', false, async () => {
+      for (const day of ['2026-11-10T09:00:00Z', '2026-12-07T09:00:00Z', '2026-12-10T09:00:00Z']) {
+        at(day)
+        expect(await queue(), day).toEqual([])
+      }
+    })
+  })
+
+  it('off: every email about an imported membership or pass waits, untried, however long; on, each goes', async () => {
+    await run('held', false, async () => {
+      const booking = await insert(db, 'bookings', { session_id: ID.session, customer_id: ID.member, party_size: 1, status: 'cancelled', price_paid: '0', redemption_source: 'membership_credit', redeemed_membership_id: ID.membership, start_time: '2026-11-12 10:00:00+00', end_time: '2026-11-12 11:00:00+00' })
+      const guest = await insert(db, 'booking_guests', { booking_id: booking, guest_name: 'Alex Guest', guest_type: 'additional_guest', guest_email: 'alex@example.com' })
+      const membership = ['booking_payment_needed', 'membership_payment_failed', 'membership_ended', 'membership_renewed', 'membership_cancel_scheduled', 'herd_joined', 'payment_date_changed', 'membership_price_changed']
+      for (const kind of membership) await owe(`${kind}:held`, kind, ID.membership)
+      for (const kind of ['pass_expiring', 'pass_used_up']) await owe(`${kind}:held`, kind, ID.ownedPass)
+      await owe('booking_cancelled:held', 'booking_cancelled', booking, { by: 'lapse' })
+      await owe('guest_booking_cancelled:held', 'guest_booking_cancelled', guest, { by: 'lapse' })
+      const keys = [...membership, 'pass_expiring', 'pass_used_up', 'booking_cancelled', 'guest_booking_cancelled'].map((kind) => `${kind}:held`)
+      at('2026-11-20T09:00:00Z')
+      for (const key of keys) expect(await claimed(key), key).toBe(false)
+      expect(await db.query("SELECT DISTINCT attempts, claimed_until, skipped_reason, given_up_at FROM email_outbox WHERE key LIKE '%:held'")).toEqual([{ attempts: 0, claimed_until: null, skipped_reason: null, given_up_at: null }])
+      await turn(true)
+      for (const key of keys) expect(await claimed(key), key).toBe(true)
+    })
+  })
+
+  it('off: everybody else’s emails go, and so do an imported member’s own that aren’t about the membership', async () => {
+    await run('others', false, async () => {
+      const booking = await insert(db, 'bookings', { session_id: ID.session, customer_id: ID.member, party_size: 1, status: 'cancelled', price_paid: '0', redemption_source: 'membership_credit', redeemed_membership_id: ID.membership, start_time: '2026-11-12 10:00:00+00', end_time: '2026-11-12 11:00:00+00' })
+      // Cancelled by Mo himself, or by the club: not for the payment.
+      await owe('booking_cancelled:own', 'booking_cancelled', booking, { cancel: { storeCredit: '0.00' } })
+      await owe('booking_cancelled:desk', 'booking_cancelled', booking, { by: 'desk' })
+      await owe('store_credit_added:mo', 'store_credit_added', ID.member)
+      for (const key of ['booking_cancelled:own', 'booking_cancelled:desk', 'store_credit_added:mo']) expect(await claimed(key), key).toBe(true)
+      await set('wix_order_id = NULL, credits_from = NULL')
+      await db.query('UPDATE customer_session_passes SET wix_order_id = NULL')
+      await owe('membership_ended:bought-here', 'membership_ended', ID.membership)
+      await owe('pass_expiring:bought-here', 'pass_expiring', ID.ownedPass)
+      await owe('booking_cancelled:bought-here', 'booking_cancelled', booking, { by: 'lapse' })
+      for (const key of ['membership_ended:bought-here', 'pass_expiring:bought-here', 'booking_cancelled:bought-here']) expect(await claimed(key), key).toBe(true)
+    })
+  })
+
+  it('the club isn’t told a member is overdue before the member is told anything; nor of a booking brought from Wix, ever', async () => {
+    await run('club', false, async () => {
+      await set("subscription_status = 'past_due'")
+      at('2026-12-12T12:00:00Z')
+      const overdue = async () => (await openProblems(db)).problems.filter((problem) => problem.problem === 'membership_overdue').length
+      expect(await overdue()).toBe(0)
+      await turn(true)
+      expect(await overdue()).toBe(1)
+      await turn(false)
+      await set('wix_order_id = NULL, credits_from = NULL')
+      expect(await overdue()).toBe(1)
+
+      const hire = (wix: string | null, day: string) => insert(db, 'bookings', { session_id: ID.privateSession, customer_id: ID.customer, party_size: 1, status: 'confirmed', price_paid: '0', wix_booking_id: wix, start_time: `${day} 10:00:00+00`, end_time: `${day} 12:00:00+00` })
+      const fromWix = await hire('wix-1', '2026-12-20')
+      await turn(true)
+      expect((await queueClubEmails(db)).keys.filter((key) => key.startsWith('staff_new_booking'))).toEqual([])
+      await db.query('UPDATE bookings SET wix_booking_id = NULL WHERE id = $1', [fromWix])
+      expect((await queueClubEmails(db)).keys.filter((key) => key.startsWith('staff_new_booking'))).toEqual([`staff_new_booking:${fromWix}`])
+    })
+  })
+})
+
+describe('on: your membership has moved', () => {
+  it('once, to each member waiting for a card: the plan, what is left, the next payment, the price, the card and how to sign in', async () => {
+    await run('membership', true, async () => {
+      expect(await queue()).toEqual([MEMBERSHIP, PASS])
+      expect(await queue()).toEqual([])
+      expect(await row(MEMBERSHIP)).toMatchObject({ kind: 'wix_membership', recipient: 'mo@example.com', order_id: null })
+      const email = await emailOf(MEMBERSHIP)
+      keepEmail('wix-membership', email)
+      const text = linesOf(email).join('\n')
+      expect(email.subject).toBe('Your membership has moved to our new website')
+      for (const words of ['Hi Mo,', '4 sessions left until 10 December 2026', 'Next payment: 10 December 2026', '£40 a month', 'before 10 December 2026', 'send you a code', 'no password', 'You can cancel any time before then']) expect(text).toContain(words)
+      expect(email.html).toContain('https://paddock.test/account/membership')
+    })
+  })
+
+  it('an unlimited plan says so; one session is one session; none is none', async () => {
+    await run('membership-sessions', true, async () => {
+      await queue()
+      const says = async () => linesOf(await emailOf(MEMBERSHIP)).join('\n')
+      await db.query('UPDATE membership_credit_periods SET credits_allocated = 1 WHERE membership_id = $1', [ID.membership])
+      expect(await says()).toContain('1 session left until')
+      await db.query('UPDATE membership_credit_periods SET credits_allocated = 0 WHERE membership_id = $1', [ID.membership])
+      expect(await says()).toContain('0 sessions left until')
+      await db.query('UPDATE membership_plans SET is_unlimited = true WHERE id = $1', [ID.plan])
+      const unlimited = await says()
+      expect(unlimited).toContain('Unlimited sessions')
+      expect(unlimited).not.toContain('sessions left')
+    })
+  })
+
+  it('one already cancelled on Wix is told its last day, and is asked for no card', async () => {
+    await run('membership-ending', true, async () => {
+      await set("cancel_effective_date = '2026-12-09'")
+      expect(await queue()).toContain(MEMBERSHIP)
+      const email = await emailOf(MEMBERSHIP)
+      keepEmail('wix-membership-ending', email)
+      const text = linesOf(email).join('\n')
+      expect(text).toContain('Your membership ends on 9 December 2026. There’s nothing more to pay.')
+      expect(text).not.toMatch(/card|Next payment|a month/i)
+    })
+  })
+
+  it('one whose payment day had gone by is told it is due, never to add a card before a day that has passed', async () => {
+    await run('membership-late', true, async () => {
+      await set("subscription_status = 'past_due'")
+      at('2026-12-12T09:00:00Z')
+      expect(await queue()).toContain(MEMBERSHIP)
+      const email = await emailOf(MEMBERSHIP)
+      keepEmail('wix-membership-late', email)
+      const text = linesOf(email).join('\n')
+      for (const words of ['Payment due: 10 December 2026', 'We still need a card for your membership. Add one by 14 December 2026 to keep it.', 'We’ll take the £40 when you do']) expect(text).toContain(words)
+      expect(text).not.toMatch(/Next payment|before 10 December|sessions? left|any time before/)
+    })
+  })
+
+  it('W110b: the last day it gives is its three days’ own once they have started, and counted from now before; the payment day itself reads as due', async () => {
+    await run('membership-late-day', true, async () => {
+      const says = async () => linesOf(await emailOf(MEMBERSHIP)).join('\n')
+      at('2026-12-10T09:00:00Z')
+      await queue()
+      expect(await says()).toContain('Add one by 12 December 2026 to keep it.')
+      expect(await says()).not.toMatch(/before 10 December|sessions? left/)
+      await set("subscription_status = 'past_due'")
+      await insert(db, 'audit_log', { actor_type: 'system', action: NO_CARD_ACTION, entity_type: 'membership', entity_id: ID.membership, details: '{}' })
+      at('2026-12-11T15:00:00Z')
+      expect(await says()).toContain('Add one by 12 December 2026 to keep it.')
+      // Before the day it is asked for by that day, as before.
+      await set("subscription_status = 'active'")
+      at('2026-12-09T15:00:00Z')
+      expect(await says()).toContain('Please add it in your account before 10 December 2026.')
+    })
+  })
+
+  it.each([
+    ['not from Wix', 'wix_order_id = NULL, credits_from = NULL'],
+    ['with a card set up', "stripe_subscription_id = 'sub_mo'"],
+    ['ended', "subscription_status = 'cancelled', cancel_effective_date = '2026-12-09'"],
+    ['past its last day', "cancel_effective_date = '2026-11-09'"],
+  ])('not to one %s', async (name, sql) => {
+    await run(`membership-not-${name}`, true, async () => {
+      await set(sql)
+      expect(await queue()).toEqual([PASS])
+    })
+  })
+
+  it('sends nothing when a card was added, or it ended, before it went; nor to a closed account, nor with no address', async () => {
+    await run('membership-no-longer', true, async () => {
+      await queue()
+      await set("stripe_subscription_id = 'sub_mo'")
+      expect(await made(MEMBERSHIP)).toEqual({ kind: 'skip', reason: 'card_added' })
+      await set("stripe_subscription_id = NULL, subscription_status = 'cancelled'")
+      expect((await made(MEMBERSHIP)).kind).toBe('skip')
+      await db.query(CLOSE_ACCOUNT_SQL, [ID.member])
+      expect(await made(MEMBERSHIP)).toEqual({ kind: 'skip', reason: 'account_closed' })
+    })
+    await run('membership-closed', true, async () => {
+      await db.query(CLOSE_ACCOUNT_SQL, [ID.member])
+      expect(await queue()).toEqual([PASS])
+    })
+    await run('membership-no-address', true, async () => {
+      await db.query("UPDATE customers SET email = ' ' WHERE id = $1", [ID.member])
+      expect(await queue()).toEqual([PASS])
+    })
+  })
+})
+
+describe('on: the card reminders', () => {
+  it('three days before from 09:00 in London, and on the day; not between, not after, and once each', async () => {
+    await run('reminders', true, async () => {
+      await queue()
+      for (const [moment, keys] of [
+        ['2026-12-06T12:00:00Z', []],
+        ['2026-12-07T08:59:00Z', []],
+        ['2026-12-07T09:00:00Z', [reminder(3)]],
+        ['2026-12-07T15:00:00Z', []],
+        ['2026-12-08T12:00:00Z', []],
+        ['2026-12-09T12:00:00Z', []],
+        ['2026-12-10T08:59:00Z', []],
+        ['2026-12-10T09:00:00Z', [reminder(0)]],
+        ['2026-12-10T15:00:00Z', []],
+        ['2026-12-11T12:00:00Z', []],
+      ] as const) {
+        at(moment)
+        expect(await queue(), moment).toEqual(keys)
+      }
+    })
+  })
+
+  it('says the plan, the amount and the day, and what happens without a card; on the day it says today', async () => {
+    await run('reminder-words', true, async () => {
+      await queue()
+      at('2026-12-07T09:00:00Z')
+      await queue()
+      const before = await emailOf(reminder(3))
+      keepEmail('wix-card-reminder', before)
+      expect(before.subject).toBe('Add a card before 10 December 2026 to keep your membership')
+      expect(linesOf(before).join('\n')).toContain('payment of £40 is on 10 December 2026')
+      expect(before.html).toContain('https://paddock.test/account/membership')
+      at('2026-12-10T09:00:00Z')
+      await queue()
+      const today = await emailOf(reminder(0))
+      keepEmail('wix-card-reminder-today', today)
+      expect(today.subject).toBe('Your membership payment is due today')
+      expect(linesOf(today).join('\n')).toContain('payment of £40 is due today')
+      // The first, if it only goes now, says so as it is now; after the day neither goes.
+      expect((await emailOf(reminder(3))).subject).toBe('Your membership payment is due today')
+      at('2026-12-11T00:01:00Z')
+      expect(await made(reminder(0))).toEqual({ kind: 'skip', reason: 'too_late' })
+    })
+  })
+
+  it('not on the day the first email went, which has just said it; nor once there is a card, one being set up, or a cancel', async () => {
+    await run('reminder-first-day', true, async () => {
+      at('2026-12-07T10:00:00Z')
+      expect(await queue()).toEqual([MEMBERSHIP, PASS])
+      at('2026-12-10T09:00:00Z')
+      expect(await queue()).toEqual([reminder(0)])
+    })
+    const none = async (name: string, change: () => Promise<unknown>) =>
+      run(`reminder-not-${name}`, true, async () => {
+        await queue()
+        at('2026-12-07T09:00:00Z')
+        await change()
+        expect(await queue(), name).toEqual([])
+      })
+    await none('card', () => set("stripe_subscription_id = 'sub_mo'"))
+    await none('cancelled', () => set("cancel_effective_date = '2026-12-09'"))
+    await none('being-set-up', () => insert(db, 'audit_log', { actor_type: 'customer', actor_id: ID.member, action: FIRST_PAYMENT_ACTION, entity_type: 'membership', entity_id: ID.membership, details: JSON.stringify({ state: 'started', startId: 'one' }) }))
+    await none('not-from-wix', () => set('wix_order_id = NULL, credits_from = NULL'))
+  })
+
+  it('sends nothing once the card is added, or the day has moved', async () => {
+    await run('reminder-no-longer', true, async () => {
+      await queue()
+      at('2026-12-07T09:00:00Z')
+      await queue()
+      await set("next_renewal_date = '2026-12-20'")
+      expect(await made(reminder(3))).toEqual({ kind: 'skip', reason: 'date_changed' })
+      await set("stripe_subscription_id = 'sub_mo'")
+      expect(await made(reminder(3))).toEqual({ kind: 'skip', reason: 'card_added' })
+    })
+  })
+})
+
+describe('on: your sessions have moved', () => {
+  it('once for each pass with sessions left: how many, until when, and how to use them', async () => {
+    await run('pass', true, async () => {
+      expect(await queue()).toContain(PASS)
+      const email = await emailOf(PASS)
+      keepEmail('wix-pass', email)
+      const text = linesOf(email).join('\n')
+      expect(email).toMatchObject({ to: 'sam@example.com', subject: 'Your sessions have moved to our new website' })
+      for (const words of ['Hi Sam,', '3 sessions left', 'Use them by 1 January 2030', 'send you a code', 'no password']) expect(text).toContain(words)
+      await db.query('UPDATE customer_session_passes SET sessions_remaining = 1')
+      const one = linesOf(await emailOf(PASS)).join('\n')
+      expect(one).toContain('1 session left')
+      expect(one).toContain('Use it by 1 January 2030')
+      await db.query('UPDATE customer_session_passes SET sessions_remaining = 0')
+      expect(await made(PASS)).toEqual({ kind: 'skip', reason: 'no_sessions_left' })
+    })
+  })
+
+  it.each([
+    ['not from Wix', 'wix_order_id = NULL'],
+    ['used up', 'sessions_remaining = 0'],
+    ['past its day', "expiry_date = '2026-11-09'"],
+  ])('not for one %s', async (name, sql) => {
+    await run(`pass-not-${name}`, true, async () => {
+      // eslint-disable-next-line no-restricted-syntax -- test data only: each `sql` is a literal written above
+      await db.query(`UPDATE customer_session_passes SET ${sql}`)
+      expect(await queue()).toEqual([MEMBERSHIP])
+    })
+  })
+})

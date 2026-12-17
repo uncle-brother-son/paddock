@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CARD_EXPIRED, EVERY_ATTENTION, FULL_DASHBOARD, NEW_DASHBOARD, SESSION_PASS, SPARSE_DASHBOARD } from '@/components/account/sample-dashboard'
-import { customerDashboardOutputSchema, type CustomerDashboardOutput } from '@/contracts/customer-account'
+import { WAITING_PAYMENT_DUE } from '@/components/account/sample-memberships'
+import { customerDashboardOutputSchema, type CustomerDashboardOutput, type CustomerMembershipPaymentFailed } from '@/contracts/customer-account'
 
 import { ACCOUNT_ASKS, ACCOUNT_READ_ADDRESS } from './api'
 import { attentionCard, DASHBOARD_PRESSES, dashboardView, type DashboardPresses, type DashboardView } from './dashboard'
@@ -183,6 +184,11 @@ describe('W92d: the Dashboard', () => {
     // With the card press not built, neither is said (WQ198), card or no card.
     const NONE: DashboardPresses = { ...DASHBOARD_PRESSES, membership: { ...DASHBOARD_PRESSES.membership, updateCard: false } }
     expect(failed(noCard, NONE)).toEqual(['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November.', null])
+    // W110b: one from Wix with no card here, as its Membership card says it; and while a card is being set up.
+    const due = WAITING_PAYMENT_DUE.paymentFailed as CustomerMembershipPaymentFailed
+    const fromWix = (paymentFailed: CustomerMembershipPaymentFailed): CustomerDashboardOutput => ({ ...noCard, attention: noCard.attention.map((item) => (item.kind === 'payment_failed' ? { ...item, paymentFailed } : item)) })
+    expect(failed(fromWix(due))).toEqual(['payment_failed', 'Membership payment failed', 'We still need a card for your membership. Add one by 14 November 2026 to keep it.', ['card', 'Add card', null]])
+    expect(failed(fromWix({ ...due, noCardYet: { by: '2026-11-14', settingUp: true } }))?.[2]).toBe('We’re setting up your card with our payment provider. There’s nothing more you need to do.')
   })
 
   it('not drawn: an expired card, a card with no brand, a month Stripe never gives, a Payment needed booking with no pay-by', () => {

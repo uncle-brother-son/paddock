@@ -490,7 +490,7 @@ describe('the detail (getCustomerDetail)', () => {
           })
           expect(Object.keys(mo['memberships']?.[0] ?? {}).some((name) => name.startsWith('pdc_'))).toBe(false)
           expect(Object.keys(mo['memberships']?.[0] ?? {}).sort()).toEqual(
-            [...CUSTOMER_MEMBERSHIP_COLUMNS, 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override'].sort()
+            [...CUSTOMER_MEMBERSHIP_COLUMNS, 'plan_name', 'plan_is_unlimited', 'current_period_end', 'current_period_credits_allocated', 'current_period_credits_remaining', 'refunded', 'waiting_for_card', 'payment_date_changed_at', 'payment_date_change_blocked', 'payment_date_change_needs_override'].sort()
           )
           // W40 (W35 row 10): the rows are read by memberships/list.ts now, and say whether the membership was refunded.
           expect(mo['memberships']?.[0]?.['refunded']).toBe(false)
@@ -619,13 +619,15 @@ describe('the detail (getCustomerDetail)', () => {
     }
     const sent = (table: string) => columnsOf(table).filter((column) => !(CUSTOMER_COLUMNS_NOT_SENT as readonly string[]).includes(column))
     // W92c2 (WQ201): and the membership's add-on credit period (migration 042), which no screen reads.
-    expect([...CUSTOMER_COLUMNS_NOT_SENT]).toEqual(['order_line_item_id', 'addon_credits_period_id'])
+    // W110 (migration 055): and which Wix order it came from, and the day its credits count from.
+    expect([...CUSTOMER_COLUMNS_NOT_SENT]).toEqual(['order_line_item_id', 'addon_credits_period_id', 'wix_order_id', 'credits_from'])
     for (const table of ['customer_memberships', 'customer_session_passes']) expect(columnsOf(table), table).toContain('order_line_item_id')
     expect(columnsOf('customer_memberships')).toContain('addon_credits_period_id')
     expect([...CUSTOMER_MEMBERSHIP_COLUMNS]).toEqual(sent('customer_memberships'))
     expect([...CUSTOMER_PASS_COLUMNS]).toEqual(sent('customer_session_passes'))
     expect(Object.keys(customerMembershipRowSchema.shape)).not.toContain('order_line_item_id')
     expect(Object.keys(customerMembershipRowSchema.shape)).not.toContain('addon_credits_period_id')
+    for (const column of ['wix_order_id', 'credits_from']) expect(Object.keys(customerMembershipRowSchema.shape)).not.toContain(column)
     expect(Object.keys(customerSessionPassRowSchema.shape)).not.toContain('order_line_item_id')
     for (const column of CUSTOMER_MEMBERSHIP_COLUMNS) expect(Object.keys(customerMembershipRowSchema.shape), column).toContain(column)
     for (const column of CUSTOMER_PASS_COLUMNS) expect(Object.keys(customerSessionPassRowSchema.shape), column).toContain(column)

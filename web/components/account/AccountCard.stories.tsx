@@ -30,7 +30,7 @@ import { AccountShell } from './AccountShell'
 import { answered, SAMPLE_ACCOUNT_PICTURES } from './sample-bookings'
 import { EVERY_ATTENTION, FULL_DASHBOARD, FULL_SECTIONS } from './sample-dashboard'
 import { NO_PAYMENTS } from './sample-membership-payments'
-import { ACTIVE, ONE_ACTIVE, PAYMENT_FAILED } from './sample-memberships'
+import { ACTIVE, ONE_ACTIVE, PAYMENT_FAILED, WAITING_PAYMENT_DUE } from './sample-memberships'
 import {
   CARD_CONFIRMED,
   CARD_DECLINED,
@@ -2454,6 +2454,29 @@ export const AddFromMembershipMobile: Story = {
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)', 'Cancel membership']))
     await slidAway(popup)
     await noSideways()
+  },
+}
+
+/**
+ * W110, not drawn: a membership from Wix whose payment day came with no card. Saving the card takes the payment itself, so
+ * the popup says so as it does for a failed renewal ("Save card and pay £45"), with nothing else asked of the Worker.
+ */
+export const AddFromWixDue: Story = {
+  name: 'A membership from Wix, its payment due: Add card, Save card and pay (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ memberships: { memberships: [WAITING_PAYMENT_DUE] } }),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('button', { name: 'Add card' })).toBeVisible()
+    const popup = await opened(canvasElement, 'Add card')
+    await within(popup).findByRole('radio', { name: 'Google Pay' })
+    await partsApart(popup, ['methods', 'confirm', 'buttons'])
+    await expect(confirmOf(popup)).toEqual(CONFIRM_NEW)
+    await typeCard(popup)
+    await userEvent.click(mainButton(popup, SAVE_AND_PAY))
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card added')
+    // The card's two presses and no payment of its own.
+    await expect([QUOTE_CALL.mock.calls.length, SAVE_CALL.mock.calls.length, PAY_CALL.mock.calls.length]).toEqual([0, 1, 0])
+    await slidAway(popup)
   },
 }
 

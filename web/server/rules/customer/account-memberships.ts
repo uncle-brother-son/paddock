@@ -35,6 +35,7 @@ import type { CustomerMembership, CustomerMembershipNextTry, CustomerMembershipP
 import type { Queryable } from '@/server/db'
 import { cancelOffered, MINIMUM_TERM_MONTHS, membershipEnd } from '@/server/rules/memberships/cancel'
 import { londonDateOfSeconds } from '@/server/rules/memberships/payment-date'
+import { CARD_BEING_SET_UP_SQL, CARD_BY_SQL, NO_CARD_SINCE_SQL, RENEWAL_MOMENT, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
 import { LONDON_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
@@ -81,7 +82,8 @@ SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
        mp.is_unlimited, COALESCE(mp.addons_included, 0) AS addons_included, m.addon_credits_remaining, m.bonus_addon_credits,
        m.is_herd, (m.herd_override IS NULL) AS herd_by_rule, (${HERD_FROM_SQL})::text AS herd_from,
        (CASE WHEN m.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text AS price,
-       c.saved_card_brand, c.saved_card_last4,
+       c.saved_card_brand, c.saved_card_last4, ${WAITING_SQL('m')} AS waiting, ${CARD_BEING_SET_UP_SQL('m')} AS setting_up,
+       COALESCE(now() >= ${RENEWAL_MOMENT('m')}, false) AS renewal_come, ${CARD_BY_SQL(NO_CARD_SINCE_SQL('m'))}::text AS card_by,
        m.stripe_subscription_id, c.stripe_customer_id,
        (SELECT count(*)::int FROM bookings b
          WHERE ${BOOKINGS_TO_PAY_SQL}) AS bookings_to_pay,
@@ -144,6 +146,12 @@ interface MembershipFacts {
   price: string | null
   saved_card_brand: string | null
   saved_card_last4: string | null
+  /** W110: from Wix, with no card here yet; and one is being set up. */
+  waiting: boolean
+  setting_up: boolean
+  /** W110b: the renewal's moment has come; and, once its three days have started, the last day a card keeps it. */
+  renewal_come: boolean
+  card_by: string | null
   stripe_subscription_id: string | null
   stripe_customer_id: string | null
   bookings_to_pay: number
@@ -295,8 +303,9 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
         : // The day they would join, only while the membership still runs on it (a cancelling one may end first).
           { member: false, on: row.herd_by_rule && row.herd_from !== null && (endsOn === null || row.herd_from < endsOn) ? row.herd_from : null },
     nextPayment: !ended && nextRenews ? { amount: row.price as string, on: row.next_renewal_date as string } : null,
-    minimumTerm: !ended && billing === 'monthly' ? { months: MINIMUM_TERM_MONTHS, complete: minimumTermComplete(row) } : null,
-    card: !ended && row.saved_card_last4 ? { brand: row.saved_card_brand, last4: row.saved_card_last4 } : null,
+    // W110: one waiting for a card can be cancelled any time before its payment day.
+    minimumTerm: !ended && billing === 'monthly' && !row.waiting ? { months: MINIMUM_TERM_MONTHS, complete: minimumTermComplete(row) } : null,
+    card: !ended && !row.waiting && row.saved_card_last4 ? { brand: row.saved_card_brand, last4: row.saved_card_last4 } : null,
     paymentFailed:
       status === 'payment_failed'
         ? {
@@ -305,10 +314,13 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
             nextTry: stripeSays?.nextTry ?? { kind: 'unknown' },
             bookingsToPay: Number(row.bookings_to_pay),
             payBy: row.pay_by,
+            ...(row.waiting && !row.setting_up ? { takenOnSave: true as const } : {}),
+            ...(row.waiting ? { noCardYet: { by: row.card_by, settingUp: row.setting_up } } : {}),
           }
         : null,
     // W92fg-fixes (the W92g report's noticed 1): W40's own standing checks, so a paused or status-less one offers none.
     offers: { cancel: !ended && cancelOffered({ subscription_status: row.subscription_status, cancel_effective_date: row.last_day, next_renewal_date: row.next_renewal_date }) },
+    ...(row.waiting ? { waitingForCard: { settingUp: row.setting_up, ...(status === 'active' && row.renewal_come && !row.setting_up ? { due: true as const } : {}) } } : {}),
   }
 }
 

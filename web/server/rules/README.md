@@ -6539,3 +6539,40 @@ Order`, `Ordered Product`, `Booked Session`, `Booked Event`. Not by a member of 
 
 Tests: `klaviyo/*.test.ts` (`klaviyo-postgres.test.ts`: two runs at once), `server/klaviyo/client.test.ts`, `customer/close.test.ts`,
 `testing/migration-054.test.ts`, `server/scheduled.test.ts`, with `testing/fake-klaviyo.ts`. No test can reach the real Klaviyo.
+
+## The import from Wix, and a membership waiting for a card (W110; migration 055)
+
+**The import** is a tool, not a route: `scripts/import-wix/` (its README has how to run it, run it again and undo it). It writes as
+the Worker's own role, in one transaction, and calls nobody. What the rules here must know of an imported row is on the row:
+`customer_memberships.wix_order_id` and `credits_from`, `customer_session_passes.wix_order_id`, `bookings.wix_booking_id`,
+`paid_elsewhere` ("Paid on Wix", what staff read) and `wix_overlap`. `import_rows` is the tool's own, read by nothing else.
+
+**A paid booking from Wix has no order.** `price_paid` is what Wix took, when its file says, and £0 when it doesn't; a cancel gives
+that back as store credit, never to a card. One not paid on Wix is `payment_needed` with no `payment_due_by`, so the lapse sweep
+(W43) never cancels it: it waits for the desk.
+
+**Waiting for a card** (`memberships/waiting-for-card.ts` has the whole rule; `waiting-sql.ts` is how the reads ask) is worked out,
+never stored: a Wix order, no subscription, active or past due, no last day. It is used as any other until its renewal date.
+
+| What happens | What is done |
+|---|---|
+| A card is saved by a press (the account's Add card, or the reader) before the renewal | One subscription, on trial until noon in London on the renewal date: nothing is taken before it |
+| The same, after it | The month that was due is charged at once, and the day of the month is kept |
+| No card by noon on the day, the Wix emails off | Nothing (W110b): it runs on as waiting for a card, with the payment showing as due |
+| No card by noon on the day, the Wix emails on (or turned on since) | As a renewal that failed: past due, and its credit bookings after the paid days need paying for. No Stripe call. Its three days start here |
+| Still none three days after that | It ends, its last day the one before the payment was due. Not while the Wix emails are off |
+| The bank says no | The card stays saved; only another press tries again |
+| Stripe refuses for another reason | Tried again each hour, and shown to staff |
+| No clear answer | Reconcile sends the same request under the same key; after 23 hours it looks for the subscription first |
+
+The record is audit rows (`membership.first_payment`), as `left.ts` keeps its steps. A card saved before the import, or at the
+checkout, starts nothing: nobody has said this membership may be charged to it. `CARD_BEING_SET_UP_SQL` is always true or false,
+never null, because it is asked with `NOT`.
+
+**The emails** (`email/wix-emails.ts`, `compose-wix.ts`) are `wix_membership`, `wix_card_reminder` and `wix_pass`, written by the
+5-minute schedule while `email_settings.wix_emails` is on. While it is off, every email about an imported membership or pass is held
+where it is claimed (`WIX_HOLD_SQL`), not dropped. A new kind of email about a membership or a pass is held too, if its
+`subject_id` is the membership or the pass.
+
+**A gift card's code is compared by its key** (`lib/checkout/code-key.ts`, `GIFT_CARD_KEY_SQL`): capitals, with no spaces or dashes.
+Wix's codes aren't in the club's format. A discount code is still compared as it is typed.

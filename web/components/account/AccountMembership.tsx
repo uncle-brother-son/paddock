@@ -435,6 +435,7 @@ export function AccountMembership({
           open={cardOpen}
           mode={cardTurn.mode}
           pay={cardTurn.pay}
+          takes={cardTurn.takes}
           recurring={cardRecurringOf(answered, window.location.origin)}
           calls={writes}
           seam={cardSeam}

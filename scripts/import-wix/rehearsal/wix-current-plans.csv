@@ -1,0 +1,11 @@
+orderId,plan,status,pay,created,start,end,nextPayment,autoRenewCanceled,recurring,total,memberId,email,creditAmount,sessionsLeft
+00000000-0000-4000-8000-00000000a001,4 Sessions (Monthly),ACTIVE,PAID,2026-03-28,2026-03-28,,2026-12-28,0,R,45.00,m1,wayne+wix1@unclebrotherson.com,4,2
+00000000-0000-4000-8000-00000000a002,8 Sessions (Monthly),ACTIVE,PAID,2026-10-05,2026-10-05,,2027-01-05,0,R,80.00,m2,wayne+wix2@unclebrotherson.com,8,5
+00000000-0000-4000-8000-00000000a003,Unlimited Sessions (Monthly),ACTIVE,PAID,2025-05-31,2025-05-31,,2026-12-31,0,R,120.00,m3,wayne+wix3@unclebrotherson.com,,
+00000000-0000-4000-8000-00000000a004,4 Sessions (Monthly),ACTIVE,PAID,2026-02-28,2026-02-28,2027-01-10,2027-01-10,1,R,45.00,m4,wayne+wix4@unclebrotherson.com,4,1
+00000000-0000-4000-8000-00000000a005,4 Sessions (Monthly),ACTIVE,UNPAID,2026-06-15,2026-06-15,,2026-12-15,0,R,45.00,m5,wayne+wix5@unclebrotherson.com,4,3
+00000000-0000-4000-8000-00000000a006,4 Sessions (Monthly),ACTIVE,PAID,2026-08-20,2026-08-20,,2027-01-20,0,R,45.00,m6,wayne+wix6@unclebrotherson.com,4,4
+00000000-0000-4000-8000-00000000a016,4 Sessions (Monthly),ACTIVE,PAID,2026-11-29,2026-11-29,,2026-12-29,0,R,45.00,m6,wayne+wix6@unclebrotherson.com,4,0
+00000000-0000-4000-8000-00000000a007,4 Sessions (Monthly),PAUSED,PAID,2026-07-01,2026-07-01,,,0,R,45.00,m7,wayne+wix7@unclebrotherson.com,4,2
+00000000-0000-4000-8000-00000000a008,5 Session Package,ACTIVE,PAID,2026-11-11,2026-11-11,2027-05-11,,0,1,80.00,m8,wayne+wix8@unclebrotherson.com,5,3
+00000000-0000-4000-8000-00000000a009,2 Session Package,ACTIVE,PAID,2026-12-15,2026-12-15,2027-01-15,,0,1,30.00,m9,wayne+wix9@unclebrotherson.com,2,1

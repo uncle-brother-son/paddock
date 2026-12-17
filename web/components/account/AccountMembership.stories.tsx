@@ -12,7 +12,7 @@ import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
 import { answered } from './sample-bookings'
 import { NO_PAYMENTS } from './sample-membership-payments'
-import { ACTIVE, BONUS_CREDITS, EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
+import { ACTIVE, BONUS_CREDITS, EVERY_STATE, FROM_WIX, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
 import { NO_WRITES } from './sample-writes'
 
 // W92c: the account's Membership (Figma 02 Designs - Stage 1, Light: 1062:7645, on a phone 1090:16369; Ended
@@ -491,6 +491,40 @@ export const NoCardSavedMobile: Story = {
     await drawn(canvasElement)
     await expect(cards(canvasElement).map(pressesOf)).toEqual([['Add card', 'Cancel membership'], ['Add card']])
     await expect(within(cards(canvasElement)[1] as HTMLElement).getByText(/Add a card to keep your membership\.$/)).toBeVisible()
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/**
+ * W110, not drawn: memberships from Wix with no card here yet. The first asks for one, where a failed payment's note is,
+ * and Add card stands out beside Cancel membership; the second's card is being set up; the third's payment day came first, and
+ * it has until a day to add one; the fourth's came before anybody was told, so it runs on with its payment due (W110b).
+ */
+export const FromWix: Story = {
+  name: 'From Wix, waiting for a card (not drawn)',
+  ...shown(page(FROM_WIX)),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    const [waiting, settingUp, due, notTold] = cards(canvasElement) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+    const note = (card: HTMLElement) => [...(card.querySelector('[data-payment-failed-note]') as HTMLElement).children].map((line) => line.textContent)
+    await expect(note(waiting)).toEqual(['Add a card before 12 November 2026 to keep your membership. We’ll take £45 from it that day, and nothing before.'])
+    await expect(note(settingUp)).toEqual(['We’re setting up your card with our payment provider. There’s nothing more you need to do.'])
+    await expect(note(due)).toEqual(['We still need a card for your membership. Add one by 14 November 2026 to keep it.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
+    await expect(note(notTold)).toEqual(['We still need a card for your membership. Add one to keep it.'])
+    await expect(within(notTold).getByText('Payment due')).toBeVisible()
+    await expect([waiting, settingUp, due, notTold].map(pressesOf)).toEqual([['Add card', 'Cancel membership'], ['Add card', 'Cancel membership'], ['Add card'], ['Add card', 'Cancel membership']])
+    const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name: saidName(name) })).backgroundColor
+    await expect(look(waiting, 'Add card')).toBe(look(due, 'Add card'))
+    await expect(look(waiting, 'Add card')).not.toBe(look(waiting, 'Cancel membership'))
+  },
+}
+
+/** On a phone: nothing scrolls sideways. */
+export const FromWixMobile: Story = {
+  name: 'From Wix, waiting for a card, on a phone (not drawn)',
+  ...shown(page(FROM_WIX), 'mobile'),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }

@@ -29,6 +29,7 @@ import { askDetails as askDetailsRoute, askEmailOnFile, type AskDetails, type As
 import { KEPT_STORAGE_KEYS } from '@/lib/checkout/attempt'
 import { cardFieldProblems, EMPTY_CARD } from '@/lib/checkout/card-fields'
 import { fieldIdOf, problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } from '@/lib/checkout/check'
+import { codeKey } from '@/lib/checkout/code-key'
 import { typedDate } from '@/lib/checkout/dates'
 import { checkoutInput, NO_FIELDS, partyFor, type CheckoutFields, type Held, type PartyFields, type PayWith, type PersonFields } from '@/lib/checkout/form'
 import { offerValue, type Offer } from '@/lib/checkout/offers'
@@ -728,7 +729,7 @@ export function Checkout({
     },
     onApply: () => {
       const typed = codeTyped.trim()
-      if (typed === '' || fields.codes.some((code) => code.toUpperCase() === typed.toUpperCase())) return
+      if (typed === '' || fields.codes.some((code) => codeKey(code) === codeKey(typed))) return
       setCodeWords(null)
       setCodeTried(typed)
       set({ codes: [...fields.codes, typed].slice(0, 11) })

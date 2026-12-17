@@ -14,8 +14,10 @@ import 'server-only'
 import type { ApiErrorCode, BookingChangePayAsk, BookingChangePayInput, BookingChangePayQuote } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { codeKey } from '@/lib/checkout/code-key'
 import { choosePayment, normaliseCode, sortCodes, type CodeLimiter, type SortedCode } from '@/server/rules/orders/checkout-quote'
 import { CODE_WORDS } from '@/server/rules/orders/checkout-words'
+import { GIFT_CARD_KEY_SQL } from '@/server/rules/orders/gift-card-code'
 import type { BasketRedeemedGiftCardFacts } from '@/server/rules/orders/load-basket'
 import { CUSTOMER_CHANGE_WORDS } from './change-words'
 
@@ -32,7 +34,7 @@ const GIFT_CARD_FIELD = 'giftCard'
 // --- The gift card's code
 
 const GIFT_CARD_SQL = `SELECT g.id, g.code, g.remaining_balance::text AS remaining_balance, g.voided, g.expiry_date::text AS expiry_date
-  FROM gift_cards g WHERE g.code = $1::text`
+  FROM gift_cards g WHERE ${GIFT_CARD_KEY_SQL} = $1::text`
 
 type GiftCard = BasketRedeemedGiftCardFacts & { code: string }
 
@@ -40,7 +42,7 @@ type GiftCard = BasketRedeemedGiftCardFacts & { code: string }
 async function giftCardTyped(db: Queryable, typed: string | null, limiter: CodeLimiter | null): Promise<{ sorted: SortedCode; card: GiftCard | null } | null> {
   const code = normaliseCode(typed ?? '')
   if (code === '') return null
-  const card = (await db.query<GiftCard>(GIFT_CARD_SQL, [code]))[0] ?? null
+  const card = (await db.query<GiftCard>(GIFT_CARD_SQL, [codeKey(code)]))[0] ?? null
   const [sorted] = await sortCodes([code], { gift_card_codes: card ? [{ code: card.code, id: card.id }] : [], promo_codes: [] }, limiter)
   return sorted ? { sorted, card } : null
 }

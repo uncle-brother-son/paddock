@@ -536,6 +536,13 @@ export const customerMembershipPaymentFailedSchema = z.strictObject({
   nextTry: customerMembershipNextTrySchema,
   bookingsToPay: z.number().int(),
   payBy: moment.nullable(),
+  /** W110: a membership from Wix whose payment day came with no card: adding one takes the payment at once. Only when it does. */
+  takenOnSave: z.literal(true).optional(),
+  /**
+   * W110b: a membership from Wix with no card here, which no payment was ever tried for. `by`: the last day a card added keeps
+   * it (YYYY-MM-DD); null when that isn't known. `settingUp`: one was added, and is still being set up. Only for those.
+   */
+  noCardYet: z.strictObject({ by: z.string().nullable(), settingUp: z.boolean() }).optional(),
 })
 export type CustomerMembershipPaymentFailed = z.infer<typeof customerMembershipPaymentFailedSchema>
 
@@ -599,6 +606,13 @@ export const customerMembershipSchema = z.strictObject({
    * membership, or one with no status, reads as active but offers no Cancel.
    */
   offers: z.strictObject({ cancel: z.boolean() }),
+  /**
+   * W110: a membership from Wix with no card here yet (memberships/waiting-for-card.ts): it runs until `nextPayment`'s day,
+   * and that payment needs a card. `settingUp`: one was added, and is still being set up. Only while it waits (`card` is
+   * then null, whatever card the account has saved: no payment is taken from that one). `due` (W110b): that day has come and
+   * the membership runs on, so a card added pays it at once.
+   */
+  waitingForCard: z.strictObject({ settingUp: z.boolean(), due: z.literal(true).optional() }).optional(),
 })
 export type CustomerMembership = z.infer<typeof customerMembershipSchema>
 

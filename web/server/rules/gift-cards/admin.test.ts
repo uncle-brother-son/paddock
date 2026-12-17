@@ -597,6 +597,18 @@ describe('the list and the history', () => {
     })
   })
 
+  it('W110: a code from Wix, and the club’s own, is found whole or in part, with or without its dashes and spaces', async () => {
+    await seeded(async () => {
+      for (const code of ['WXRH-3B8V-LN6C-5HJE', 'PWC-AAAA2222']) await insert(db, 'gift_cards', { type: 'monetary', code, original_value: '10.00', remaining_balance: '10.00', origin: 'issued_as_credit', expiry_date: '2027-06-30', fulfillment_method: 'digital' })
+      const codes = async (search: string) => ((await list(search)).body.data as Array<{ code: string }>).map((card) => card.code)
+      for (const typed of ['WXRH-3B8V-LN6C-5HJE', 'wxrh3b8vln6c5hje', 'wxrh 3b8v ln6c 5hje', 'WXRH–3B8V', '3b8vln', '5HJE']) expect(await codes(typed), typed).toEqual(['WXRH-3B8V-LN6C-5HJE'])
+      for (const typed of ['PWC-AAAA2222', 'pwcaaaa2222', 'pwc aaaa 2222', '2222']) expect(await codes(typed), typed).toEqual(['PWC-AAAA2222'])
+      // A dash alone is text to find, not a code with nothing left of it (which would be every card).
+      expect((await codes('-')).sort()).toEqual(['PWC-AAAA2222', 'WXRH-3B8V-LN6C-5HJE'])
+      expect(await codes('–')).toEqual([])
+    })
+  })
+
   it('every card with its purchaser, newest first; money and dates as text', async () => {
     await seeded(async () => {
       // One made later comes first.

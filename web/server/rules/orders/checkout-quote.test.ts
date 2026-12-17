@@ -608,6 +608,34 @@ describe("the website's payment order (L7): store credit chosen, then gift cards
     expect(codes(notNeeded)[1]).toEqual(['PWC-AAAA2222', 'gift_card', '2222', '0.00', '10.00', 'not_needed'])
   })
 
+  // W110: the cards brought across from Wix keep their own codes, in another format than the club's.
+  const FROM_WIX = ["INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('WXRH-3B8V-LN6C-5HJE', 'monetary', 25, 25, 'customer_purchase', '2030-01-01'), ('PWC-AAAA2222', 'monetary', 10, 10, 'customer_purchase', '2030-01-01')"]
+
+  it.each([
+    ['as it is', 'WXRH-3B8V-LN6C-5HJE', '25.00', '5HJE'],
+    ['in small letters', 'wxrh-3b8v-ln6c-5hje', '25.00', '5HJE'],
+    ['with no dashes', 'WXRH3B8VLN6C5HJE', '25.00', '5HJE'],
+    ['with spaces', ' wxrh 3b8v ln6c 5hj e ', '25.00', '5HJE'],
+    ['with the dashes a phone makes', 'WXRH–3B8V—LN6C‑5HJE', '25.00', '5HJE'],
+    ['the club’s own, with no dash', 'pwcaaaa2222', '10.00', '2222'],
+    ['the club’s own, with spaces', 'PWC AAAA 2222', '10.00', '2222'],
+  ])('W110: a code from Wix or the club’s own, however it is typed (%s)', async (_, typed, used, last4) => {
+    const answer = await during(FROM_WIX, () => checkout({ ...two(), codes: [typed] }))
+    expect(codes(answer)).toEqual([[typed.trim().toUpperCase(), 'gift_card', last4, used, '0.00', null]])
+    expect(answer.checkout.giftCardsUsed).toBe(used)
+  })
+
+  it('W110: one card typed two ways pays once, and counts no wrong code; part of a code finds nothing', async () => {
+    const twice = await during(FROM_WIX, () => checkout({ ...two(), codes: ['WXRH-3B8V-LN6C-5HJE', 'wxrh3b8vln6c5hje'] }))
+    expect(codes(twice)).toEqual([['WXRH-3B8V-LN6C-5HJE', 'gift_card', '5HJE', '25.00', '0.00', null]])
+    expect([twice.checkout.giftCardsUsed, twice.checkout.toPay]).toEqual(['25.00', '15.00'])
+    for (const part of ['WXRH-3B8V-LN6C', '5HJE', 'WXRH', '-', ' - - ']) {
+      const answer = await during(FROM_WIX, () => checkout({ ...two(), codes: [part] }))
+      expect(answer.checkout.giftCardsUsed, part).toBe('0.00')
+      expect(answer.checkout.codes.map((row) => row.problem?.reason), part).toEqual(['not_recognised'])
+    }
+  })
+
   it('codes are never in the answer beyond what was typed (only the last four of a card)', async () => {
     const answer = await checkout({ ...two(), codes: ['seedcard'] })
     const text = JSON.stringify(answer)
@@ -656,7 +684,7 @@ describe('the wrong-code limit (W89a plan 4)', () => {
 
   it('only a code that is neither a discount nor a gift card counts', async () => {
     const counting = limiter(10)
-    await quoteBag(db, input({ codes: ['SEEDCARD', 'ALLTEN', 'NOPE1'] }), null, { codeLimiter: counting })
+    await quoteBag(db, input({ codes: ['SEEDCARD', 'seed-card', 'ALLTEN', 'NOPE1'] }), null, { codeLimiter: counting })
     expect(counting.calls).toBe(1)
   })
 

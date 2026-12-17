@@ -6221,12 +6221,42 @@ describe('staff app helpers', () => {
         /\{live \? \(\s+<>\s+\{formatDate\(m\.next_renewal_date\)\}\s+\{m\.payment_date_changed_at \? \([\s\S]{0,400}?<\/>\s+\) : \(\s+<span className="text-xs text-muted-foreground">—<\/span>\s+\)\}/
       )
       expect(source).toContain("{membershipOffersPaymentDateChange(status) && m.billing_frequency === 'monthly' ? (\n                        <ChangePaymentDateDialog")
-      // Retry payment on an overdue membership is unchanged (W47r).
-      expect(source).toContain("{m.subscription_status === 'past_due' ? (\n                        <RetryPaymentDialog")
+      // Retry payment on an overdue membership (W47r); W110: not on one waiting for a card, with no payment in Stripe yet.
+      expect(source).toContain("{m.subscription_status === 'past_due' && !m.waiting_for_card ? (\n                        <RetryPaymentDialog")
       expect(source.match(/<ChangePaymentDateDialog /g)).toHaveLength(1)
       expect(source.match(/formatDate\(m\.next_renewal_date\)/g)).toHaveLength(1)
       expect(source.match(/membershipCreditText\(\{/g)).toHaveLength(1)
       expect(source.match(/\{m\.addon_credits_remaining\}/g)).toHaveLength(1)
+    })
+
+    it('W110: "Waiting for a card" with the renewal date under the status, on both pages; what saving a card does, by the day', async () => {
+      type Waiting = { renewal: string; problem: 'confirming' | 'declined' | 'refused' | null; message: string | null }
+      const { WAITING_FOR_CARD, waitingForCardWords, waitingCardHint } = (await import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/waitingForCard.ts'))) as {
+        WAITING_FOR_CARD: string
+        waitingForCardWords: (waiting: Waiting, today?: string) => string
+        waitingCardHint: (memberships: { waiting_for_card?: Waiting | null }[], today?: string) => string | null
+      }
+      const none: Waiting = { renewal: '2026-12-30', problem: null, message: null }
+      expect(WAITING_FOR_CARD).toBe('Waiting for a card')
+      expect(waitingForCardWords(none, '2026-12-20')).toBe('Renewal date 30 Dec 2026: needs a card by then')
+      expect(waitingForCardWords(none, '2026-12-30')).toBe('Renewal date 30 Dec 2026: needs a card by then')
+      expect(waitingForCardWords(none, '2026-12-31')).toBe('Renewal date was 30 Dec 2026: the payment is due')
+      expect(waitingForCardWords({ ...none, problem: 'confirming' }, '2026-12-20')).toBe('Card added for the payment on 30 Dec 2026; waiting for Stripe to confirm it.')
+      expect(waitingForCardWords({ ...none, problem: 'declined', message: 'Your card was declined.' }, '2026-12-31')).toBe('The bank declined the payment for 30 Dec 2026. Your card was declined. Needs a different card.')
+      expect(waitingForCardWords({ ...none, problem: 'refused', message: 'No such price.' }, '2026-12-31')).toBe("The payment for 30 Dec 2026 couldn't be set up in Stripe. No such price. It is tried again every hour.")
+
+      const hint = (today: string) => waitingCardHint([{ waiting_for_card: null }, { waiting_for_card: none }], today)
+      expect(hint('2026-12-29')).toBe('Nothing is taken now. Saving a card sets up their membership, and its next payment is taken on 30 Dec 2026.')
+      expect(hint('2026-12-30')).toBe('Their membership payment is due today: saving a card sets it up, and the payment is taken today.')
+      expect(hint('2026-12-31')).toBe('Their membership payment was due on 30 Dec 2026: it is taken as soon as the card is saved.')
+      expect(waitingCardHint([{ waiting_for_card: null }, {}], '2026-12-31')).toBeNull()
+
+      expect(page('SubscriptionsPage.tsx')).toContain('<WaitingForCardNote waiting={sub.waiting_for_card} />')
+      const customers = page('CustomersPage.tsx')
+      expect(customers).toContain('<WaitingForCardNote waiting={m.waiting_for_card} />')
+      expect(customers).toContain('hint={waitingCardHint(detail.memberships) ??')
+      // Nothing in Stripe to try again: not offered beside the card just saved either.
+      expect(customers).toContain(".filter((m) => m.subscription_status === 'past_due' && !m.waiting_for_card)")
     })
 
     it("W92c2a (the W92c2 review's should-fix 2): the credit dialog's header shows the bonus beside the month's own add-on credits", () => {

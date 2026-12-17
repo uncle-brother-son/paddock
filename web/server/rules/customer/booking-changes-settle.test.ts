@@ -268,6 +268,7 @@ describe('paying for it (W92n, WQ241)', () => {
   it.each<[string, BookingChangePayAsk, string, string]>([
     ['store credit', { storeCredit: '20.00', giftCard: null }, '10.00', '40.00'],
     ['a gift card', { storeCredit: null, giftCard: 'SEEDCARD' }, '30.00', '20.00'],
+    ['a gift card, its code typed another way (W110)', { storeCredit: null, giftCard: 'seed-ca rd' }, '30.00', '20.00'],
     ['both', { storeCredit: '7.00', giftCard: 'seedcard ' }, '23.00', '27.00'],
   ])('on %s: confirmed in the press, with no order and nothing asked of Stripe', async (name, pay, balance, left) => {
     await run(`no-card-${name}`, async (context) => {

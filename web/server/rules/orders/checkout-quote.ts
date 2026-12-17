@@ -5,6 +5,7 @@
 // the same functions, so the checkout's figures and the money taken can't differ.
 import 'server-only'
 import type { BagCheckoutAnswer, BagPerson, BagQuoteInput, BasketProblem, CheckoutCodeReason, CheckoutFieldReason, PromoValidationFailureReason } from '@/contracts'
+import { codeKey } from '@/lib/checkout/code-key'
 import { PROMO_FAILURE_MESSAGES } from '@/server/rules/promo/promo-codes'
 import { CODE_WORDS, fieldWords } from './checkout-words'
 import { isAtLeastMinimumAge } from './guest-validation'
@@ -32,6 +33,9 @@ export function codesTyped(input: Pick<BagQuoteInput, 'promoCode' | 'codes'>): s
   return [...new Set(all)]
 }
 
+/** What the ids read looks the codes up by: each as typed (a discount code), and by its key (a gift card, W110). */
+export const codesToFind = (typed: readonly string[]): string[] => [...new Set([...typed, ...typed.map(codeKey)])]
+
 /** What the ids read found for the codes: gift cards by code, and which codes are discount codes. */
 export interface CodeIds {
   gift_card_codes: Array<{ code: string; id: string }>
@@ -50,7 +54,8 @@ const problem = (reason: CheckoutCodeReason) => ({ reason, message: CODE_WORDS[r
 /**
  * Each code: a discount code (the first; a second is "one discount per order"), else a gift card, else not recognised,
  * counted against the caller. Past the limit every code in the request is answered "too many tries" and none is used,
- * so the limit says nothing about which codes exist.
+ * so the limit says nothing about which codes exist. A gift card is found by its key, however its code is typed (W110);
+ * the same card typed a second way is left out, so its balance is never counted twice.
  */
 export async function sortCodes(codes: readonly string[], ids: CodeIds, limiter: CodeLimiter | null): Promise<SortedCode[]> {
   let discount = false
@@ -62,8 +67,9 @@ export async function sortCodes(codes: readonly string[], ids: CodeIds, limiter:
       discount = true
       continue
     }
-    const card = ids.gift_card_codes.find((row) => row.code === code)
+    const card = ids.gift_card_codes.find((row) => codeKey(row.code) === codeKey(code))
     if (card) {
+      if (sorted.some((row) => row.giftCardId === card.id)) continue
       sorted.push({ code, kind: 'gift_card', giftCardId: card.id, problem: null })
       continue
     }
@@ -136,7 +142,7 @@ export function choosePayment(args: {
   /** A gift card that can pay: its balance, what it pays, and whether it was needed at all before S1's take-back. */
   type Paying = { id: string; has: number; use: number; needed: boolean }
   const lines = args.sorted.map((row): { base: Code; paying: Paying | null } => {
-    const base: Code = { code: row.code, kind: row.kind, last4: row.kind === 'gift_card' ? row.code.slice(-4) : null, used: null, left: null, problem: row.problem }
+    const base: Code = { code: row.code, kind: row.kind, last4: row.kind === 'gift_card' ? codeKey(row.code).slice(-4) : null, used: null, left: null, problem: row.problem }
     if (row.kind !== 'gift_card' || row.problem) return { base, paying: null }
     const card = args.cards.find((found) => found.id === row.giftCardId)
     if (!card || card.voided === true) return { base: { ...base, problem: problem('not_recognised') }, paying: null }

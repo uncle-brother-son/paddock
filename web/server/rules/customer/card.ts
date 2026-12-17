@@ -230,7 +230,13 @@ export async function saveOwnCard(db: Db, input: CustomerCardSaveInput, press: C
     )
     return {
       card: { brand: card.brand, last4: card.last4, expMonth: card.expMonth, expYear: card.expYear },
-      confirming: saved.membershipsToMove > 0 ? { message: CUSTOMER_CARD_WORDS.confirming } : null,
+      // W110: the bank's no to a membership's first payment is the thing to say; the desk sees any other refusal.
+      confirming:
+        saved.membershipNotSetUp?.outcome === 'declined'
+          ? { message: CUSTOMER_CARD_WORDS.membershipDeclined(saved.membershipNotSetUp.amount) }
+          : saved.membershipsToMove > 0 || saved.membershipNotSetUp
+            ? { message: CUSTOMER_CARD_WORDS.confirming }
+            : null,
     }
   } catch (err) {
     throw inTheCustomersWords(err)

@@ -3,6 +3,7 @@
 // no "tap", no ids). Drafts for Wayne (WQ139: none of these is drawn), with the site's apostrophes (’).
 import 'server-only'
 import type { ApiErrorCode, CustomerCardRefusal, CustomerCardRefusalReason } from '@/contracts'
+import { pounds } from '@/lib/shop/money'
 import { ApiError } from '@/server/http/errors'
 
 export const CUSTOMER_CARD_WORDS = {
@@ -31,6 +32,8 @@ export const CUSTOMER_CARD_WORDS = {
    * W92g's sentence for the same state (WQ214: the first sentence only).
    */
   confirming: 'We’re confirming this with our payment provider.',
+  /** W110 (draft for Wayne): the card is saved, and the bank declined the membership payment it was added for. */
+  membershipDeclined: (amount: string): string => `Your bank declined your membership payment of ${pounds(amount)}, so it hasn’t been taken. Please try a different card.`,
 } as const
 
 /**

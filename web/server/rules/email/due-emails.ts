@@ -30,6 +30,7 @@ import type { Db } from '@/server/db'
 import { MEMBERSHIP_NOT_UNPAID_SQL, PASS_NOT_UNPAID_SQL } from '@/server/rules/customer/sign-in'
 import { POSTED_ORDER_SQL } from '@/server/rules/orders/ready-to-collect'
 import { EMAIL_GIVEN, KIND_LIVE } from './sql'
+import { WIX_EMAILS } from './wix-emails'
 
 /** On a `membership_renewal_soon` row: the day it renews ("2026-12-23"). */
 export interface RenewalSoonFacts {
@@ -331,6 +332,7 @@ export const DUE_EMAILS: ReadonlyArray<{ kind: string; sql: string }> = [
   { kind: 'pass_used_up', sql: PASS_USED_UP_SQL },
   { kind: 'gift_card_expiring', sql: GIFT_CARD_EXPIRING_SQL },
   { kind: 'gift_card_extended', sql: GIFT_CARD_EXTENDED_SQL },
+  ...WIX_EMAILS,
 ]
 
 /** What a run wrote, and what it couldn't: a fault is the run's to log, never a stop. */

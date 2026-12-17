@@ -247,10 +247,12 @@ describe('the screens, read as source (brief W47r item 5)', () => {
 
   it("the button is on the customer's membership when its payment is overdue, on Overview's overdue list, and offered straight after a card is saved", () => {
     const customers = source('frontend/pages/CustomersPage.tsx')
-    expect(customers).toContain("{m.subscription_status === 'past_due' ? (\n                        <RetryPaymentDialog membershipId={m.id} onDone={() => trigger({ customerId }, { skipCache: true })} />")
+    // W110: not for one from Wix waiting for a card, which has no payment in Stripe to try again.
+    expect(customers).toContain("{m.subscription_status === 'past_due' && !m.waiting_for_card ? (\n                        <RetryPaymentDialog membershipId={m.id} onDone={() => trigger({ customerId }, { skipCache: true })} />")
     // After the reader has saved the card: the profile is read again and each overdue membership is offered the payment.
     expect(customers).toContain('setCardJustSaved(true)')
-    expect(customers).toContain("{cardJustSaved\n          ? detail.memberships\n              .filter((m) => m.subscription_status === 'past_due')")
+    expect(customers).toContain("{cardJustSaved\n          ? detail.memberships\n")
+    expect(customers).toContain(".filter((m) => m.subscription_status === 'past_due' && !m.waiting_for_card)\n              .map((m) => (")
     expect(customers).toContain('<RetryPaymentDialog membershipId={m.id} variant="default" onDone={() => trigger({ customerId }, { skipCache: true })} />')
     expect(customers).toContain('{retryOfferAfterCard(m.plan_name)}')
     const overview = source('frontend/pages/OverviewPage.tsx')

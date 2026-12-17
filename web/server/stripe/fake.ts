@@ -207,6 +207,8 @@ interface FakeInvoice {
   amount_due: number
   ending_balance: number
   amount_paid: number
+  /** W110: its number, on one made for a membership from Wix (what its receipt is found by). */
+  number?: string
   payments: { data: Array<{ payment: { payment_intent: string | null } }> }
 }
 
@@ -1344,7 +1346,7 @@ export class FakeStripe implements StripeClient {
 
   private publicSubscription(sub: FakeSubscription, expand: readonly string[] | undefined) {
     const { invoice, ...rest } = sub
-    const expanded = expand?.includes('latest_invoice.payments') || expand?.includes('data.latest_invoice.payments')
+    const expanded = ['latest_invoice.payments', 'data.latest_invoice.payments', 'latest_invoice', 'data.latest_invoice'].some((name) => expand?.includes(name))
     // W36: each item with its price as Stripe shows it (what it takes and how often) and its quantity, which the
     // payment date change reads; and whether it ends at the period's end (never set by anything here).
     const items = {
@@ -1393,7 +1395,25 @@ export class FakeStripe implements StripeClient {
         const coupon = typeof discount === 'object' ? discount.coupon : undefined
         const amountOff = coupon ? (this.couponsById.get(coupon)?.amount_off ?? null) : 0
         if (amountOff === null) throw fakeStripeErrors.missing(`coupon: '${String(coupon)}'`)
-        const total = Math.max(0, Number(price['unit_amount']) - amountOff)
+        const interval = (price['recurring'] as { interval: string } | null)?.interval ?? 'month'
+        // W110: the two ways a membership from Wix starts, as real Stripe answered them in test mode on 17 Dec 2026.
+        // `trial_end`: nothing is taken (a £0 first invoice), it reads `trialing`, and its renewals run from that moment.
+        // `backdate_start_date` with the anchor on that same day: the whole period that began then is charged now.
+        const trialEnd = params.trial_end
+        if (trialEnd !== undefined && typeof trialEnd !== 'number') throw new Error('The fake has only modelled trial_end as a timestamp.')
+        if (trialEnd !== undefined && trialEnd <= seconds()) throw fakeStripeErrors.invalid('invalid_trial_end', 'Invalid timestamp: must be an integer Unix timestamp in the future.')
+        const backdated = params.backdate_start_date
+        const start = backdated ?? seconds()
+        if (backdated !== undefined) {
+          const from = new Date(backdated * 1000)
+          const day = params.billing_cycle_anchor_config
+          const whole =
+            interval === 'year'
+              ? params.billing_cycle_anchor === periodEndFromAnchor(backdated, interval, 1)
+              : day !== undefined && day.day_of_month === from.getUTCDate() && day.hour === from.getUTCHours() && day.minute === 0 && day.second === 0
+          if (!whole || backdated > seconds() || periodEndFromAnchor(backdated, interval, 1) <= seconds()) throw new Error('The fake has only modelled a start put back to a day of the period still running, anchored to that day.')
+        } else if (params.billing_cycle_anchor !== undefined || params.billing_cycle_anchor_config !== undefined) throw new Error('The fake has only modelled a billing anchor with a start put back.')
+        const total = trialEnd !== undefined ? 0 : Math.max(0, Number(price['unit_amount']) - amountOff)
         // W13a (S1): the customer's balance is applied (a debit added, a credit taken off), and an amount due under
         // Stripe's minimum charge is marked paid with nothing taken and carried to the customer's balance.
         const currency = String(price['currency'])
@@ -1404,14 +1424,16 @@ export class FakeStripe implements StripeClient {
         const tooSmall = due > 0 && due < (MINIMUM_CHARGE[currency] ?? 0)
         const taken = tooSmall ? 0 : due
         const endingBalance = tooSmall ? due : Math.min(0, owed)
+        // W110: with `error_if_incomplete`, a card the bank declines leaves no subscription.
+        if (taken > 0 && typeof params.default_payment_method === 'string' && this.decliningCards.has(params.default_payment_method)) throw fakeStripeErrors.cardDeclined()
         record['balance'] = endingBalance
         // The first invoice's PaymentIntent carries none of the subscription's metadata, as Stripe's doesn't.
         const paid = taken > 0 ? this.addIntent({ amount: taken, currency, customer, status: 'succeeded', amount_received: taken }) : null
 
-        const start = seconds()
-        const interval = (price['recurring'] as { interval: string } | null)?.interval ?? 'month'
+        const invoiceId = this.nextId('in')
         const invoice: FakeInvoice = {
-          id: this.nextId('in'),
+          id: invoiceId,
+          ...(backdated === undefined ? {} : { number: invoiceNumberOf(invoiceId) }),
           object: 'invoice',
           total,
           starting_balance: startingBalance,
@@ -1424,18 +1446,18 @@ export class FakeStripe implements StripeClient {
         const sub: FakeSubscription = {
           id: this.nextId('sub'),
           object: 'subscription',
-          status: 'active',
+          status: trialEnd === undefined ? 'active' : 'trialing',
           customer,
           metadata: (params.metadata ?? {}) as Record<string, string>,
-          items: { data: [{ price: { id: String(priceId) }, current_period_start: start, current_period_end: periodEndFromAnchor(start, interval, 1) }] },
+          items: { data: [{ price: { id: String(priceId) }, current_period_start: start, current_period_end: trialEnd ?? periodEndFromAnchor(start, interval, 1) }] },
           latest_invoice: invoice.id,
           invoice,
           livemode: this.keyLivemode === true,
-          created: start,
+          created: seconds(),
           cancel_at: null,
           cancel_at_period_end: false,
-          trial_end: null,
-          billing_cycle_anchor: start,
+          trial_end: trialEnd ?? null,
+          billing_cycle_anchor: trialEnd ?? start,
           default_payment_method: typeof params.default_payment_method === 'string' ? params.default_payment_method : null,
           ended_at: null,
           canceled_at: null,

@@ -9,7 +9,8 @@
 //    memberships of Overview's payment list). One check is new, because none existed: Stripe's notices not arriving at all
 //    (`webhook_quiet`).
 //  - `staff_new_booking:<booking>`: each private hire and event booking, from the website and the desk alike, unless the
-//    club has turned them off (`email_settings.new_booking_emails`; the staff app's Pricing page). Turned on again, only
+//    club has turned them off (`email_settings.new_booking_emails`; the staff app's Pricing page). Never one brought from Wix
+//    (W110), which the club has had since it was made there. Turned on again, only
 //    the ones made from then on.
 //
 // Nothing from before migration 053 was applied, as due-emails.ts; without it nothing here is read or written.
@@ -20,6 +21,7 @@ import { CHANGED_ELSEWHERE } from '@/server/rules/orders/changed-elsewhere'
 import { stuckList } from '@/server/rules/orders/stuck-list'
 import { emailSettingsThere, faultOf, LOOK_BACK_DAYS, type DueEmails } from './due-emails'
 import { KIND_LIVE } from './sql'
+import { WIX_TOLD_SQL } from './wix-emails'
 
 /** On a `staff_daily_summary` row: the day it is about ("2026-12-17"). */
 export interface SummaryFacts {
@@ -72,7 +74,7 @@ INSERT INTO email_outbox (key, kind, order_id, subject_id, details)
 SELECT 'staff_new_booking:' || b.id, 'staff_new_booking', NULL::uuid, b.id, '{"newBooking": {"of": "private"}}'::jsonb
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id
- WHERE s.type = 'private' AND b.created_at > ${NEW_SINCE} AND b.status NOT IN ('pending', 'cancelled') AND ${BOOKING_NOT_UNPAID_SQL} AND ${KIND_LIVE('staff_new_booking')}
+ WHERE s.type = 'private' AND b.wix_booking_id IS NULL AND b.created_at > ${NEW_SINCE} AND b.status NOT IN ('pending', 'cancelled') AND ${BOOKING_NOT_UNPAID_SQL} AND ${KIND_LIVE('staff_new_booking')}
 UNION ALL
 SELECT 'staff_new_booking:' || eb.id, 'staff_new_booking', NULL::uuid, eb.id, '{"newBooking": {"of": "event"}}'::jsonb
   FROM event_bookings eb
@@ -82,7 +84,7 @@ RETURNING key`
 
 /** A membership (`m`) whose payment is more than a day late: it was due the day before yesterday, or earlier. */
 export const OVERDUE_SQL = `m.subscription_status = 'past_due' AND m.next_renewal_date < ${LONDON}::date - 1`
-const OVERDUE_MEMBERSHIPS_SQL = `SELECT m.id || ':' || m.next_renewal_date AS id FROM customer_memberships m WHERE ${OVERDUE_SQL} ORDER BY m.next_renewal_date, m.id`
+const OVERDUE_MEMBERSHIPS_SQL = `SELECT m.id || ':' || m.next_renewal_date AS id FROM customer_memberships m WHERE ${OVERDUE_SQL} AND ${WIX_TOLD_SQL('m')} ORDER BY m.next_renewal_date, m.id`
 
 /**
  * Stripe's notices aren't arriving: a membership's payment day went by more than a day ago with neither a payment nor a

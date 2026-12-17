@@ -427,6 +427,8 @@ export const PAYMENT_RETRY_REFUSALS = {
   notPastDue: `This membership's payment isn't overdue, so there is nothing to try again. ${NOTHING_CHARGED}`,
   lastDayPassed: (lastDay: string): string => `This membership's last day was ${lastDay}, so its overdue payment can't be taken. ${NOTHING_CHARGED}`,
   noSubscription: `This membership has no Stripe subscription, so it has no payment to try again. ${NOTHING_CHARGED}`,
+  /** W110: from Wix, with no card here yet: the save itself takes the payment (waiting-for-card.ts). */
+  waitingForCard: `This membership came from the old website and is waiting for a card, so it has no payment to try again. ${NOTHING_CHARGED} Save their card on the reader from their profile, and the payment is taken then.`,
   noSavedCard: `The customer has no saved card to charge. ${NOTHING_CHARGED} Save their card on the reader first, then try the payment again.`,
   subscriptionMissing: `Stripe can't find this membership's subscription or its invoice with the club's payment account details. ${NOTHING_CHARGED} Tell a manager.`,
   notRead: `Stripe couldn't be asked about this membership just now, so the payment wasn't tried. ${NOTHING_CHARGED} Try again in a minute.`,

@@ -5,6 +5,7 @@ import { markOrderReady } from '@/server/rules/orders/ready-to-collect'
 import { insert } from '@/server/rules/testing/database'
 import { LOGINS_SQL, seedToMove } from '@/server/rules/testing/customer-changes'
 import { CLOSE_ACCOUNT_SQL, EMAILS_FROM_SQL, keepEmail, linesOf, outboxReads } from '@/server/rules/testing/outbox-emails'
+import { WIX_EMAILS } from '@/server/rules/email/wix-emails'
 import { ID, MO_SUBSCRIPTION, paidSeat, sam, W36_NEW_PAYMENT_DATE } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
@@ -173,8 +174,11 @@ const sceneOf = (kind: string) => SCENES[kind] as NonNullable<(typeof SCENES)[st
 
 describe('every scheduled customer email', () => {
   // W105 (item 1, WQ317): a guest's waiver reminder isn't one of these: it is the guest's one reminder (reminders.test.ts).
+  // W110: nor are the three to people who came from Wix, behind a switch of their own (wix-emails.test.ts).
   it('has a scene here', () => {
-    expect(DUE_EMAILS.map((email) => email.kind).sort()).toEqual([...KINDS].sort())
+    const theirs = WIX_EMAILS.map((email) => email.kind)
+    expect(theirs).toEqual(['wix_membership', 'wix_card_reminder', 'wix_pass'])
+    expect(DUE_EMAILS.map((email) => email.kind).sort()).toEqual([...KINDS, ...theirs].sort())
   })
 
   it.each(KINDS)('%s: owed once, to its customer, however many runs see it', async (kind) => {

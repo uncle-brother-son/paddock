@@ -226,6 +226,23 @@ export const HERD_BONUS_OWN_SPENT: CustomerMembership = { ...HERD_ONE_PERIOD, me
 export const HERD_BONUS_ALONE: CustomerMembership = { ...HERD_ONE_PERIOD, membershipId: 'membership-herd-bonus-alone', addOnCredits: { left: 0, of: null, bonus: 1 } }
 export const BONUS_BEFORE_HERD: CustomerMembership = { ...ACTIVE, membershipId: 'membership-bonus-before-herd', addOnCredits: { left: 1, of: 1, bonus: 2 } }
 
+/**
+ * W110, not drawn: a membership from Wix with no card here yet (no minimum term; no card shown for it, whatever the account
+ * has saved); a card added, still being set up; and its payment day come with no card: adding one takes the payment.
+ */
+export const WAITING_FOR_CARD: CustomerMembership = { ...ACTIVE, membershipId: 'membership-waiting', minimumTerm: null, card: null, waitingForCard: { settingUp: false } }
+export const SETTING_UP_CARD: CustomerMembership = { ...WAITING_FOR_CARD, membershipId: 'membership-setting-up', waitingForCard: { settingUp: true } }
+export const WAITING_PAYMENT_DUE: CustomerMembership = {
+  ...LAST_TRY,
+  membershipId: 'membership-waiting-due',
+  minimumTerm: null,
+  card: null,
+  paymentFailed: { amount: '45.00', dueOn: '2026-11-12', nextTry: { kind: 'none' }, bookingsToPay: 1, payBy: '2026-11-14T18:00:00+00:00', takenOnSave: true, noCardYet: { by: '2026-11-14', settingUp: false } },
+  waitingForCard: { settingUp: false },
+}
+/** W110b, not drawn: its payment day has come, and its three days haven't started (the Wix emails are off): it runs on, with the payment due. */
+export const WAITING_NOT_TOLD: CustomerMembership = { ...WAITING_FOR_CARD, membershipId: 'membership-waiting-not-told', waitingForCard: { settingUp: false, due: true } }
+
 /** The pages' answers. */
 export const ONE_ACTIVE: CustomerMembershipsOutput = { memberships: [ACTIVE] }
 export const ONE_HERD: CustomerMembershipsOutput = { memberships: [HERD_ACTIVE] }
@@ -251,6 +268,9 @@ export const EVERY_STATE: CustomerMembershipsOutput = {
 export const NOT_DRAWN: CustomerMembershipsOutput = {
   memberships: [LAST_TRY, TRY_UNKNOWN, CANCELLING_IN_TERM, UNLIMITED, NO_ADD_ONS, HERD_BY_HAND, KEPT_OUT, HERD_ONE_PERIOD],
 }
+
+/** W110, not drawn: the memberships from Wix with no card yet. */
+export const FROM_WIX: CustomerMembershipsOutput = { memberships: [WAITING_FOR_CARD, SETTING_UP_CARD, WAITING_PAYMENT_DUE, WAITING_NOT_TOLD] }
 
 /** W92c2 (WQ201), not drawn: bonus add-on credits. */
 export const BONUS_CREDITS: CustomerMembershipsOutput = {
