@@ -68,6 +68,9 @@
       "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54322/postgres"
     }
   ],
+  // W96c (Wayne, 17 Dec): run beside the database (Supabase, Paris), not beside whoever asks. One request asks the database
+  // many questions, and from Retool's servers each took about 0.2 s there and back.
+  "placement": { "region": "aws:eu-west-3" },
   "version_metadata": {
     "binding": "CF_VERSION_METADATA"
   },
