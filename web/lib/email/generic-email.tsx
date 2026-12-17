@@ -9,16 +9,20 @@
 // below the paragraphs.
 // W94a (WQ257): a booking's section names its session (or event) first, drawn as the order confirmation's booking card
 // draws its title (`name`, parts.tsx NamedLines): booking_confirmed, both moved emails and the three cancellations.
+// W113: a paragraph can have words in bold, and paragraphs can follow the button (the emails to those who came from Wix).
 import { Section, Text } from 'react-email'
 import { EMAIL_COLOURS } from './sign-in-code'
 import { PurchaseCards, type PurchaseCard } from './order-confirmation'
 import { between, Block, EmailButton, EmailFrame, HelpLine, Lines, NamedLines, px, SectionTitle, TEXT, Title, TRIM } from './parts'
 
+/** A paragraph: its words, or (W113) its pieces in order, those in bold marked. */
+export type EmailParagraph = string | ReadonlyArray<string | { bold: string }>
+
 export interface GenericEmailProps {
   site: string
   preview: string
   title: string
-  paragraphs: string[]
+  paragraphs: EmailParagraph[]
   /** A code, in its own box: a gift card's, only in the gift card's own email (L12), or (W92o) the one a customer closes their account with. */
   code?: string
   /** W89f2: cards as the order confirmation draws them (never one with a gift card's code). */
@@ -26,6 +30,8 @@ export interface GenericEmailProps {
   /** Sections, each a label over its lines; W94a (WQ257): a booking's names its session or event first (`name`). */
   sections?: Array<{ label: string; name?: string; lines: string[] }>
   button?: { label: string; href: string }
+  /** W113: paragraphs under the button. */
+  afterButton?: EmailParagraph[]
   /** The help line ("reply to this email"); a staff email has none, nor W92j's notice of a changed email (its own last paragraph asks for the reply). */
   help?: boolean
 }
@@ -36,7 +42,7 @@ const topOf = (edge: Edge): number => (edge === 'box' || edge === 'button' ? 0 :
 const bottomOf = (edge: Edge): number => (edge === 'box' ? 0 : edge === 'button' ? 8 : TRIM[edge].bottom)
 
 /** Figma's 32 between each block and the one before it (less each line's own space), in the email's order. */
-function layout(props: GenericEmailProps): { paragraphs: number[]; code: number; cards: number; sections: number[]; button: number; help: number; end: number } {
+function layout(props: GenericEmailProps): { paragraphs: number[]; code: number; cards: number; sections: number[]; button: number; afterButton: number[]; help: number; end: number } {
   let last: Edge = 'h1'
   const after = (starts: Edge, ends: Edge = starts): number => {
     const top = 32 - bottomOf(last) - topOf(starts)
@@ -49,9 +55,19 @@ function layout(props: GenericEmailProps): { paragraphs: number[]; code: number;
   // W94a: a section with a name and no lines ends with the name (Label 12).
   const sections = (props.sections ?? []).map((section) => after('label12', section.name && section.lines.length === 0 ? 'label12' : 'copy14'))
   const button = props.button ? after('button') : 0
+  const afterButton = (props.afterButton ?? []).map(() => after('copy14'))
   const end = 32 - bottomOf(last)
   const help = props.help === false ? 0 : after('copy12')
-  return { paragraphs, code, cards, sections, button, help, end }
+  return { paragraphs, code, cards, sections, button, afterButton, help, end }
+}
+
+/** One paragraph (Copy 14). Bold is 700, not the brand's medium: most mail clients show a fallback font, which has no medium. */
+function Paragraph({ words }: { words: EmailParagraph }) {
+  return (
+    <Text style={TEXT.copy14}>
+      {typeof words === 'string' ? words : words.map((piece, index) => (typeof piece === 'string' ? piece : <strong key={index} style={{ fontWeight: 700 }}>{piece.bold}</strong>))}
+    </Text>
+  )
 }
 
 export function GenericEmail(props: GenericEmailProps) {
@@ -61,7 +77,7 @@ export function GenericEmail(props: GenericEmailProps) {
       <Title>{props.title}</Title>
       {props.paragraphs.map((paragraph, index) => (
         <Block key={index} top={tops.paragraphs[index] ?? 0}>
-          <Text style={TEXT.copy14}>{paragraph}</Text>
+          <Paragraph words={paragraph} />
         </Block>
       ))}
       {props.code ? (
@@ -87,6 +103,11 @@ export function GenericEmail(props: GenericEmailProps) {
           <EmailButton href={props.button.href}>{props.button.label}</EmailButton>
         </Block>
       ) : null}
+      {(props.afterButton ?? []).map((paragraph, index) => (
+        <Block key={index} top={tops.afterButton[index] ?? 0}>
+          <Paragraph words={paragraph} />
+        </Block>
+      ))}
       {props.help === false ? (
         <Section style={{ height: px(tops.end), lineHeight: px(tops.end), fontSize: '1px' }}>&nbsp;</Section>
       ) : (

@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Db } from '@/server/db'
+import { SHARED_WORDS } from '@/lib/email/parts'
+import type { ComposedEmail } from '@/server/rules/email/compose-parts'
 import { openProblems, queueClubEmails } from '@/server/rules/email/club-emails'
 import { queueDueEmails } from '@/server/rules/email/due-emails'
 import { claimOwedEmail, EMAIL_KIND_WORDS, EMAIL_KINDS } from '@/server/rules/email/outbox'
@@ -62,6 +64,22 @@ const MEMBERSHIP = `wix_membership:${ID.membership}`
 const PASS = `wix_pass:${ID.ownedPass}`
 const reminder = (days: number) => `wix_card_reminder:${ID.membership}:2026-12-10:${days}`
 const owe = (key: string, kind: string, subject: string, details: Record<string, unknown> = {}) => insert(db, 'email_outbox', { key, kind, subject_id: subject, recipient: 'mo@example.com', details: JSON.stringify(details) })
+/** What an email says from its heading to its footer, a paragraph a line; a button is its words, then its address. */
+const bodyOf = (email: ComposedEmail): string[] => {
+  const lines = linesOf(email)
+  const heading = email.subject.replace(/ \(due .*/, '').toLowerCase()
+  const from = lines.findIndex((line) => line.toLowerCase() === heading)
+  const to = lines.indexOf(SHARED_WORDS.copyright)
+  if (from < 0 || to < 0) throw new Error(`No heading or no footer:\n${lines.join('\n')}`)
+  return lines.slice(from + 1, to)
+}
+const boldOf = (email: ComposedEmail): string[] => [...email.html.matchAll(/<strong[^>]*>([^<]*)<\/strong>/g)].map(([, words]) => words ?? '')
+const plan = (values: string) => {
+  const sql = `UPDATE membership_plans SET ${values} WHERE id = $1`
+  return db.query(sql, [ID.plan])
+}
+const ACCOUNT = 'https://paddock.test/account/membership'
+const SIGN_IN = 'To sign in, just enter your email address and we’ll send you a code. There’s no password to remember.'
 const claimed = async (key: string): Promise<boolean> => (await claimOwedEmail(db, { keys: [key] } as Parameters<typeof claimOwedEmail>[1])) !== null
 
 describe('the switch', () => {
@@ -140,75 +158,129 @@ describe('the switch', () => {
 })
 
 describe('on: your membership has moved', () => {
-  it('once, to each member waiting for a card: the plan, what is left, the next payment, the price, the card and how to sign in', async () => {
+  it('once, to each member waiting for a card, in the client’s words (W113)', async () => {
     await run('membership', true, async () => {
+      await plan("name = 'Foal - All-Access', level = 'all_access'")
       expect(await queue()).toEqual([MEMBERSHIP, PASS])
       expect(await queue()).toEqual([])
       expect(await row(MEMBERSHIP)).toMatchObject({ kind: 'wix_membership', recipient: 'mo@example.com', order_id: null })
       const email = await emailOf(MEMBERSHIP)
       keepEmail('wix-membership', email)
-      const text = linesOf(email).join('\n')
-      expect(email.subject).toBe('Your membership has moved to our new website')
-      for (const words of ['Hi Mo,', '4 sessions left until 10 December 2026', 'Next payment: 10 December 2026', '£40 a month', 'before 10 December 2026', 'send you a code', 'no password', 'You can cancel any time before then']) expect(text).toContain(words)
-      expect(email.html).toContain('https://paddock.test/account/membership')
+      expect(email.subject).toBe('Your Paddock membership has moved to our new website')
+      expect(bodyOf(email)).toEqual([
+        'Hi Mo,',
+        'We’ve moved to a new website, and your membership has come with us. You’re now on Foal - All-Access, which gives you 4 sessions a month on any session, any day, including peak times.',
+        'You have 4 sessions left this month. Your next payment is on 10 December 2026, at the new price of £40 a month.',
+        'Because we’ve changed payment systems, we couldn’t bring your card details across. Please add a card before 10 December 2026 to keep your membership going.',
+        `Add your card ${ACCOUNT}`,
+        SIGN_IN,
+        'You can switch to a different plan from your account at any time before 10 December 2026, free of charge, including our lower-priced Core plans. If you’d rather not continue, you can cancel before 10 December 2026 and you won’t be charged. Any questions, just reply to this email.',
+        'See you soon, The Paddock',
+      ])
+      expect(boldOf(email)).toEqual(['Foal - All-Access', '4 sessions left', '10 December 2026', '£40 a month'])
     })
   })
 
   it('an unlimited plan says so; one session is one session; none is none', async () => {
     await run('membership-sessions', true, async () => {
+      await plan("name = 'Champion - All-Access', level = 'all_access'")
       await queue()
-      const says = async () => linesOf(await emailOf(MEMBERSHIP)).join('\n')
-      await db.query('UPDATE membership_credit_periods SET credits_allocated = 1 WHERE membership_id = $1', [ID.membership])
-      expect(await says()).toContain('1 session left until')
-      await db.query('UPDATE membership_credit_periods SET credits_allocated = 0 WHERE membership_id = $1', [ID.membership])
-      expect(await says()).toContain('0 sessions left until')
-      await db.query('UPDATE membership_plans SET is_unlimited = true WHERE id = $1', [ID.plan])
-      const unlimited = await says()
-      expect(unlimited).toContain('Unlimited sessions')
-      expect(unlimited).not.toContain('sessions left')
+      const says = async () => bodyOf(await emailOf(MEMBERSHIP)).join('\n')
+      const left = (count: number) => db.query('UPDATE membership_credit_periods SET credits_allocated = $2 WHERE membership_id = $1', [ID.membership, count])
+      await left(1)
+      await plan('sessions_included = 1')
+      expect(await says()).toContain('which gives you 1 session a month on any session')
+      expect(await says()).toContain('You have 1 session left this month.')
+      await left(0)
+      expect(await says()).toContain('You have 0 sessions left this month.')
+      await plan('is_unlimited = true')
+      const unlimited = await emailOf(MEMBERSHIP)
+      keepEmail('wix-membership-unlimited', unlimited)
+      expect(bodyOf(unlimited)[1]).toContain('which gives you unlimited sessions a month on any session, any day, including peak times.')
+      expect(bodyOf(unlimited)[2]).toBe('You have unlimited sessions this month. Your next payment is on 10 December 2026, at the new price of £40 a month.')
+      expect(boldOf(unlimited)).toContain('unlimited sessions')
+    })
+  })
+
+  it('W113: a Core plan, whose sessions can’t be used at peak times, is never said to cover any session; nor is a plan with no level', async () => {
+    await run('membership-core', true, async () => {
+      await queue()
+      for (const level of ["'core'", 'NULL']) {
+        await plan(`level = ${level}`)
+        const email = await emailOf(MEMBERSHIP)
+        if (level !== 'NULL') keepEmail('wix-membership-core', email)
+        expect(bodyOf(email)[1], level).toBe('We’ve moved to a new website, and your membership has come with us. You’re now on Core, which gives you 4 sessions a month.')
+        expect(email.text, level).not.toMatch(/peak|any session|any day/i)
+      }
+    })
+  })
+
+  it('W113: a move to yearly waiting for that payment: its price is a year’s', async () => {
+    await run('membership-yearly', true, async () => {
+      await queue()
+      await insert(db, 'membership_plan_changes', { membership_id: ID.membership, kind: 'renewal', status: 'scheduled', from_plan_id: ID.plan, to_plan_id: ID.plan, from_billing: 'monthly', to_billing: 'yearly', effective_date: '2026-12-10', channel: 'customer' })
+      const text = bodyOf(await emailOf(MEMBERSHIP)).join('\n')
+      expect(text).toContain('Your next payment is on 10 December 2026, at the new price of £400 a year.')
+      expect(text).not.toContain('£40 a month')
     })
   })
 
   it('one already cancelled on Wix is told its last day, and is asked for no card', async () => {
     await run('membership-ending', true, async () => {
+      await plan("name = 'Foal - All-Access', level = 'all_access'")
       await set("cancel_effective_date = '2026-12-09'")
       expect(await queue()).toContain(MEMBERSHIP)
       const email = await emailOf(MEMBERSHIP)
       keepEmail('wix-membership-ending', email)
-      const text = linesOf(email).join('\n')
-      expect(text).toContain('Your membership ends on 9 December 2026. There’s nothing more to pay.')
-      expect(text).not.toMatch(/card|Next payment|a month/i)
+      const body = bodyOf(email)
+      expect(body.slice(2)).toEqual([
+        'You have 4 sessions left this month. Your membership ends on 9 December 2026, and there’s nothing more to pay.',
+        `View your membership ${ACCOUNT}`,
+        SIGN_IN,
+        'Any questions, just reply to this email.',
+        'See you soon, The Paddock',
+      ])
+      expect(body.join('\n')).not.toMatch(/card|next payment|£|switch/i)
     })
   })
 
-  it('one whose payment day had gone by is told it is due, never to add a card before a day that has passed', async () => {
+  it('one whose payment day had gone by is told it was due, never to add a card before a day that has passed', async () => {
     await run('membership-late', true, async () => {
+      await plan("name = 'Foal - All-Access', level = 'all_access'")
       await set("subscription_status = 'past_due'")
       at('2026-12-12T09:00:00Z')
       expect(await queue()).toContain(MEMBERSHIP)
       const email = await emailOf(MEMBERSHIP)
       keepEmail('wix-membership-late', email)
-      const text = linesOf(email).join('\n')
-      for (const words of ['Payment due: 10 December 2026', 'We still need a card for your membership. Add one by 14 December 2026 to keep it.', 'We’ll take the £40 when you do']) expect(text).toContain(words)
-      expect(text).not.toMatch(/Next payment|before 10 December|sessions? left|any time before/)
+      expect(bodyOf(email).slice(2)).toEqual([
+        'Your payment was due on 10 December 2026, at the new price of £40 a month.',
+        'Because we’ve changed payment systems, we couldn’t bring your card details across. Please add a card by 14 December 2026 to keep your membership going. We’ll take the £40 when you do.',
+        `Add your card ${ACCOUNT}`,
+        SIGN_IN,
+        'You can switch to a different plan from your account before you add your card, free of charge, including our lower-priced Core plans. If you’d rather not continue, you can cancel before you add your card and you won’t be charged. Any questions, just reply to this email.',
+        'See you soon, The Paddock',
+      ])
+      expect(email.text).not.toMatch(/next payment|before 10 December|sessions? left/i)
     })
   })
 
-  it('W110b: the last day it gives is its three days’ own once they have started, and counted from now before; the payment day itself reads as due', async () => {
+  it('W110b: the last day it gives is its three days’ own once they have started, and counted from now before; the payment day itself reads as due today', async () => {
     await run('membership-late-day', true, async () => {
       const says = async () => linesOf(await emailOf(MEMBERSHIP)).join('\n')
       at('2026-12-10T09:00:00Z')
       await queue()
-      expect(await says()).toContain('Add one by 12 December 2026 to keep it.')
-      expect(await says()).not.toMatch(/before 10 December|sessions? left/)
+      expect(await says()).toContain('Your payment is due today, 10 December 2026, at the new price of £40 a month.')
+      expect(await says()).toContain('Please add a card by 12 December 2026 to keep your membership going.')
+      expect(await says()).not.toMatch(/was due|before 10 December|sessions? left/)
       await set("subscription_status = 'past_due'")
       await insert(db, 'audit_log', { actor_type: 'system', action: NO_CARD_ACTION, entity_type: 'membership', entity_id: ID.membership, details: '{}' })
       at('2026-12-11T15:00:00Z')
-      expect(await says()).toContain('Add one by 12 December 2026 to keep it.')
+      expect(await says()).toContain('Your payment was due on 10 December 2026')
+      expect(await says()).toContain('Please add a card by 12 December 2026 to keep your membership going.')
       // Before the day it is asked for by that day, as before.
       await set("subscription_status = 'active'")
       at('2026-12-09T15:00:00Z')
-      expect(await says()).toContain('Please add it in your account before 10 December 2026.')
+      expect(await says()).toContain('Please add a card before 10 December 2026 to keep your membership going.')
     })
   })
 
@@ -267,26 +339,27 @@ describe('on: the card reminders', () => {
     })
   })
 
-  it('says the plan, the amount and the day, and what happens without a card; on the day it says today', async () => {
+  it('says the amount and the day, in the client’s words (W113), and the same on the day itself', async () => {
     await run('reminder-words', true, async () => {
       await queue()
       at('2026-12-07T09:00:00Z')
       await queue()
       const before = await emailOf(reminder(3))
       keepEmail('wix-card-reminder', before)
-      expect(before.subject).toBe('Add a card before 10 December 2026 to keep your membership')
-      expect(linesOf(before).join('\n')).toContain('payment of £40 is on 10 December 2026')
-      expect(before.html).toContain('https://paddock.test/account/membership')
+      expect(before.subject).toBe('Add a card to keep your membership (due 10 December 2026)')
+      expect(bodyOf(before)).toEqual([
+        'Hi Mo, your next membership payment of £40 is due on 10 December 2026, and we don’t have a card for you yet. Add one now to keep your sessions going.',
+        `Add your card ${ACCOUNT}`,
+        SHARED_WORDS.help,
+      ])
       at('2026-12-10T09:00:00Z')
       await queue()
       const today = await emailOf(reminder(0))
-      keepEmail('wix-card-reminder-today', today)
-      expect(today.subject).toBe('Your membership payment is due today')
-      expect(linesOf(today).join('\n')).toContain('payment of £40 is due today')
-      // The first, if it only goes now, says so as it is now; after the day neither goes.
-      expect((await emailOf(reminder(3))).subject).toBe('Your membership payment is due today')
+      expect([today.subject, bodyOf(today)]).toEqual([before.subject, bodyOf(before)])
+      // After the day neither goes.
       at('2026-12-11T00:01:00Z')
       expect(await made(reminder(0))).toEqual({ kind: 'skip', reason: 'too_late' })
+      expect(await made(reminder(3))).toEqual({ kind: 'skip', reason: 'too_late' })
     })
   })
 
@@ -324,18 +397,22 @@ describe('on: the card reminders', () => {
 })
 
 describe('on: your sessions have moved', () => {
-  it('once for each pass with sessions left: how many, until when, and how to use them', async () => {
+  it('once for each pass with sessions left, in the client’s words (W113)', async () => {
     await run('pass', true, async () => {
       expect(await queue()).toContain(PASS)
       const email = await emailOf(PASS)
       keepEmail('wix-pass', email)
-      const text = linesOf(email).join('\n')
-      expect(email).toMatchObject({ to: 'sam@example.com', subject: 'Your sessions have moved to our new website' })
-      for (const words of ['Hi Sam,', '3 sessions left', 'Use them by 1 January 2030', 'send you a code', 'no password']) expect(text).toContain(words)
+      expect(email).toMatchObject({ to: 'sam@example.com', subject: 'Your Paddock sessions have moved to our new website' })
+      expect(bodyOf(email)).toEqual([
+        'Hi Sam,',
+        'We’ve moved to a new website, and your session pass has come with us. You have 3 sessions left, to use by 1 January 2030, on any session.',
+        'Sign in with your email address to book. We’ll send you a code, so there’s no password to remember.',
+        'Book a session https://paddock.test/book',
+        SHARED_WORDS.help,
+      ])
+      expect(boldOf(email)).toEqual(['3 sessions left', '1 January 2030'])
       await db.query('UPDATE customer_session_passes SET sessions_remaining = 1')
-      const one = linesOf(await emailOf(PASS)).join('\n')
-      expect(one).toContain('1 session left')
-      expect(one).toContain('Use it by 1 January 2030')
+      expect(bodyOf(await emailOf(PASS))[1]).toContain('You have 1 session left, to use by 1 January 2030, on any session.')
       await db.query('UPDATE customer_session_passes SET sessions_remaining = 0')
       expect(await made(PASS)).toEqual({ kind: 'skip', reason: 'no_sessions_left' })
     })

@@ -1,63 +1,75 @@
 // Brief W110 (item 7): the emails to the members and pass holders who came from Wix (wix-emails.ts queues them), made as they
-// are sent, from the database as it is then. Each uses the generic email (lib/email/generic-email.tsx), as every other. The
-// words are placeholders: the lead writes the final ones for Wayne.
+// are sent, from the database as it is then. Each uses the generic email (lib/email/generic-email.tsx), as every other.
+// Brief W113: the words are the client's.
 import 'server-only'
 import { createElement } from 'react'
 import type { Queryable } from '@/server/db'
-import { RENEWAL_PLAN_NAME_SQL, RENEWAL_PRICE_SQL } from '@/server/rules/memberships/renews-on-sql'
+import { RENEWAL_BILLING_SQL, RENEWAL_PRICE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { CARD_BY_SQL, NO_CARD_SINCE_SQL, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
 import { yearDayLine } from '@/lib/dates'
-import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
+import { GenericEmail, type EmailParagraph, type GenericEmailProps } from '@/lib/email/generic-email'
 import { pounds } from '@/lib/shop/money'
 import { greeting, rendered, type Composed, type EmailConfig } from './compose-parts'
 import type { OutboxRow } from './outbox'
 
-/** Placeholders, every one: the lead writes the final words. */
+const bold = (words: string) => ({ bold: words })
+const sessions = (count: number): string => (count === 1 ? '1 session' : `${count} sessions`)
+
+/** W113: the words the client approved (17 Dec 2026). Those marked "not in the brief" are for cases it gives none for. */
 export const WIX_WORDS = {
   membership: {
-    subject: 'Your membership has moved to our new website',
-    intro: (name: string, plan: string) => `Hi ${name}, we have a new website and your membership has moved to it. It’s now called ${plan}.`,
-    yourMembership: 'Your membership:',
-    sessionsLeft: (left: number, until: string) => `${left === 1 ? '1 session' : `${left} sessions`} left until ${until}`,
-    unlimited: 'Unlimited sessions',
-    nextPayment: (day: string) => `Next payment: ${day}`,
-    paymentDue: (day: string) => `Payment due: ${day}`,
-    price: (amount: string) => `${amount} a month`,
-    ends: (day: string) => `Your membership ends on ${day}. There’s nothing more to pay.`,
-    addCard: 'Add your card:',
-    whyCard: (day: string) => `We can’t move your card from our old website. Please add it in your account before ${day}. We won’t take anything before that day.`,
-    /** The payment's day had come before this could be sent. W110b: with the last day a card keeps it, as the account says. */
-    whyCardLate: (amount: string, by: string) =>
-      `We can’t move your card from our old website, so we haven’t been able to take this payment. We still need a card for your membership. Add one by ${by} to keep it. We’ll take the ${amount} when you do, and your membership carries on.`,
-    signIn: 'How to sign in:',
-    byCode: 'Sign in with this email address and we’ll send you a code. There’s no password.',
-    cancel: 'You can cancel any time before then in your account.',
+    subject: 'Your Paddock membership has moved to our new website',
+    hi: (name: string) => `Hi ${name},`,
+    moved: 'We’ve moved to a new website, and your membership has come with us.',
+    /** `everySession`: an All-Access plan. A Core plan's sessions can't be used at peak times, so it isn't told "any session, any day" either. */
+    nowOn: (plan: string, monthly: number | null, everySession: boolean): EmailParagraph => [
+      'You’re now on ',
+      bold(plan),
+      `, which gives you ${monthly === null ? 'unlimited sessions' : sessions(monthly)} a month${everySession ? ' on any session, any day, including peak times' : ''}.`,
+    ],
+    /** `left` null: unlimited. */
+    left: (left: number | null): EmailParagraph => ['You have ', bold(left === null ? 'unlimited sessions' : `${sessions(left)} left`), ' this month.'],
+    nextPayment: (day: string, price: string): EmailParagraph => ['Your next payment is on ', bold(day), ', at the new price of ', bold(price), '.'],
+    /** Not in the brief: the payment's day had gone by, or was today, when this was sent. */
+    paymentWasDue: (day: string, price: string): EmailParagraph => ['Your payment was due on ', bold(day), ', at the new price of ', bold(price), '.'],
+    paymentDueToday: (day: string, price: string): EmailParagraph => ['Your payment is due today, ', bold(day), ', at the new price of ', bold(price), '.'],
+    price: (amount: string, billing: string) => `${amount} a ${billing === 'yearly' ? 'year' : 'month'}`,
+    whyCard: (day: string) => `Because we’ve changed payment systems, we couldn’t bring your card details across. Please add a card before ${day} to keep your membership going.`,
+    /** Not in the brief. `by`: the last day a card keeps it (W110b), as the account says. */
+    whyCardLate: (by: string, amount: string) =>
+      `Because we’ve changed payment systems, we couldn’t bring your card details across. Please add a card by ${by} to keep your membership going. We’ll take the ${amount} when you do.`,
     button: 'Add your card',
+    signIn: 'To sign in, just enter your email address and we’ll send you a code. There’s no password to remember.',
+    choices: (day: string) =>
+      `You can switch to a different plan from your account at any time before ${day}, free of charge, including our lower-priced Core plans. If you’d rather not continue, you can cancel before ${day} and you won’t be charged. Any questions, just reply to this email.`,
+    /** Not in the brief. */
+    choicesLate:
+      'You can switch to a different plan from your account before you add your card, free of charge, including our lower-priced Core plans. If you’d rather not continue, you can cancel before you add your card and you won’t be charged. Any questions, just reply to this email.',
+    /** Not in the brief: one already cancelled on Wix, which needs no card. */
+    ends: (day: string): EmailParagraph => ['Your membership ends on ', bold(day), ', and there’s nothing more to pay.'],
     viewButton: 'View your membership',
+    questions: 'Any questions, just reply to this email.',
+    bye: 'See you soon, The Paddock',
   },
   reminder: {
-    subject: (day: string) => `Add a card before ${day} to keep your membership`,
-    title: 'We still need a card for your membership',
-    intro: (name: string, plan: string, amount: string, day: string) => `Hi ${name}, your next ${plan} membership payment of ${amount} is on ${day}, and you haven’t added a card to our new website yet.`,
-    todaySubject: 'Your membership payment is due today',
-    todayIntro: (name: string, plan: string, amount: string) => `Hi ${name}, your ${plan} membership payment of ${amount} is due today, and you haven’t added a card to our new website yet.`,
-    whatToDo: 'What to do:',
-    add: 'Add your card in your account and your membership carries on as it is.',
-    without: 'Without a card, sessions you’ve booked with your membership after that day will need paying for, and your membership ends three days later.',
-    cancel: 'If you don’t want to carry on, you can cancel in your account before then.',
+    subject: (day: string) => `Add a card to keep your membership (due ${day})`,
+    title: 'Add a card to keep your membership',
+    body: (name: string, amount: string, day: string) =>
+      `Hi ${name}, your next membership payment of ${amount} is due on ${day}, and we don’t have a card for you yet. Add one now to keep your sessions going.`,
     button: 'Add your card',
   },
   pass: {
-    subject: 'Your sessions have moved to our new website',
-    intro: (name: string) => `Hi ${name}, we have a new website and the sessions you’ve already paid for have moved to it.`,
-    yourSessions: 'Your sessions:',
-    left: (left: number) => `${left === 1 ? '1 session' : `${left} sessions`} left`,
-    useBy: (left: number, day: string) => `Use ${left === 1 ? 'it' : 'them'} by ${day}`,
-    signIn: 'How to use them:',
-    howTo: 'Sign in on our website with this email address and we’ll send you a code. There’s no password. Then book a session and choose to pay with your pass.',
+    subject: 'Your Paddock sessions have moved to our new website',
+    hi: (name: string) => `Hi ${name},`,
+    moved: 'We’ve moved to a new website, and your session pass has come with us.',
+    left: (left: number, day: string): EmailParagraph => ['You have ', bold(`${sessions(left)} left`), ', to use by ', bold(day), ', on any session.'],
+    signIn: 'Sign in with your email address to book. We’ll send you a code, so there’s no password to remember.',
     button: 'Book a session',
   },
 } as const
+
+/** Sentences that make one paragraph, a space between them. */
+const together = (...parts: EmailParagraph[]): EmailParagraph => parts.flatMap((part, index) => [...(index > 0 ? [' '] : []), ...(typeof part === 'string' ? [part] : part)])
 
 const skip = (reason: string): Composed => ({ kind: 'skip', reason })
 const TODAY = "(now() AT TIME ZONE 'Europe/London')::date"
@@ -68,9 +80,9 @@ const made = async (to: string, subject: string, props: GenericEmailProps): Prom
 })
 
 const MEMBER_SQL = `
-SELECT mp.name, c.first_name, (c.closed_at IS NOT NULL) AS closed, ${WAITING_SQL('m')} AS waiting, (m.subscription_status = 'past_due') AS overdue, mp.is_unlimited,
+SELECT mp.name, c.first_name, (c.closed_at IS NOT NULL) AS closed, ${WAITING_SQL('m')} AS waiting, (m.subscription_status = 'past_due') AS overdue, mp.is_unlimited, COALESCE(mp.sessions_included, 0) AS sessions_included, COALESCE(mp.level = 'all_access', false) AS all_access,
        (m.subscription_status = 'active' AND m.cancel_effective_date >= ${TODAY}) AS ending, (m.cancel_effective_date)::text AS last_day,
-       m.next_renewal_date::text AS renewal, (m.next_renewal_date - ${TODAY})::int AS days, ${RENEWAL_PRICE_SQL('m')} AS price, ${RENEWAL_PLAN_NAME_SQL('m')} AS renews_as,
+       m.next_renewal_date::text AS renewal, (m.next_renewal_date - ${TODAY})::int AS days, ${RENEWAL_PRICE_SQL('m')} AS price, ${RENEWAL_BILLING_SQL('m')} AS renewal_billing,
        (SELECT p.credits_remaining FROM membership_current_credits p WHERE p.membership_id = m.id) AS sessions_left,
        ${CARD_BY_SQL(`COALESCE(${NO_CARD_SINCE_SQL('m')}, now())`)}::text AS card_by
   FROM customer_memberships m
@@ -86,12 +98,14 @@ interface MemberRow {
   overdue: boolean
   ending: boolean | null
   is_unlimited: boolean
+  sessions_included: number
+  all_access: boolean
   last_day: string | null
   renewal: string
   days: number
   price: string
-  /** W96: the plan that payment is for: the one they have, or the one they go to with it. */
-  renews_as: string
+  /** W96: how often it is paid from that payment on: a move to yearly waits for it. */
+  renewal_billing: string
   sessions_left: number | null
   /** W110b: the last day a card keeps it: its three days' own, or, before they start, what they would be from now. */
   card_by: string
@@ -112,23 +126,28 @@ export async function wixMembership(db: Queryable, row: OutboxRow, config: Email
   const { m, to } = found
   if (!m.waiting && !m.ending) return skip('card_added')
   const words = WIX_WORDS.membership
-  const intro = words.intro(greeting(m.first_name), m.name)
-  const until = m.ending && m.last_day ? m.last_day : m.renewal
+  const last = m.ending && m.last_day ? m.last_day : null
   // Its payment day has come (W110b: that day itself too): a card added now pays it (memberships/waiting-for-card.ts).
   const late = m.waiting && (m.overdue || m.days <= 0)
-  const sessions = late ? [] : m.is_unlimited ? [words.unlimited] : m.sessions_left === null ? [] : [words.sessionsLeft(m.sessions_left, yearDayLine(until))]
-  const account = `${config.site}/account/membership`
+  const day = yearDayLine(m.renewal)
+  const price = words.price(pounds(m.price), m.renewal_billing)
+  const payment = !late ? words.nextPayment(day, price) : m.days === 0 ? words.paymentDueToday(day, price) : words.paymentWasDue(day, price)
+  // Late, the month it paid for has gone by: no sessions are said to be left of it.
+  const left = late || (!m.is_unlimited && m.sessions_left === null) ? [] : [words.left(m.is_unlimited ? null : m.sessions_left)]
   return made(to, words.subject, {
     site: config.site,
-    preview: intro,
+    preview: words.moved,
     title: words.subject,
-    paragraphs: [intro],
-    sections: [
-      { label: words.yourMembership, name: m.name, lines: [...sessions, ...(m.waiting ? [late ? words.paymentDue(yearDayLine(m.renewal)) : words.nextPayment(yearDayLine(m.renewal)), words.price(pounds(m.price))] : [words.ends(yearDayLine(until))])] },
-      ...(m.waiting ? [{ label: words.addCard, lines: late ? [words.whyCardLate(pounds(m.price), yearDayLine(m.card_by))] : [words.whyCard(yearDayLine(m.renewal)), words.cancel] }] : []),
-      { label: words.signIn, lines: [words.byCode] },
+    paragraphs: [
+      words.hi(greeting(m.first_name)),
+      together(words.moved, words.nowOn(m.name, m.is_unlimited ? null : m.sessions_included, m.all_access)),
+      together(...left, last ? words.ends(yearDayLine(last)) : payment),
+      ...(last ? [] : [late ? words.whyCardLate(yearDayLine(m.card_by), pounds(m.price)) : words.whyCard(day)]),
     ],
-    button: { label: m.waiting ? words.button : words.viewButton, href: account },
+    button: { label: last ? words.viewButton : words.button, href: `${config.site}/account/membership` },
+    afterButton: [words.signIn, last ? words.questions : late ? words.choicesLate : words.choices(day), words.bye],
+    // Its own words ask for the reply.
+    help: false,
   })
 }
 
@@ -144,14 +163,12 @@ export async function wixCardReminder(db: Queryable, row: OutboxRow, config: Ema
   if (m.days < 0) return skip('too_late')
   const words = WIX_WORDS.reminder
   const day = yearDayLine(m.renewal)
-  const today = m.days === 0
-  const intro = today ? words.todayIntro(greeting(m.first_name), m.renews_as, pounds(m.price)) : words.intro(greeting(m.first_name), m.renews_as, pounds(m.price), day)
-  return made(to, today ? words.todaySubject : words.subject(day), {
+  const body = words.body(greeting(m.first_name), pounds(m.price), day)
+  return made(to, words.subject(day), {
     site: config.site,
-    preview: intro,
-    title: today ? words.todaySubject : words.title,
-    paragraphs: [intro],
-    sections: [{ label: words.whatToDo, lines: [words.add, words.without, ...(today ? [] : [words.cancel])] }],
+    preview: body,
+    title: words.title,
+    paragraphs: [body],
     button: { label: words.button, href: `${config.site}/account/membership` },
   })
 }
@@ -173,16 +190,11 @@ export async function wixPass(db: Queryable, row: OutboxRow, config: EmailConfig
   if (p.closed) return skip('account_closed')
   if (p.sessions_remaining <= 0 || !p.in_date) return skip('no_sessions_left')
   const words = WIX_WORDS.pass
-  const intro = words.intro(greeting(p.first_name))
   return made(row.recipient, words.subject, {
     site: config.site,
-    preview: intro,
+    preview: words.moved,
     title: words.subject,
-    paragraphs: [intro],
-    sections: [
-      { label: words.yourSessions, lines: [words.left(p.sessions_remaining), words.useBy(p.sessions_remaining, yearDayLine(p.expiry))] },
-      { label: words.signIn, lines: [words.howTo] },
-    ],
+    paragraphs: [words.hi(greeting(p.first_name)), together(words.moved, words.left(p.sessions_remaining, yearDayLine(p.expiry))), words.signIn],
     button: { label: words.button, href: `${config.site}/book` },
   })
 }
