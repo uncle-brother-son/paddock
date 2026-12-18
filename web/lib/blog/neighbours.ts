@@ -1,4 +1,4 @@
-import type { ArticleImageSide, ArticleImageSplitContent } from '@/lib/modules/article'
+import { READ_MORE, type ArticleImageSide, type ArticleImageSplitContent } from '@/lib/modules/article'
 import { moduleMedia, UPRIGHT_RATIO } from '@/lib/modules/content'
 import type { BlogPostCard } from '@/lib/sanity/schemas'
 
@@ -6,8 +6,6 @@ import { byPublished, postCard } from './listing'
 
 // W97 (WQ288): the previous and next posts at the foot of every blog post, drawn by the site as Figma's
 // ArticleImageSplit (1978:51476), never entered by an editor. Nothing here reads anything.
-
-const READ_MORE = 'Read more'
 
 /** A post as one side: its featured picture (a video's poster, which never plays here) under its title, excerpt and link. */
 function sideOf(post: BlogPostCard): ArticleImageSide[] {

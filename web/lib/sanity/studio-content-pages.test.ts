@@ -134,3 +134,13 @@ describe('the two lists', () => {
     expect(group('Blog').indexOf("single(S, 'blogSettings'")).toBeGreaterThan(0)
   })
 })
+
+describe('W117 (WQ404): a half of an Article Image Split can be a blog post', () => {
+  const split = studioFile('schemaTypes/objects/articleImageSplit.ts')
+
+  it("Blog Post is a weak reference to a post, first in the half; the half's own four fields are hidden while one is chosen", () => {
+    expect(split).toMatch(/name: 'post',\s+title: 'Blog Post',\s+type: 'reference',\s+to: \[\{ type: 'blogPost' \}\],\s+weak: true,/)
+    const fields = [...split.matchAll(/defineField\(\{\s*name: '(\w+)'[^\n]*/g)].map((match) => [match[1], match[0].includes('hidden: postChosen')])
+    expect(fields.slice(0, 5)).toEqual([['post', false], ['media', true], ['heading', true], ['text', true], ['button', true]])
+  })
+})

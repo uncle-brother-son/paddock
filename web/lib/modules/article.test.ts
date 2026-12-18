@@ -109,6 +109,59 @@ describe('the article pictures', () => {
   })
 })
 
+describe('ArticleImageSplit with blog posts chosen by hand (W117, WQ404)', () => {
+  const split = (key: string) => articleImageSplitContent(byKey(key, 'articleImageSplit'))
+  const WHISKING = { heading: 'More Than Hot & Cold', text: null, button: { text: 'Read more', href: '/blog/more-than-hot-and-cold' } }
+
+  it('the old manual halves read as they did: no post in them (as3 has no right half at all)', () => {
+    const posts = (key: string) => [byKey(key, 'articleImageSplit').left, byKey(key, 'articleImageSplit').right].map((side) => side && side.post)
+    expect([posts('as1'), posts('as2'), posts('as3')]).toEqual([[null, null], [null, null], [null, null]])
+    expect(byKey('as3', 'articleImageSplit').right).toBeNull()
+  })
+
+  it("a post on the left: its featured picture, 4 by 5, with its alt text, under its title and Read more; its half's own fields are not used; the right is manual", () => {
+    const { sides, padding } = split('as4')!
+    expect(padding).toBe(false)
+    expect(sides.map((side) => side.message)).toEqual([WHISKING, { heading: 'Seasons Change', text: null, button: null }])
+    const [left] = sides
+    expect([left.media.picture.alt, left.media.video, shapeAsked(left.media.picture.desktop.src), shapeAsked(left.media.picture.mobile.src)]).toEqual(['Picture tall', null, 0.8, 0.8])
+    expect(left.media.picture.desktop.src).toContain('/tall-900x1600.jpg')
+  })
+
+  it("a post on the right whose featured media is a video: its poster, which never plays, with the video's description for its alt text", () => {
+    const { sides, padding } = split('as5')!
+    expect(padding).toBe(true)
+    expect(sides[0].message).toBeNull()
+    const right = sides[1]!
+    expect(right.message).toEqual({ heading: 'Muck In', text: null, button: { text: 'Read more', href: '/blog/muck-in' } })
+    expect([right.media.video, right.media.picture.alt]).toEqual([null, 'Steam'])
+    expect(right.media.picture.desktop.src).toContain('/hero-1600x900.jpg')
+  })
+
+  it('a post on each side', () => {
+    expect(split('as6')?.sides.map((side) => side.message)).toEqual([
+      { heading: 'No category', text: null, button: { text: 'Read more', href: '/blog/no-category' } },
+      WHISKING,
+    ])
+  })
+
+  it("a post that is only a draft, and one that was deleted: each half falls back to its own fields", () => {
+    expect([byKey('as7', 'articleImageSplit').left?.post, byKey('as7', 'articleImageSplit').right?.post]).toEqual([null, null])
+    expect(split('as7')?.sides.map((side) => [side.media.picture.alt, side.message])).toEqual([
+      ['Picture tall', { heading: 'Own words', text: null, button: null }],
+      ['Picture tall', null],
+    ])
+  })
+
+  it('a missing post with nothing of its own leaves half a pair, which is not drawn (as an empty half is): never a broken card', () => {
+    // A deleted post beside a post.
+    expect(split('as8')).toBeNull()
+    // A post with no address beside a manual half.
+    expect(byKey('as9', 'articleImageSplit').right?.post).toBeNull()
+    expect(split('as9')).toBeNull()
+  })
+})
+
 describe('TextMediaSmoothie (WQ270)', () => {
   it('the name runs into the text with its full stop, typed or not', () => {
     const [typed, untyped] = [textMediaSmoothieContent(byKey('sm1', 'textMediaSmoothie'))!, textMediaSmoothieContent(byKey('sm2', 'textMediaSmoothie'))!]

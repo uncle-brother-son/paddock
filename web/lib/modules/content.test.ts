@@ -114,6 +114,13 @@ describe("Sanity's answer for a page", () => {
       ['us2', 'upSellRow'],
       ['ad1', 'address'],
       ['ad2', 'address'],
+      // W117: ./article.test.ts reads these.
+      ['as4', 'articleImageSplit'],
+      ['as5', 'articleImageSplit'],
+      ['as6', 'articleImageSplit'],
+      ['as7', 'articleImageSplit'],
+      ['as8', 'articleImageSplit'],
+      ['as9', 'articleImageSplit'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })

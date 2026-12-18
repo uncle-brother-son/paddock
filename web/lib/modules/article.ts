@@ -1,6 +1,7 @@
 import type { ArticleDate, PostArticle } from '@/lib/blog/listing'
 import { yearDayLine } from '@/lib/dates'
-import type { ArticleCopyModule, ArticleHeaderModule, ArticleImageModule, ArticleImagePairModule, ArticleImageSplitModule, RichText, SplitSide } from '@/lib/sanity/schemas'
+import { BLOG_ADDRESS } from '@/lib/sanity/links'
+import type { ArticleCopyModule, ArticleHeaderModule, ArticleImageModule, ArticleImagePairModule, ArticleImageSplitModule, RichText, SplitPost, SplitSide } from '@/lib/sanity/schemas'
 
 import { moduleButton, moduleMedia, paragraphsOf, sectionSettings, UPRIGHT_RATIO, type ModuleButton, type ModulePicture, type Paragraph } from './content'
 import type { SectionSettings } from './section'
@@ -72,7 +73,26 @@ export type ArticleImageSide = { media: ModulePicture; message: MediaMessage | n
 /** An editor's module always has both sides. One alone is the foot of a post when there are two posts (lib/blog/neighbours.ts). */
 export type ArticleImageSplitContent = SectionSettings & { sides: [ArticleImageSide, ArticleImageSide] | [ArticleImageSide]; padding: boolean }
 
+/** The button on a blog post's half: here, and at the foot of every post (lib/blog/neighbours.ts). */
+export const READ_MORE = 'Read more'
+
+/**
+ * W117 (WQ404): a blog post an editor chose for a half, drawn as a half with a message: its featured picture (a
+ * video's poster, which never plays here, as on its card in the blog's list) under its title and "Read more" to it.
+ * Null for a post the read did not find (not published, or deleted) or one with no picture.
+ */
+function postSide(post: SplitPost | null): ArticleImageSide | null {
+  if (!post?.media) return null
+  return {
+    media: { ...moduleMedia(post.media, UPRIGHT_RATIO), video: null },
+    message: { heading: filled(post.title), text: null, button: { text: READ_MORE, href: `${BLOG_ADDRESS}/${post.slug}` } },
+  }
+}
+
+/** A half with a post chosen shows the post; with none, or one that can't be shown, its own picture and words. */
 function splitSide(side: SplitSide | null): ArticleImageSide | null {
+  const post = postSide(side?.post ?? null)
+  if (post) return post
   if (!side?.media) return null
   const message = { heading: filled(side.heading), text: filled(side.text), button: moduleButton(side.button) }
   return { media: moduleMedia(side.media, UPRIGHT_RATIO), message: message.heading || message.text || message.button ? message : null }

@@ -156,8 +156,15 @@ const moduleButtonAt = (field: string): string => `select(defined(${field}.text)
 /** A module's picture or video (null with none, or one with no file). */
 const mediaAt = (field: string): string => `select(defined(${field}) => ${field}{"item": ${MEDIA}}.item, null)`
 
+/**
+ * W117 (WQ404): the blog post an editor chose for a half: its title, address and featured picture or video. Null with
+ * none, and for one that is not published (a draft only), deleted, or has no address.
+ */
+const SPLIT_POST = `select(defined(post->slug.current) => post->{"id": _id, title, "slug": slug.current, "media": ${mediaAt('featuredImage')}}, null)`
+
 /** W95: one half of an ArticleImageSplit: its picture or video and the words of its message, each null without one. */
-const splitSideAt = (field: string): string => `select(defined(${field}) => ${field}{"media": ${mediaAt('media')}, heading, text, "button": ${moduleButtonAt('button')}}, null)`
+const splitSideAt = (field: string): string =>
+  `select(defined(${field}) => ${field}{"post": ${SPLIT_POST}, "media": ${mediaAt('media')}, heading, text, "button": ${moduleButtonAt('button')}}, null)`
 
 /** The kinds of module the site draws. */
 const MODULE_TYPES =

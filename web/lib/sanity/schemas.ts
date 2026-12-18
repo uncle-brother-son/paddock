@@ -300,8 +300,12 @@ const articleImagePairModuleSchema = z.object({
 })
 export type ArticleImagePairModule = z.infer<typeof articleImagePairModuleSchema>
 
-/** One half of an ArticleImageSplit (W95): its picture or video, and the words drawn over it, if any. */
-const splitSideSchema = z.object({ media: mediaSchema.nullable(), heading: text, text, button: moduleButtonSchema.nullable() })
+/** W117 (WQ404): the published blog post an editor chose for a half of an ArticleImageSplit. */
+const splitPostSchema = z.object({ id: z.string(), title: text, slug: z.string(), media: mediaSchema.nullable() })
+export type SplitPost = z.infer<typeof splitPostSchema>
+
+/** One half of an ArticleImageSplit (W95): its picture or video, and the words drawn over it, if any; or a blog post (W117). */
+const splitSideSchema = z.object({ post: splitPostSchema.nullable(), media: mediaSchema.nullable(), heading: text, text, button: moduleButtonSchema.nullable() })
 export type SplitSide = z.infer<typeof splitSideSchema>
 
 /** ArticleImageSplit (W95): two pictures or videos side by side; `padding` is Figma's Padding=yes. */
