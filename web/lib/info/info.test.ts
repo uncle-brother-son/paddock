@@ -189,7 +189,9 @@ describe('the Studio (WQ157)', () => {
   it('an info page has each part Figma draws, none of them required, and keeps its older text', () => {
     const page = studio('schemaTypes/infoPage.ts')
     const fields = [...page.matchAll(/^\s{6}name: '([A-Za-z]+)',$/gm)].map((match) => match[1])
-    expect(fields).toEqual(['title', 'slug', 'subHeading', 'lastUpdated', 'intro', 'body', 'sections', 'closing', 'menuOrder'])
+    // W116 (WQ373): and one button, under the intro.
+    expect(fields).toEqual(['title', 'slug', 'subHeading', 'lastUpdated', 'intro', 'button', 'body', 'sections', 'closing', 'menuOrder'])
+    expect(page).toMatch(/name: 'button',\s+title: 'Button',\s+type: 'moduleButton',/)
     // Required: the title, the slug and the menu's order, as before. The old text no longer is.
     expect(page.match(/rule\.required\(\)/g)).toHaveLength(3)
     expect(page).toMatch(/name: 'lastUpdated',\s+title: 'Last Updated',\s+type: 'date',/)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { backgroundOpacity, currentItem, floatOffset, HOLD_PER_ITEM, middleOfItem, PICTURE_SPEEDS } from './scroll'
+import { backgroundOpacity, currentItem, floatOffset, HOLD_PER_ITEM, middleOfItem, PICTURE_SPEEDS, rowShift, scrolledForShift } from './scroll'
 
 // Brief W98: what AddOnFeature shows and how far BackgroundScroll's background has faded, from where the page is
 // scrolled to. Plain numbers in and out: nothing here reads a page.
@@ -116,5 +116,41 @@ describe('BackgroundScroll: how much of the background is left (WQ293)', () => {
     expect(left(450 - 584 * 2, 3600)).toBe(1)
     expect(left(450 - 1428 * 2, 3600)).toBe(0)
     expect(left(450 - 1006 * 2, 3600)).toBeCloseTo(0.5, 5)
+  })
+})
+
+describe("MembershipFeature: a phone's row of cards goes across in step with the page (W116, WQ391)", () => {
+  // A phone 390 wide: the row starts with its first card at the window's right edge (374 past the margin it starts
+  // behind) and ends with its third on the grid's last five columns, over 1041px of scrolling.
+  const row = { room: 1041, from: 374, to: -667 }
+
+  it('it starts off the window, ends lined up, and between the two goes a pixel for each pixel scrolled', () => {
+    expect(rowShift({ ...row, scrolled: 0 })).toBe(374)
+    expect(rowShift({ ...row, scrolled: 1041 })).toBe(-667)
+    expect(rowShift({ ...row, scrolled: 100 })).toBeCloseTo(274, 6)
+    expect(rowShift({ ...row, scrolled: 520.5 })).toBeCloseTo(-146.5, 6)
+  })
+
+  it('before the module has the window it is at its start, and after it has let go at its end', () => {
+    expect(rowShift({ ...row, scrolled: -300 })).toBe(374)
+    expect(rowShift({ ...row, scrolled: 5000 })).toBe(-667)
+  })
+
+  it('a module that is not held (reduced motion, 768px and up, not yet measured) has its row at the end', () => {
+    expect(rowShift({ scrolled: 0, room: 0, from: 374, to: -667 })).toBe(-667)
+    expect(rowShift({ scrolled: 50, room: -10, from: 374, to: 0 })).toBe(0)
+  })
+
+  it('the keyboard reaching a card puts the page where the row has that card lined up, and back again', () => {
+    for (const scrolled of [0, 313, 677, 1041]) expect(scrolledForShift({ ...row, shift: rowShift({ ...row, scrolled }) })).toBeCloseTo(scrolled, 6)
+    // The first card lined up on the last five columns: the row 2 cards and 2 gaps short of its end.
+    expect(scrolledForShift({ ...row, shift: -667 + 2 * 364 })).toBeCloseTo(313, 6)
+  })
+
+  it('a place the row never has is the nearest it does, and a row that cannot move asks for no scrolling', () => {
+    expect(scrolledForShift({ ...row, shift: 900 })).toBe(0)
+    expect(scrolledForShift({ ...row, shift: -2000 })).toBe(1041)
+    expect(scrolledForShift({ shift: 10, room: 0, from: 374, to: -667 })).toBe(0)
+    expect(scrolledForShift({ shift: 10, room: 500, from: 80, to: 80 })).toBe(0)
   })
 })

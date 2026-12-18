@@ -357,6 +357,25 @@ const featureGalleryModuleSchema = z.object({
 })
 export type FeatureGalleryModule = z.infer<typeof featureGalleryModuleSchema>
 
+/** MembershipFeature (W116, WQ391): a heading for screen readers, and the picture or video behind the cards; the cards are documents of their own. */
+const membershipFeatureModuleSchema = z.object({ type: z.literal('membershipFeature'), key: z.string(), ...sectionSettings, heading: text, background: mediaSchema.nullable() })
+export type MembershipFeatureModule = z.infer<typeof membershipFeatureModuleSchema>
+
+/** UpSellRow as a page module (W116): its heading, its button, and the Sanity ids of the products an editor picked, in order (none: the newest). */
+const upSellRowModuleSchema = z.object({
+  type: z.literal('upSellRow'),
+  key: z.string(),
+  ...sectionSettings,
+  heading: text,
+  button: moduleButtonSchema.nullable(),
+  productIds: z.array(z.string()),
+})
+export type UpSellRowModule = z.infer<typeof upSellRowModuleSchema>
+
+/** Address (W116, WQ393): the opening hours, the address and the map; an editor gives it only a heading (for screen readers). */
+const addressModuleSchema = z.object({ type: z.literal('address'), key: z.string(), ...sectionSettings, heading: text })
+export type AddressModule = z.infer<typeof addressModuleSchema>
+
 /** One module of a page. Each kind of module is one more member here. */
 export const moduleSchema = z.discriminatedUnion('type', [
   heroMediaModuleSchema,
@@ -381,6 +400,9 @@ export const moduleSchema = z.discriminatedUnion('type', [
   backgroundScrollModuleSchema,
   featureGalleryModuleSchema,
   contactFormModuleSchema,
+  membershipFeatureModuleSchema,
+  upSellRowModuleSchema,
+  addressModuleSchema,
 ])
 export type PageModule = z.infer<typeof moduleSchema>
 
@@ -404,7 +426,8 @@ export type InfoSection = z.infer<typeof infoSectionSchema>
 /**
  * An info page. W90c2 (WQ157): the parts Figma draws, each of which may be empty: `subHeading`, `lastUpdated` (a day,
  * "2026-10-20": on the Health & Safety page also the waiver's version), `intro`, `sections` and `closing`; `body` is
- * the page's plain text (paragraphs, bullets and headings with no numbers), for words that are in no section.
+ * the page's plain text (paragraphs, bullets and headings with no numbers), for words that are in no section. W116
+ * (WQ373): `button`, the page's one button, drawn under the intro (Manage Cookies: "Change cookie settings").
  */
 export const infoPageSchema = z.object({
   id: z.string(),
@@ -414,6 +437,7 @@ export const infoPageSchema = z.object({
   subHeading: text,
   lastUpdated: text,
   intro: richTextSchema,
+  button: moduleButtonSchema.nullable(),
   body: sectionTextSchema,
   sections: z.array(infoSectionSchema),
   closing: richTextSchema,

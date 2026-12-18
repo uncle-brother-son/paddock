@@ -7,6 +7,7 @@ import { cardPicturesById } from '@/lib/shop/cards'
 import { readShopMembershipsKept } from '@/lib/shop/read'
 
 import { membershipCards, membershipsAddress, passCards, passesAddress, type MembershipCardView, type PassCardView } from './cards'
+import { membershipFeatureCards, type FeatureCardView } from './feature'
 
 // W81: what the Memberships and SessionPasses modules read. Names, lines and benefits are Sanity's (the Membership
 // and Session Pass cards); which plans and passes are on sale, every price, "Save up to N%" and how long a pass lasts
@@ -32,6 +33,13 @@ export const readMembershipCards = cache(async (): Promise<{ cards: MembershipCa
   await connection()
   const [cards, shop] = await Promise.all([readSanity('membershipCards'), readShopMembershipsKept()])
   return { cards: membershipCards({ cards, plans: shop.plans }), saveUpTo: shop.saveUpTo }
+})
+
+/** W116 (WQ391): the MembershipFeature module's cards, one for each tier on sale, from the same two reads as the Membership cards. */
+export const readMembershipFeatureCards = cache(async (): Promise<FeatureCardView[]> => {
+  await connection()
+  const [cards, shop] = await Promise.all([readSanity('membershipCards'), readShopMembershipsKept()])
+  return membershipFeatureCards({ cards, plans: shop.plans })
 })
 
 /**

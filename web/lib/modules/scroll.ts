@@ -1,5 +1,6 @@
-// W98: what AddOnFeature and BackgroundScroll show, (W107) how far Facilities' rows are held back and (W108) how far
-// BackgroundScroll's pictures have floated, from where the page is scrolled to. Plain sums: the components measure the page and write what these answer.
+// W98: what AddOnFeature and BackgroundScroll show, (W107) how far Facilities' rows are held back, (W108) how far
+// BackgroundScroll's pictures have floated and (W116) where MembershipFeature's row of cards is on a phone, from where the
+// page is scrolled to. Plain sums: the components measure the page and write what these answer.
 
 /** WQ292: how much scrolling each Add-on is held for, in windows: half a window each, the last one too. */
 export const HOLD_PER_ITEM = 0.5
@@ -51,6 +52,28 @@ export function floatOffset({ top, height, windowHeight, speed }: { top: number;
   const below = top + height / 2 - windowHeight / 2
   const gone = (windowHeight + height) / 2 / speed
   return (speed - 1) * Math.min(Math.max(below, -gone), gone)
+}
+
+/**
+ * W116 (WQ391): how far MembershipFeature's row of cards is moved across a phone's window, in a straight line with the
+ * scrolling. `scrolled`: how far the page has gone since the module took the window; `room`: how far it goes while the
+ * module is held (0 while nothing is held: the row is then at its end). `from`: the row's shift with its first card just
+ * off the window's right edge; `to`: with its last card lined up on the grid's last columns. Before the module has the
+ * window the row is at `from`, after it at `to`.
+ */
+export function rowShift({ scrolled, room, from, to }: { scrolled: number; room: number; from: number; to: number }): number {
+  if (room <= 0) return to
+  const along = Math.min(Math.max(scrolled / room, 0), 1)
+  return from + (to - from) * along
+}
+
+/**
+ * How far the page has scrolled since MembershipFeature took the window when its row is at `shift`: where the page is
+ * put when the keyboard reaches a card that is not in the window. A shift the row never has is the nearest it does.
+ */
+export function scrolledForShift({ shift, room, from, to }: { shift: number; room: number; from: number; to: number }): number {
+  if (room <= 0 || from === to) return 0
+  return Math.min(Math.max((from - shift) / (from - to), 0), 1) * room
 }
 
 /** W107 (WQ328): how fast a Facilities row that has reached the top goes, beside the page: oddritualgolf.com's. */

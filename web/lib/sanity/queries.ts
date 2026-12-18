@@ -161,7 +161,7 @@ const splitSideAt = (field: string): string => `select(defined(${field}) => ${fi
 
 /** The kinds of module the site draws. */
 const MODULE_TYPES =
-  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery", "contactForm"]'
+  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery", "contactForm", "membershipFeature", "upSellRow", "address"]'
 
 /**
  * W73b: a page's modules, top to bottom, each with the fields of its own kind. A kind the site doesn't know is left
@@ -189,6 +189,11 @@ const MODULE_TYPES =
  * shows for it (ADDONS_QUERY); one that isn't published is left out.
  *
  * W100 (WQ302): FeatureGallery's cards: one is there only with its file; its link is null with none chosen.
+ *
+ * W116 (WQ391, WQ393): MembershipFeature (its heading and the picture behind its cards; the cards are the Membership
+ * documents), UpSellRow as a page module (its heading, its "Shop all" button, and the ids of the products an editor
+ * picked, in order: one that isn't published is left out, and with none the site lists the newest) and Address (its
+ * heading; its words are Site settings').
  */
 const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
   "type": _type,
@@ -282,7 +287,14 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     heading,
     "cards": coalesce(cards[]{"key": _key, name, "media": ${mediaAt('media')}, "link": select(defined(link.destination) => link${LINK}, null)}[defined(media)], []),
     "button": ${moduleButtonAt('button')}
-  }
+  },
+  _type == "membershipFeature" => {heading, "background": ${mediaAt('background')}},
+  _type == "upSellRow" => {
+    heading,
+    "button": ${moduleButtonAt('button')},
+    "productIds": coalesce(products[defined(@->_id)]._ref, [])
+  },
+  _type == "address" => {heading}
 }, [])`
 
 /** W95b (WQ273): `colour` is the page's own (Page Colour): Mud, or Light for Light and for none chosen. */
@@ -333,7 +345,8 @@ export const SESSION_PASS_CARDS_QUERY = `*[_type == "sessionPassCard" && ${PUBLI
  * The info page at /info/[slug] ($slug). W90c2 (WQ157): the parts Figma draws, each of which a page may leave empty:
  * its sub-heading, its Last updated date (a day, "2026-10-20"), its intro, its sections in order (one with no heading
  * is left out) and its closing text; `body` is the page's plain text, for a page (or the part of one) with no sections
- * that open and close (Lost & Found: headings with no numbers over their paragraphs and bullets).
+ * that open and close (Lost & Found: headings with no numbers over their paragraphs and bullets). W116 (WQ373): its
+ * button, under the intro (null with none, or one with no words or nowhere to go).
  *
  * The Health & Safety page is also the waiver (WQ156): a guest's waiver page (app/waiver/page.tsx) and the checkout's
  * popup draw this same read. Its `lastUpdated` is the version a guest's Sign sends (W89f) and the Worker refuses one
@@ -344,6 +357,7 @@ export const INFO_PAGE_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && slug.cu
   "id": _id, title, "slug": slug.current, "thumbnail": ${thumbnailAt('thumbnail')},
   subHeading, lastUpdated,
   "intro": ${richTextAt('intro')},
+  "button": ${moduleButtonAt('button')},
   "body": coalesce(body[]${SECTION_TEXT}, []),
   "sections": coalesce(sections[defined(heading)]{"key": _key, heading, "body": coalesce(body[]${SECTION_TEXT}, [])}, []),
   "closing": ${richTextAt('closing')},

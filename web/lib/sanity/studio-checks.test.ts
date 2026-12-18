@@ -359,6 +359,8 @@ describe('W73b: HeroMedia is a module of a page', () => {
       'galleryScroll',
       // W100
       'featureGallery',
+      // W116
+      'membershipFeature',
       'textBlock',
       'textMediaSticky',
       'textMediaSmoothie',
@@ -371,6 +373,9 @@ describe('W73b: HeroMedia is a module of a page', () => {
       'memberships',
       'sessionPasses',
       'upcomingEvents',
+      // W116
+      'upSellRow',
+      'address',
       // W102
       'contactForm',
       // W95

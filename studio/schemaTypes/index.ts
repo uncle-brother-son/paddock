@@ -20,6 +20,7 @@ import { navigation } from './navigation'
 import { shopSettings } from './shopSettings'
 import { eventsSettings } from './eventsSettings'
 import { accordionItem, accordionList } from './objects/accordionList'
+import { addressModule } from './objects/address'
 import { addOnFeature } from './objects/addOnFeature'
 import { articleCopy, articleText } from './objects/articleCopy'
 import { articleHeader } from './objects/articleHeader'
@@ -37,6 +38,7 @@ import { infoSection, infoSectionText } from './objects/infoSection'
 import { leadText } from './objects/leadText'
 import { linkTo } from './objects/linkTo'
 import { media } from './objects/media'
+import { membershipFeature } from './objects/membershipFeature'
 import { memberships } from './objects/memberships'
 import { moduleButton } from './objects/moduleButton'
 import { navLink } from './objects/navLink'
@@ -50,6 +52,7 @@ import { textBlock } from './objects/textBlock'
 import { textMediaSmoothie } from './objects/textMediaSmoothie'
 import { textMediaSticky } from './objects/textMediaSticky'
 import { upcomingEvents } from './objects/upcomingEvents'
+import { upSellRow } from './objects/upSellRow'
 
 export const schemaTypes = [
   // Catalog types (sync to Supabase via webhook)
@@ -130,4 +133,8 @@ export const schemaTypes = [
   featureGallery,
   // W102: the Contact page's form
   contactForm,
+  // W116: the home page's modules
+  membershipFeature,
+  upSellRow,
+  addressModule,
 ]

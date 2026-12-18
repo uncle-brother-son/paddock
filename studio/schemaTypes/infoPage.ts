@@ -9,7 +9,8 @@ import { NO_SEO_AT_FIRST } from './objects/seo'
 // Terms, Privacy, Health & Safety and the like, at /info/[slug] (WQ26).
 // W90c2 (WQ157): the parts Figma draws on an info page, each optional: a sub-heading, the Last Updated date, an intro,
 // numbered sections that open and close, and a closing text. The older single Text is kept, and still shown, for a
-// page not moved to sections yet.
+// page not moved to sections yet. W116 (WQ373): one optional button under the intro (Manage Cookies: "Change cookie
+// settings", which opens the cookie settings).
 export const infoPage = defineType({
   name: 'infoPage',
   title: 'Info Page',
@@ -53,6 +54,12 @@ export const infoPage = defineType({
       title: 'Intro',
       type: 'richText',
       description: 'The text above the sections',
+    }),
+    defineField({
+      name: 'button',
+      title: 'Button',
+      type: 'moduleButton',
+      description: 'Optional. A filled button under the intro, above the sections. For example "Change cookie settings", going to Cookie settings',
     }),
     defineField({
       name: 'body',

@@ -1,12 +1,14 @@
+import { ModuleButtonLink } from '@/components/modules/content/ModuleParts'
 import { RichText } from '@/components/ui/RichText'
 import { Accordion } from '@/components/ui/navigation/Accordion'
 import { hasWords, lastUpdatedLine, numberedBlocks, numberedSections } from '@/lib/info/view'
+import { moduleButton } from '@/lib/modules/content'
 import type { InfoPage } from '@/lib/sanity/schemas'
 
 import { SectionText } from './SectionText'
 
 /** The parts of an info page this draws: everything under its title. */
-export type InfoPartsOf = Pick<InfoPage, 'subHeading' | 'lastUpdated' | 'intro' | 'body' | 'sections' | 'closing'>
+export type InfoPartsOf = Pick<InfoPage, 'subHeading' | 'lastUpdated' | 'intro' | 'body' | 'sections' | 'closing'> & { button?: InfoPage['button'] }
 
 type InfoPartsProps = {
   page: InfoPartsOf
@@ -25,6 +27,8 @@ type InfoPartsProps = {
  * 1287:38182, Privacy 1291:38736, Lost & Found 1291:39170), 32px apart, each drawn only when Sanity holds it:
  * - the sub-heading in Copy 16 and, 16px under it, "Last updated: 20 October 2026" in Copy 14, muted;
  * - the intro in Copy 14;
+ * - W116 (WQ373): the page's button, Figma's filled Button (Type=primary, Big=No), as wide as its words. On an info
+ *   page only: a waiver or a checkout popup made of these parts never shows it, where it would lead a guest away;
  * - the page's plain text (Lost & Found: headings with no number over their paragraphs and bullets);
  * - the sections as cards that open and close, 8px apart, numbered in their order ("1. Health & Medical
  *   Conditions"), with their sub-headings numbered inside them ("1.1 Making a Booking");
@@ -42,6 +46,7 @@ export function InfoParts({ page, outline, nameId }: InfoPartsProps) {
   const sections = numberedSections(page.sections)
   const Name = outline === 'page' ? 'p' : 'h2'
   const sectionLevel = outline === 'page' ? 2 : 3
+  const button = outline === 'page' ? moduleButton(page.button ?? null) : null
   return (
     <div data-info-parts="" className="flex flex-col gap-32 text-text-primary">
       {page.subHeading || updated ? (
@@ -57,6 +62,11 @@ export function InfoParts({ page, outline, nameId }: InfoPartsProps) {
       {hasWords(page.intro) ? (
         <div data-info-part="intro">
           <RichText blocks={page.intro} />
+        </div>
+      ) : null}
+      {button ? (
+        <div data-info-part="button" className="flex">
+          <ModuleButtonLink button={button} kind="primary" />
         </div>
       ) : null}
       {hasWords(page.body) ? (

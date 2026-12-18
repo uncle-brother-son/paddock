@@ -107,6 +107,13 @@ describe("Sanity's answer for a page", () => {
       ['cs2', 'textBlock'],
       ['cf1', 'contactForm'],
       ['cf2', 'contactForm'],
+      // W116: ./home-modules.test.ts reads these.
+      ['mf1', 'membershipFeature'],
+      ['mf2', 'membershipFeature'],
+      ['us1', 'upSellRow'],
+      ['us2', 'upSellRow'],
+      ['ad1', 'address'],
+      ['ad2', 'address'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })

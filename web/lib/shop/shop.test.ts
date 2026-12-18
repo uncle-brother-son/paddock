@@ -308,7 +308,7 @@ describe("a product's page", () => {
   })
   it('W90c6 (WQ168): the Shipping & returns tab is the Shipping & Returns info page, with its address; none with no words', () => {
     const block = (text: string) => ({ _type: 'block' as const, _key: text, style: 'normal' as const, listItem: null, level: null, children: [{ _type: 'span' as const, _key: `${text}s`, text, marks: [] }], markDefs: [] })
-    const page: InfoPage = { id: 'info-shipping', title: 'Shipping & Returns', slug: 'shipping-and-returns', thumbnail: null, subHeading: null, lastUpdated: null, intro: [], body: [], sections: [], closing: [], seo: null }
+    const page: InfoPage = { id: 'info-shipping', title: 'Shipping & Returns', slug: 'shipping-and-returns', thumbnail: null, subHeading: null, lastUpdated: null, intro: [], button: null, body: [], sections: [], closing: [], seo: null }
     expect(shippingPageOf(null)).toBeNull()
     // No words at all, an empty paragraph left behind, or a date alone: the tab and its link are hidden.
     expect(shippingPageOf(page)).toBeNull()

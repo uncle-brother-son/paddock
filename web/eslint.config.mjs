@@ -17,6 +17,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // W116: MapLibre's own worker, a copy of the package's built file (lib/map/map.test.ts holds it to the package's).
+    "public/map/maplibre-gl-worker.js",
   ]),
   ...storybook.configs["flat/recommended"],
   // Values go in as $1 parameters. A dynamic query (e.g. a variable number of search words) can

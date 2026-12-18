@@ -14,6 +14,7 @@ import {
   HEALTH_AND_SAFETY_HEADINGS,
   HEALTH_AND_SAFETY_INTRO,
   LOST_AND_FOUND,
+  MANAGE_COOKIES,
   NOT_MOVED_YET,
   PRIVACY,
   PRIVACY_HEADINGS,
@@ -634,6 +635,55 @@ export const MenuDesktop: Story = {
     await expect(near(box(links[0]!).top)).toBe(180)
     window.scrollTo({ top: 0, behavior: 'instant' })
     await waitFor(() => expect(near(box(links[0]!).top)).toBe(top))
+  },
+}
+
+/**
+ * W116 (WQ373): a page's button, under the intro and above the sections, 32px from each: Figma's filled Button
+ * (Type=primary, Big=No), as wide as its words. Manage Cookies': it opens the cookie settings over the page.
+ */
+const playButton: Story['play'] = async ({ canvas, canvasElement }) => {
+  await fontsIn()
+  const { part, cards } = parts(canvasElement)
+  const intro = (part('intro') as HTMLElement).querySelector('p') as HTMLElement
+  const button = canvas.getByRole('link', { name: 'Change cookie settings' })
+  await expect([button.getAttribute('href'), button.getAttribute('aria-haspopup'), button.closest('[data-info-part]')?.getAttribute('data-info-part')]).toEqual(['#cookie-settings', 'dialog', 'button'])
+  await expect([near(box(button).top - box(intro).bottom), near(box(cards[0]!).top - box(button).bottom), near(box(button).left - box(intro).left)]).toEqual([32, 32, 0])
+  await expect([getComputedStyle(button).backgroundColor, getComputedStyle(button).color, getComputedStyle(button).borderRadius]).toEqual([painted(button, 'bg-surface-secondary'), painted(button, 'text-text-secondary', 'color'), '4px'])
+  // As wide as its words, never the whole column.
+  await expect(box(button).width).toBeLessThan(box(intro).width - 100)
+  await expect(headings(cards)).toEqual(['1. What Cookies Are', '2. Changing Your Choices'])
+  // The keyboard reaches it before the sections.
+  button.focus()
+  await userEvent.tab()
+  await expect(cards[0]!.contains(document.activeElement)).toBe(true)
+}
+export const ButtonDesktop: Story = {
+  name: 'A page with a button (Manage Cookies), desktop',
+  args: { page: MANAGE_COOKIES, slug: 'manage-cookies' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/manage-cookies' } } },
+  play: playButton,
+}
+export const ButtonPhone: Story = {
+  name: 'A page with a button (Manage Cookies), phone',
+  args: { page: MANAGE_COOKIES, slug: 'manage-cookies' },
+  globals: PHONE,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/manage-cookies' } } },
+  play: playButton,
+}
+
+/** A button whose page is not published, or with no words, is not drawn; nor is any button where the parts are a popup's or a waiver's. */
+export const ButtonWithNowhereToGo: Story = {
+  name: 'A button with nowhere to go is not drawn',
+  args: { page: { ...MANAGE_COOKIES, button: { text: 'A page not published', link: { destination: 'page', document: null, url: null, sectionId: null } } }, slug: 'manage-cookies' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/manage-cookies' } } },
+  play: async ({ canvasElement }) => {
+    const { part, cards } = parts(canvasElement)
+    const intro = (part('intro') as HTMLElement).querySelector('p') as HTMLElement
+    await expect(part('button')).toBeNull()
+    await expect(near(box(cards[0]!).top - box(intro).bottom)).toBe(32)
   },
 }
 

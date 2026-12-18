@@ -22,11 +22,13 @@ import {
   featureGalleryContent,
   galleryCarouselContent,
   galleryScrollContent,
+  membershipFeatureContent,
   pageHeaderContent,
   sectionSettings,
   textBlockContent,
   textMediaSmoothieContent,
   textMediaStickyContent,
+  upSellRowContent,
   type AccordionListContent,
   type AddOnFeatureContent,
   type BackgroundScrollContent,
@@ -34,10 +36,12 @@ import {
   type FeatureGalleryContent,
   type GalleryCarouselContent,
   type GalleryScrollContent,
+  type MembershipFeatureSettings,
   type PageHeaderContent,
   type TextBlockContent,
   type TextMediaSmoothieContent,
   type TextMediaStickyContent,
+  type UpSellRowSettings,
 } from '@/lib/modules/content'
 import { heroMediaContent, type HeroMediaContent } from '@/lib/modules/hero-media'
 import { inPageColour, type PageColourName } from '@/lib/modules/page-colour'
@@ -62,11 +66,14 @@ import { SectionSpacer } from './content/SectionSpacer'
 import { TextBlock } from './content/TextBlock'
 import { TextMediaSmoothie } from './content/TextMediaSmoothie'
 import { TextMediaSticky } from './content/TextMediaSticky'
+import { AddressModule } from './AddressModule'
+import { MembershipFeatureModule } from './MembershipFeatureModule'
 import { MembershipsModule, SessionPassesModule } from './MembershipsModule'
 import { ContactFormModule } from './ContactFormModule'
 import { PageColour } from './PageColour'
 import { PageTheme } from './PageTheme'
 import { UpcomingEventsModule } from './UpcomingEventsModule'
+import { UpSellRowModule } from './UpSellRowModule'
 
 /** A module as it is drawn, or left out: each kind with what its component takes. */
 type Shown = { key: string } & (
@@ -92,6 +99,9 @@ type Shown = { key: string } & (
   | { kind: 'backgroundScroll'; content: BackgroundScrollContent }
   | { kind: 'featureGallery'; content: FeatureGalleryContent }
   | { kind: 'contactForm'; section: SectionSettings }
+  | { kind: 'membershipFeature'; content: MembershipFeatureSettings }
+  | { kind: 'upSellRow'; content: UpSellRowSettings }
+  | { kind: 'address'; heading: string | null; section: SectionSettings }
 )
 
 /** What a module is on the page, or nothing: a module with nothing to show yet takes no room. `post`: the blog post it is on. */
@@ -177,6 +187,14 @@ function shownOf(module: PageModule, post: PostArticle | null): Shown[] {
     }
     case 'contactForm':
       return [{ key, kind: 'contactForm', section: sectionSettings(module) }]
+    case 'membershipFeature': {
+      const content = membershipFeatureContent(module)
+      return content ? [{ key, kind: 'membershipFeature', content }] : []
+    }
+    case 'upSellRow':
+      return [{ key, kind: 'upSellRow', content: upSellRowContent(module) }]
+    case 'address':
+      return [{ key, kind: 'address', heading: module.heading?.trim() || null, section: sectionSettings(module) }]
   }
 }
 
@@ -188,7 +206,7 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * component here: HeroMedia, the Upcoming Events list (W75), W80's content modules (PageHeader, GalleryCarousel,
  * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, W95's
  * GalleryScroll, TextMediaSmoothie and article modules, W98's Facilities, AddOnFeature and BackgroundScroll, W100's
- * FeatureGallery, and W102's ContactForm. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
+ * FeatureGallery, W102's ContactForm, and W116's MembershipFeature, UpSellRow and Address. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
  * with no upcoming event, a text module with no words, a Memberships or SessionPasses module with no card on sale.
  *
  * Every module's section has its Section ID as its id, when an editor gave it one (WQ83). The page's first events
@@ -284,6 +302,12 @@ export function PageModules({ modules, heading, colour = 'light', post = null, f
         return <FeatureGallery key={one.key} {...one.content} />
       case 'contactForm':
         return <ContactFormModule key={one.key} {...one.section} />
+      case 'membershipFeature':
+        return <MembershipFeatureModule key={one.key} {...one.content} />
+      case 'upSellRow':
+        return <UpSellRowModule key={one.key} {...one.content} />
+      case 'address':
+        return <AddressModule key={one.key} heading={one.heading} {...one.section} />
     }
   }
   return (

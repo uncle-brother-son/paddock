@@ -26,7 +26,7 @@ type AddOnFeatureProps = AddOnFeatureContent & {
 const HELD = {
   track: 'motion-safe:h-[calc(100svh*(1+var(--held))-var(--header-room))]',
   stage: 'motion-safe:sticky motion-safe:top-(--header-room) motion-safe:h-[calc(100svh-var(--header-room))] motion-safe:overflow-clip motion-safe:py-0 motion-safe:pt-[max(0px,calc(64px-var(--header-room)))] motion-safe:pb-40 md:motion-safe:py-0',
-  pictures: 'motion-safe:relative motion-safe:block motion-safe:aspect-4/5 motion-safe:min-h-0 motion-safe:overflow-clip motion-safe:rounded-s md:motion-safe:max-h-[80svh]',
+  pictures: 'motion-safe:relative motion-safe:block motion-safe:aspect-4/5 motion-safe:min-h-0 motion-safe:overflow-clip motion-safe:rounded-s md:motion-safe:max-h-[calc(100svh-var(--header-room)-var(--spacing-64))]',
   picture: 'motion-safe:absolute motion-safe:inset-0 motion-safe:transition-opacity motion-safe:duration-short motion-safe:ease-smooth',
   shape: 'motion-safe:aspect-auto motion-safe:h-full',
   caption: 'motion-safe:hidden',
@@ -46,8 +46,10 @@ const NOT_HELD = { track: '', stage: '', pictures: '', picture: '', shape: '', c
  * A name is a button: pressed, it goes to the middle of its stretch, at once while the module is held (nothing but the
  * name and the picture is seen to change), or by the site's smooth scroll when it is still on its way in or out.
  *
- * From 768px the label is at the second column, the picture on six from the eighth and the names on the last seven. Below
- * they are one under the other, 40px apart; a phone too short for all of it cuts the picture's height, never the names.
+ * From 768px the label is at the second column, the picture on ten from the sixth (W116: Figma's larger picture, 1993:9064;
+ * it was six from the eighth) and the names on the last seven. A window too short for the picture's own height cuts it to
+ * what is left under the header, less 32px above and below. Below 768px they are one under the other, 40px apart; a phone too
+ * short for all of it cuts the picture's height, never the names.
  *
  * A screen reader hears every name, the current one marked, and only the current picture. With reduced motion nothing is
  * held or changes: each Add-on's picture, with its name under it, in order.
@@ -90,14 +92,14 @@ export function AddOnFeature({ heading, items, theme, sectionId, reducedMotion: 
         <div
           ref={stage}
           data-add-on-feature="stage"
-          className={`flex flex-col justify-center gap-40 px-16 py-120 md:page-grid md:content-center md:items-center md:gap-y-0 md:py-240 ${held.stage}`}
+          className={`flex flex-col justify-center gap-40 px-16 py-120 md:page-grid md:content-center md:items-center md:gap-y-0 md:py-160 ${held.stage}`}
         >
           {heading ? (
-            <h2 id={headingId} className={`text-label-12 text-text-primary md:col-span-5 md:col-start-2 ${held.label}`}>
+            <h2 id={headingId} className={`text-label-12 text-text-primary md:col-span-4 md:col-start-2 ${held.label}`}>
               {heading}
             </h2>
           ) : null}
-          <ul data-add-on-feature="pictures" className={`flex w-full flex-col gap-64 md:col-span-6 md:col-start-8 ${held.pictures}`}>
+          <ul data-add-on-feature="pictures" className={`flex w-full flex-col gap-64 md:col-span-10 md:col-start-6 ${held.pictures}`}>
             {items.map((item, index) => {
               const shown = reducedMotion || index === current
               return (
@@ -109,7 +111,7 @@ export function AddOnFeature({ heading, items, theme, sectionId, reducedMotion: 
                   className={`flex flex-col gap-16 ${held.picture} ${index <= current || reducedMotionSet === true ? '' : 'motion-safe:opacity-0'}`}
                 >
                   {item.picture ? (
-                    <ModuleMedia picture={item.picture} video={null} desktopSizes="25vw" className={`aspect-4/5 w-full ${held.shape}`} />
+                    <ModuleMedia picture={item.picture} video={null} desktopSizes="42vw" className={`aspect-4/5 w-full ${held.shape}`} />
                   ) : (
                     <div className={`bg-object-product-bg motion-reduce:hidden ${reducedMotionSet === true ? 'hidden' : 'h-full'}`} />
                   )}

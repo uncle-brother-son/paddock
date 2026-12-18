@@ -45,8 +45,9 @@ const now = (canvasElement: HTMLElement) => {
 const opacities = (canvasElement: HTMLElement) => parts(canvasElement).layers.map((layer) => Number(getComputedStyle(layer).opacity))
 
 /**
- * Device=desktop (1993:9065): the label at the second column (75), the picture on six from the eighth (429, 346 by
- * 432.5) with 4px corners, the names at the eighteenth (1019), all centred in the window; 24px between the names.
+ * Device=desktop (1993:9064; W116: Figma's larger picture): the label at the second column (75), the picture on ten
+ * from the sixth (311, 582 by 727.5) with 4px corners, the names at the eighteenth (1019), all centred in the window;
+ * 24px between the names.
  */
 export const Desktop: Story = {
   name: 'Device=desktop',
@@ -54,8 +55,8 @@ export const Desktop: Story = {
   play: async ({ canvasElement }) => {
     const { section, heading, track, stage, pictures, names } = parts(canvasElement)
     await fontsIn(heading, names[0]!)
-    await expect([near(box(heading).left), near(box(pictures).left), near(box(names[0]!).left)]).toEqual([75, 429, 1019])
-    await expect([near(box(pictures).width), near(box(pictures).height), getComputedStyle(pictures).borderRadius]).toEqual([346, 432.5, '4px'])
+    await expect([near(box(heading).left), near(box(pictures).left), near(box(names[0]!).left)]).toEqual([75, 311, 1019])
+    await expect([near(box(pictures).width), near(box(pictures).height), getComputedStyle(pictures).borderRadius]).toEqual([582, 727.5, '4px'])
     const middle = (element: Element) => box(element).top + box(element).height / 2
     for (const one of [heading, pictures, names[1]!]) await expect(Math.abs(middle(one) - window.innerHeight / 2)).toBeLessThan(1)
     await expect(near(box(names[1]!).top - box(names[0]!).bottom)).toBe(24)
@@ -68,7 +69,7 @@ export const Desktop: Story = {
 }
 export const DesktopDark: Story = { ...inDark(Desktop), name: 'Device=desktop (Dark)' }
 
-/** Device=mobile (1993:9064): the label, the picture the grid's whole width (358 by 447.5) and the names, 40px apart. */
+/** Device=mobile (1993:9065): the label, the picture the grid's whole width (358 by 447.5) and the names, 40px apart. */
 export const Mobile: Story = {
   name: 'Device=mobile',
   globals: MOBILE,
@@ -181,7 +182,7 @@ export const OneWithNoPicture: Story = {
     const { section, track, layers } = parts(canvasElement)
     await expect([section.id, section.dataset.theme]).toEqual(['smoothies', 'dark'])
     await expect(canvas.queryByRole('img')).toBeNull()
-    await expect(near(box(layers[0]!).height)).toBe(432.5)
+    await expect(near(box(layers[0]!).height)).toBe(727.5)
     await expect(near(box(track).height / window.innerHeight)).toBe(1.5)
   },
 }

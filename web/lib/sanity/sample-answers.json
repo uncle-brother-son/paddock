@@ -2327,6 +2327,75 @@
         "key": "cf2",
         "theme": null,
         "sectionId": null
+      },
+      {
+        "type": "membershipFeature",
+        "key": "mf1",
+        "theme": "dark",
+        "sectionId": "join",
+        "heading": "Join the herd",
+        "background": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        }
+      },
+      {
+        "type": "membershipFeature",
+        "key": "mf2",
+        "theme": null,
+        "sectionId": null,
+        "heading": null,
+        "background": null
+      },
+      {
+        "type": "upSellRow",
+        "key": "us1",
+        "theme": "mud",
+        "sectionId": "merch",
+        "heading": "Our Merch",
+        "button": {
+          "text": "Shop all",
+          "link": {
+            "destination": "shop",
+            "document": null,
+            "url": null,
+            "sectionId": null
+          }
+        },
+        "productIds": [
+          "product-row-tee",
+          "product-row-cap"
+        ]
+      },
+      {
+        "type": "upSellRow",
+        "key": "us2",
+        "theme": null,
+        "sectionId": null,
+        "heading": null,
+        "button": null,
+        "productIds": []
+      },
+      {
+        "type": "address",
+        "key": "ad1",
+        "theme": "dark",
+        "sectionId": "find-us",
+        "heading": "Find us"
+      },
+      {
+        "type": "address",
+        "key": "ad2",
+        "theme": null,
+        "sectionId": null,
+        "heading": null
       }
     ],
     "seo": {
@@ -2386,6 +2455,15 @@
         "markDefs": []
       }
     ],
+    "button": {
+      "text": "Change cookie settings",
+      "link": {
+        "destination": "cookieSettings",
+        "document": null,
+        "url": null,
+        "sectionId": null
+      }
+    },
     "body": [
       {
         "_type": "block",

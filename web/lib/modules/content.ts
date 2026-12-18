@@ -10,6 +10,7 @@ import type {
   GalleryCarouselModule,
   GalleryScrollModule,
   Media,
+  MembershipFeatureModule,
   ModuleButtonLink,
   PageHeaderModule,
   PageModule,
@@ -18,6 +19,7 @@ import type {
   TextBlockModule,
   TextMediaSmoothieModule,
   TextMediaStickyModule,
+  UpSellRowModule,
 } from '@/lib/sanity/schemas'
 
 import { HERO_RATIO, type HeroMediaPicture } from './hero-media'
@@ -26,7 +28,8 @@ import { sectionIdOf, type SectionSettings } from './section'
 // W80: what the content modules show (PageHeader, GalleryCarousel, AccordionList, TextMediaSticky, TextBlock), made
 // from Sanity's answer. Nothing here reads Sanity. A module with nothing to show is null: it takes no room. W95:
 // TextMediaSmoothie and GalleryScroll too; the article modules are in ./article.ts. W98: Facilities, AddOnFeature and
-// BackgroundScroll. W100: FeatureGallery.
+// BackgroundScroll. W100: FeatureGallery. W116: what an editor sets on MembershipFeature and on UpSellRow as a page module
+// (their cards are read where they are drawn: components/modules/).
 
 /** What a module's section is given (WQ81, WQ83): its theme, and its id when it is one. */
 export const sectionSettings = (module: Pick<PageModule, 'theme' | 'sectionId'>): SectionSettings => ({ theme: module.theme, sectionId: sectionIdOf(module.sectionId) })
@@ -334,6 +337,28 @@ export function backgroundScrollContent(module: BackgroundScrollModule): Backgro
     line: module.line?.trim() || null,
     pictures: module.pictures.map(({ key, media }) => ({ key, ...moduleMedia(media, UPRIGHT_RATIO) })),
   }
+}
+
+/** What an editor sets on a MembershipFeature (W116, WQ391): its section, its heading (for screen readers) and the picture behind the cards. */
+export type MembershipFeatureSettings = SectionSettings & { heading: string | null; background: ModulePicture }
+
+/**
+ * MembershipFeature. Its background fills the window, cut as a HeroMedia's is: 16 by 9 from 768px and 9 by 16 below. With
+ * none there is nothing for the cards to stand on, and no module.
+ */
+export function membershipFeatureContent(module: MembershipFeatureModule): MembershipFeatureSettings | null {
+  if (!module.background) return null
+  return { ...sectionSettings(module), heading: module.heading?.trim() || null, background: moduleMedia(module.background, HERO_RATIO.desktop, HERO_RATIO.mobile) }
+}
+
+/** Figma's heading on the page module's instance (1402:50092), for a module an editor gave none. */
+export const MERCH_HEADING = 'Our Merch'
+
+/** What an editor sets on an UpSellRow page module (W116): its section, its heading, its button ("Shop all") and the products picked, if any. */
+export type UpSellRowSettings = SectionSettings & { heading: string; button: ModuleButton | null; productIds: string[] }
+
+export function upSellRowContent(module: UpSellRowModule): UpSellRowSettings {
+  return { ...sectionSettings(module), heading: module.heading?.trim() || MERCH_HEADING, button: moduleButton(module.button), productIds: module.productIds }
 }
 
 /** Figma's FeaturedCard (W100): 3 by 2 from 768px (759 by 506) and 2 by 3 below it (236 by 354; Wayne, 15 Dec). */

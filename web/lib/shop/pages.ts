@@ -11,6 +11,7 @@ import { londonToday, shopCategories, shopItems, type ShopCard, type ShopCategor
 import { giftCardView, type GiftCardView } from './gift-card'
 import { productView, similarCards, type ProductView } from './product'
 import { readShopGiftCardKept, readShopKept } from './read'
+import { merchRowCards } from './row'
 
 // W74: what the Shop at /shop and a product at /shop/[slug] are made of. Names, words and pictures are Sanity's;
 // prices, sizes and whether any is left are the Worker's (lib/shop/read.ts, at most a minute old). A product shows
@@ -48,6 +49,16 @@ export const readShopCatalogue = cache(async (): Promise<ShopCatalogue> => {
   const content = { products, giftCard, shop, today: londonToday() }
   return { settings, items: shopItems(content), categories: shopCategories(content) }
 })
+
+/**
+ * W116: the products an UpSellRow page module shows: the ones an editor picked (`picked`: their Sanity ids, in order),
+ * or with none the newest on sale (./row.ts). Products only, never the gift card.
+ */
+export async function readMerchRow(picked: readonly string[]): Promise<ShopCard[]> {
+  await connection()
+  const [products, shop] = await Promise.all([readSanity('productCards'), readShopKept()])
+  return merchRowCards({ items: shopItems({ products, giftCard: null, shop, today: londonToday() }), picked })
+}
 
 export type ProductPage = {
   /** Sanity's product: its address, and its SEO section. */

@@ -246,6 +246,21 @@ export const NOT_MOVED_YET: InfoPartsOf & { title: string } = {
   closing: [],
 }
 
+/**
+ * Manage Cookies with its button (W116, WQ373): an intro, "Change cookie settings", which opens the cookie settings, and
+ * sections under it. No frame of its own: the Health & Safety layout with Figma's filled Button.
+ */
+export const MANAGE_COOKIES: InfoPartsOf & { title: string } = {
+  title: 'Manage Cookies',
+  subHeading: null,
+  lastUpdated: '2026-12-17',
+  intro: [paragraph('i', 'We use a small number of cookies to run this site and, with your consent, to understand how it is used. You can change your choice at any time.')],
+  button: { text: 'Change cookie settings', link: { destination: 'cookieSettings', document: null, url: null, sectionId: null } },
+  body: [],
+  sections: [shut('c1', 'What Cookies Are'), shut('c2', 'Changing Your Choices')],
+  closing: [],
+}
+
 /** Every info page, in the order WQ158's brief gives the side menu (the Studio's "Order in the Left Menu"). */
 export const SAMPLE_INFO_MENU: InfoMenu = [
   { title: 'Terms & Conditions', slug: 'terms-and-conditions' },

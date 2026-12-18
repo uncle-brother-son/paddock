@@ -1,0 +1,31 @@
+{
+  "source": "https://build.protomaps.com/20261217.pmtiles",
+  "data": "© OpenStreetMap contributors, Open Database Licence (ODbL)",
+  "schema": "Protomaps basemap, version 4",
+  "area": [
+    -2.08,
+    53.71,
+    -1.93,
+    53.79
+  ],
+  "zooms": [
+    11,
+    15
+  ],
+  "layers": [
+    "water",
+    "landuse",
+    "roads",
+    "places"
+  ],
+  "tiles": 281,
+  "tilesPerZoom": {
+    "11": 4,
+    "12": 6,
+    "13": 20,
+    "14": 56,
+    "15": 195
+  },
+  "bytes": 1597159,
+  "cut": "2026-12-18"
+}

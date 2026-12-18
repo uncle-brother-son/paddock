@@ -67,12 +67,14 @@ describe('what sticks, under a header that stays', () => {
     // 80px under the window's top is under Figma's header (73px) already: never less than the header's own height.
     ['TextMediaSticky', 'md:top-[max(80px,var(--header-room))]'],
     ['TextMediaSmoothie', 'md:top-[max(80px,var(--header-room))]'],
+    // W116: Address's hours and address are held 275px down (Figma), and never nearer than 24px under the header.
+    ['Address', 'md:motion-safe:top-[max(calc(var(--header-room)_+_24px),min(275px,calc(50svh_-_150px)))]'],
   ])('%s', (name, place) => {
     expect(source(name)).toContain(place)
     expect(source(name)).not.toMatch(/sticky (md:|motion-safe:)*top-(0|16|80)\b/)
   })
 
   it('no module types the header\'s height', () => {
-    for (const name of ['Facilities', 'AddOnFeature', 'GalleryScroll', 'ArticleImagePair', 'TextMediaSticky', 'TextMediaSmoothie', 'BackgroundScroll']) expect(source(name), name).not.toMatch(/\b(57|73)(px)?\b/)
+    for (const name of ['Facilities', 'AddOnFeature', 'GalleryScroll', 'ArticleImagePair', 'TextMediaSticky', 'TextMediaSmoothie', 'BackgroundScroll', 'Address', 'AddressMap', 'MembershipFeature']) expect(source(name), name).not.toMatch(/\b(57|73)(px)?\b/)
   })
 })
