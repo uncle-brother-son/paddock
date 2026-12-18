@@ -514,7 +514,7 @@ export const BOB: CustomerDetails = {
 
 /** The offer's choices as W81's cards would give them (a Core and an All-Access membership, a pass). */
 export const SAMPLE_OFFERS: Offer[] = [
-  { kind: 'membership', value: 'membership:plan-core-4', label: 'Core - 4 Sessions Membership (From £45)', note: 'Core credits can’t be used on Peak sessions. You get 12.5% off Peak instead.', monthly: '£45', yearly: '£490', plan: 'plan-core-4', show: { name: 'Core - 4 Sessions Membership', detail: '4 sessions a month', picture: null } },
+  { kind: 'membership', value: 'membership:plan-core-4', label: 'Core - 4 Sessions Membership (From £45)', note: 'Core credits can’t be used on Peak or holiday sessions. You get 12.5% off Peak instead.', monthly: '£45', yearly: '£490', plan: 'plan-core-4', show: { name: 'Core - 4 Sessions Membership', detail: '4 sessions a month', picture: null } },
   { kind: 'membership', value: 'membership:plan-all-8', label: 'All-Access - 8 Sessions Membership (From £80)', note: null, monthly: '£80', yearly: '£880', plan: 'plan-all-8', show: { name: 'All-Access - 8 Sessions Membership', detail: '8 sessions a month', picture: null } },
   { kind: 'pass', value: 'pass:pass-all-10', label: 'All-Access - 10 Session Pass (£175)', note: 'This pass is valid for 6 months', pass: 'pass-all-10', show: { name: 'All-Access - 10 Session Pass', detail: null, note: 'Valid for 6 months', picture: null } },
 ]

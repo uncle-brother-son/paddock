@@ -568,7 +568,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
     else if (passType) {
       bookings.forEach((booking, i) => {
         if (booking.redemptionSource !== 'buy_new_session_pass' || passType.covers_sessions.includes(booking.sessionId)) return
-        refuse('validation', 'booking_session_pass_type_not_valid_for_band', "A Core pass can't be used for a Peak session. Choose an All-Access pass or another way to pay.", bookingRef(i))
+        refuse('validation', 'booking_session_pass_type_not_valid_for_band', "A Core pass can't be used for a Peak or holiday session. Choose an All-Access pass or another way to pay.", bookingRef(i))
       })
     }
   }

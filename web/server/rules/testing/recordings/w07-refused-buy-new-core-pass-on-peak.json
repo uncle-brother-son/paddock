@@ -5,7 +5,7 @@
       "success": false,
       "stage": "validation",
       "reason": "booking_session_pass_type_not_valid_for_band",
-      "message": "A Core pass can't be used for a Peak session. Choose an All-Access pass or another way to pay."
+      "message": "A Core pass can't be used for a Peak or holiday session. Choose an All-Access pass or another way to pay."
     }
   ],
   "stripeCalls": [],
@@ -30,9 +30,9 @@
                 },
                 "stage": "validation",
                 "reason": "booking_session_pass_type_not_valid_for_band",
-                "message": "A Core pass can't be used for a Peak session. Choose an All-Access pass or another way to pay."
+                "message": "A Core pass can't be used for a Peak or holiday session. Choose an All-Access pass or another way to pay."
               },
-              "message": "A Core pass can't be used for a Peak session. Choose an All-Access pass or another way to pay."
+              "message": "A Core pass can't be used for a Peak or holiday session. Choose an All-Access pass or another way to pay."
             },
             "requestId": "gone#2"
           },

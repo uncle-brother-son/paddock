@@ -5,7 +5,7 @@
       "success": false,
       "stage": "booking",
       "reason": "session_pass_not_valid_for_band",
-      "message": "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay.",
+      "message": "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay.",
       "bookingFailureReason": "session_pass_not_valid_for_band"
     }
   ],
@@ -31,10 +31,10 @@
                 },
                 "stage": "booking",
                 "reason": "session_pass_not_valid_for_band",
-                "message": "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay.",
+                "message": "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay.",
                 "bookingFailureReason": "session_pass_not_valid_for_band"
               },
-              "message": "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay."
+              "message": "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay."
             },
             "requestId": "gone#2"
           },

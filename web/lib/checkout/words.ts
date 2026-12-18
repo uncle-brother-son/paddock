@@ -91,7 +91,7 @@ export const CHECKOUT_COPY = {
   membershipOption: (name: string, from: string): string => `${name} (From ${from})`,
   passOption: (name: string, price: string): string => `${name} (${price})`,
   /** Figma's words for a Core membership (W90a report: the 12.5% belongs in Sanity or the Worker). */
-  coreNote: 'Core credits can’t be used on Peak sessions. You get 12.5% off Peak instead.',
+  coreNote: 'Core credits can’t be used on Peak or holiday sessions. You get 12.5% off Peak instead.',
   monthly: 'Monthly (2 month minimum)',
   yearly: 'Yearly (Includes Herd from day one)',
   passValidFor: (months: number): string => `This pass is valid for ${months} ${months === 1 ? 'month' : 'months'}`,

@@ -216,7 +216,7 @@ export function bookingProblem(booking: BasketBooking, view: BookingView): Baske
   if (source === 'session_pass_credit' && view.passCredit && !view.passCredit.covers_sessions.includes(session.id)) {
     return refusal('session_pass_not_valid_for_band', {
       message: session.band_id
-        ? "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay."
+        ? "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay."
         : "This session has no time band set, so a pass can't be used. Set the session's band or choose another way to pay.",
     })
   }

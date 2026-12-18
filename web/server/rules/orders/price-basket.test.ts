@@ -850,7 +850,7 @@ describe('every createBooking reason', () => {
 
   it('session_pass_not_valid_for_band', async () => {
     const problem = await firstProblem({ booking: seat({ sessionId: ID.peakSession, redemptionSource: 'session_pass_credit', sessionPassId: ID.ownedCorePass }) }, () => seedCorePass(db))
-    expect(problem).toEqual(asReason('session_pass_not_valid_for_band', { message: "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay." }))
+    expect(problem).toEqual(asReason('session_pass_not_valid_for_band', { message: "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay." }))
   })
 })
 

@@ -31,7 +31,7 @@ export const Membership: Story = {
   name: 'State=membership',
   args: { value: 'membership:plan-core-4' },
   play: async ({ canvas }) => {
-    await expect(canvas.getByText('Core credits can’t be used on Peak sessions. You get 12.5% off Peak instead.')).toBeVisible()
+    await expect(canvas.getByText('Core credits can’t be used on Peak or holiday sessions. You get 12.5% off Peak instead.')).toBeVisible()
     await expect(canvas.getByRole('radio', { name: /Monthly \(2 month minimum\)/ })).toBeChecked()
     await expect(canvas.getByText('£490')).toBeVisible()
     // W90d7: no fields of the buyer's here (Contact or the session's "You" asks them).

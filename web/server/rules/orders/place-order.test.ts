@@ -771,7 +771,7 @@ describe('writeBooking refuses on its own, without the checks T1 runs first', ()
     const { refusal, recording } = await write(onCorePass, seedCorePass)
     expect(refusal).toMatchObject({
       reason: 'session_pass_not_valid_for_band',
-      message: "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay.",
+      message: "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay.",
     })
     expect(recording.tables).toEqual({})
     const unbanded = await write({ ...onCorePass, bandId: null }, seedCorePass)

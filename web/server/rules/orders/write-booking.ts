@@ -394,7 +394,7 @@ function refuseShort(bookings: ReadonlyArray<BookingToWrite & { id: string }>, w
       throw bookingRefusal(
         'session_pass_not_valid_for_band',
         notCovered.bandId
-          ? "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay."
+          ? "This is a Core pass, which can't be used for Peak or holiday sessions. Choose another way to pay."
           : "This session has no time band set, so a pass can't be used. Set the session's band or choose another way to pay.",
         notCovered.line
       )
