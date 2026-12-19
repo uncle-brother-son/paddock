@@ -135,7 +135,7 @@ describe('a list’s card (PurchaseCard, Summary=yes)', () => {
 
   it('pictures: each session type and event once; a card’s own, or the plain box', () => {
     const cards = [...SAMPLE_BOOKINGS.upcoming, ...SAMPLE_BOOKINGS.past].map(bookingCard)
-    expect(pictureAskOf([...cards, eventBookingCard(UPCOMING_EVENT), eventBookingCard(PAST_EVENT)])).toEqual({ products: [], events: ['event-aufguss', 'event-sunrise'], serviceTypes: ['service-contrast'], passTypes: [] })
+    expect(pictureAskOf([...cards, eventBookingCard(UPCOMING_EVENT), eventBookingCard(PAST_EVENT)])).toEqual({ products: [], events: ['event-aufguss', 'event-sunrise'], serviceTypes: ['service-contrast'], passTypes: [], plans: [] })
     const picture = { src: 's', srcSet: 's 96w', width: 96, height: 120, alt: 'a' }
     const pictures = { products: {}, events: { 'event-aufguss': { picture } }, serviceTypes: { 'service-contrast': { picture } } }
     expect(pictureFor({ kind: 'session', id: 'service-contrast' }, pictures)).toBe(picture)

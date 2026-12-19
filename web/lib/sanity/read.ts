@@ -18,6 +18,7 @@ import {
   MOVED_SLUG_QUERY,
   NAVIGATION_QUERY,
   PASS_TYPE_PICTURES_QUERY,
+  PLAN_PICTURES_QUERY,
   PASSES_PAGE_QUERY,
   PRODUCT_CARDS_QUERY,
   PRODUCT_QUERY,
@@ -87,6 +88,8 @@ export const reads = {
   // W90d4 (WQ183): a session type's and a pass type's first picture, for their lines' picture boxes.
   serviceTypePictures: read(SERVICE_TYPE_PICTURES_QUERY, firstPicturesSchema),
   passTypePictures: read(PASS_TYPE_PICTURES_QUERY, firstPicturesSchema),
+  // W126: and a membership plan's.
+  planPictures: read(PLAN_PICTURES_QUERY, firstPicturesSchema),
   membershipCards: read(MEMBERSHIP_CARDS_QUERY, membershipCardsSchema),
   sessionPassCards: read(SESSION_PASS_CARDS_QUERY, sessionPassCardsSchema),
   movedSlug: read(MOVED_SLUG_QUERY, movedSlugSchema.nullable()),

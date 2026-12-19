@@ -46,8 +46,12 @@ const SHOP_LEVEL: Record<OfferLevel, ShopLevel> = { core: 'core', allAccess: 'al
 /** A price as a card writes it ("£490"), and for a yearly one the price it is struck against ("£540"), null with none. */
 export type OfferPrice = { price: string; before: string | null }
 
-/** One level of a Membership card: its plan (the Sanity document id), and its price under each billing, null when it can't be bought that way. */
-export type PlanOffer = { level: OfferLevel; plan: string; name: string; description: string; prices: Record<Billing, OfferPrice | null> }
+/**
+ * One level of a Membership card: its plan (the Sanity document id), and its price under each billing, null when it
+ * can't be bought that way. W126: `picture`, the plan's first Sanity image as a card draws it, for the membership's
+ * line in the bag and the checkout's summary (the card itself draws none); null with none.
+ */
+export type PlanOffer = { level: OfferLevel; plan: string; name: string; description: string; prices: Record<Billing, OfferPrice | null>; picture: CardPicture | null }
 
 /** A benefit and the billing it is listed under (WQ86). */
 export type CardBenefit = { key: string; text: string; showFor: 'both' | Billing }
@@ -65,12 +69,17 @@ export type MembershipCardView = {
 
 const words = (value: string | null): string | null => value?.trim() || null
 
+/** A plan's or a pass's picture by its document id, its own entry only: an id is never read as one of an object's built-in names. */
+const pictureIn = (pictures: Readonly<Record<string, CardPicture>>, id: string): CardPicture | null => (Object.hasOwn(pictures, id) ? (pictures[id] ?? null) : null)
+
 /**
  * The Membership cards the site shows, in Sanity's order. A level is offered when the card names a plan for it, that
  * plan is on sale (it is in the Worker's read, which leaves out one with no price) and is of that level in the
- * database: a card never sells a plan under the other level's name. A card with neither level isn't shown.
+ * database: a card never sells a plan under the other level's name. A card with neither level isn't shown. W126:
+ * `pictures` are the plans' pictures by their document ids (lib/shop/cards.ts, `cardPicturesById`): each level offered
+ * carries its own plan's, or none.
  */
-export function membershipCards({ cards, plans }: { cards: readonly MembershipCard[]; plans: readonly ShopPlan[] }): MembershipCardView[] {
+export function membershipCards({ cards, plans, pictures = {} }: { cards: readonly MembershipCard[]; plans: readonly ShopPlan[]; pictures?: Readonly<Record<string, CardPicture>> }): MembershipCardView[] {
   const onSale = new Map(plans.map((plan) => [plan.sanityId, plan]))
   return cards.flatMap((card) => {
     const offers = OFFER_LEVELS.flatMap((level): PlanOffer[] => {
@@ -79,7 +88,7 @@ export function membershipCards({ cards, plans }: { cards: readonly MembershipCa
       if (!plan || plan.level !== SHOP_LEVEL[level]) return []
       const monthly = plan.priceMonthly === null ? null : { price: pounds(plan.priceMonthly), before: null }
       const yearly = plan.priceYearly === null ? null : { price: pounds(plan.priceYearly), before: plan.yearlyBefore === null ? null : pounds(plan.yearlyBefore) }
-      return [{ level, plan: plan.sanityId, ...OFFER_WORDS[level], prices: { monthly, yearly } }]
+      return [{ level, plan: plan.sanityId, ...OFFER_WORDS[level], prices: { monthly, yearly }, picture: pictureIn(pictures, plan.sanityId) }]
     })
     if (offers.length === 0) return []
     const listed = (benefits: MembershipCard['benefits']): CardBenefit[] => benefits.flatMap((benefit) => (benefit.text.trim() ? [{ ...benefit, text: benefit.text.trim() }] : []))
@@ -91,7 +100,7 @@ export function membershipCards({ cards, plans }: { cards: readonly MembershipCa
 export const billingsOf = (cards: readonly MembershipCardView[]): Billing[] => BILLINGS.filter((billing) => cards.some((card) => card.offers.some((offer) => offer.prices[billing] !== null)))
 
 /** A level of a card as it is offered under one billing. */
-export type BilledOffer = { level: OfferLevel; plan: string; name: string; description: string } & OfferPrice
+export type BilledOffer = { level: OfferLevel; plan: string; name: string; description: string; picture: CardPicture | null } & OfferPrice
 
 /** A card under one billing: the levels that can be bought that way, and the benefits listed for it. */
 export type BilledCard = { id: string; name: string; line: string | null; offers: BilledOffer[]; benefits: CardBenefit[]; herdBenefits: CardBenefit[] }
@@ -141,14 +150,12 @@ export const validForLine = (months: number): string => `Valid for ${months} ${m
  */
 export function passCards({ cards, passes, pictures = {} }: { cards: readonly SessionPassCard[]; passes: readonly ShopPass[]; pictures?: Readonly<Record<string, CardPicture>> }): PassCardView[] {
   const onSale = new Map(passes.map((pass) => [pass.sanityId, pass]))
-  // Its own entry only: a pass's id is never read as one of an object's built-in names.
-  const pictureOf = (id: string): CardPicture | null => (Object.hasOwn(pictures, id) ? (pictures[id] ?? null) : null)
   return cards.flatMap((card) => {
     const offers = OFFER_LEVELS.flatMap((level): PassOffer[] => {
       const id = level === 'core' ? card.corePass : card.allAccessPass
       const pass = id === null ? undefined : onSale.get(id)
       if (!pass || pass.level !== SHOP_LEVEL[level]) return []
-      return [{ level, pass: pass.sanityId, ...OFFER_WORDS[level], price: pounds(pass.price), validFor: validForLine(pass.expiryMonths), picture: pictureOf(pass.sanityId) }]
+      return [{ level, pass: pass.sanityId, ...OFFER_WORDS[level], price: pounds(pass.price), validFor: validForLine(pass.expiryMonths), picture: pictureIn(pictures, pass.sanityId) }]
     })
     return offers.length === 0 ? [] : [{ id: card.id, name: card.name.trim(), line: words(card.line), offers }]
   })

@@ -116,7 +116,7 @@ export const SAMPLE_PASS_CARDS_TWO_LENGTHS: PassCardView[] = passCards({
   passes: SAMPLE_PASSES.map((one) => (one.sanityId === 'pass-10-all' ? { ...one, expiryMonths: 12 } : one)),
 })
 
-/** W90d4 (WQ183): a drawn stand-in for a pass type's photograph, 4 by 5, as a card's cut of it (lib/shop/cards.ts). */
+/** W90d4 (WQ183): a drawn stand-in for a pass type's (W126: or a plan's) photograph, 4 by 5, as a card's cut of it (lib/shop/cards.ts). */
 const drawnPass = (colour: string, alt: string): CardPicture => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><rect width="400" height="500" fill="#d6d2c2"/><rect x="110" y="170" width="180" height="160" rx="12" fill="${colour}"/></svg>`
   const src = `data:image/svg+xml,${encodeURIComponent(svg)}`
@@ -128,3 +128,9 @@ export const SAMPLE_PASS_PICTURES: Record<string, CardPicture> = { 'pass-5-core'
 
 /** W90d4 (WQ183): the cards with those pictures, each on the pass it is of. */
 export const SAMPLE_PASS_CARDS_WITH_PICTURES: PassCardView[] = passCards({ cards: SAMPLE_PASS_DOCUMENTS, passes: SAMPLE_PASSES, pictures: SAMPLE_PASS_PICTURES })
+
+/** W126: the plans' pictures as the site reads them: Foal - Core has one; no other plan does. */
+export const SAMPLE_PLAN_PICTURES: Record<string, CardPicture> = { 'plan-foal-core': drawnPass('#7a4a2e', 'A foal by a Land Rover') }
+
+/** W126: the Membership cards with those pictures, each on the plan it is of. */
+export const SAMPLE_MEMBERSHIP_CARDS_WITH_PICTURES: MembershipCardView[] = membershipCards({ cards: SAMPLE_MEMBERSHIP_DOCUMENTS, plans: SAMPLE_PLANS, pictures: SAMPLE_PLAN_PICTURES })

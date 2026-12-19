@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { painted } from '@/components/ui/story-kit'
 
 import { Memberships } from './Memberships'
-import { SAMPLE_CARDS_MONTHLY_ONLY, SAMPLE_CARDS_ONE_OPTION, SAMPLE_MEMBERSHIP_CARDS, SAMPLE_NOTE, SAMPLE_SAVE_UP_TO } from './sample-memberships'
+import { SAMPLE_CARDS_MONTHLY_ONLY, SAMPLE_CARDS_ONE_OPTION, SAMPLE_MEMBERSHIP_CARDS, SAMPLE_MEMBERSHIP_CARDS_WITH_PICTURES, SAMPLE_NOTE, SAMPLE_PLAN_PICTURES, SAMPLE_SAVE_UP_TO } from './sample-memberships'
 import { box, DESKTOP, fontsIn, inDark, MOBILE, near } from './story-parts'
 
 // Figma "Memberships" (05 Modules > Content, 1842:46324): a story for each of Figma's four variants, under Figma's
@@ -206,6 +206,27 @@ export const AddToBag: Story = {
     await userEvent.click(card(1).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-yearling-core', billing: 'yearly' }, expect.anything())
     await expect(args.onAdd).toHaveBeenCalledTimes(3)
+  },
+}
+
+/**
+ * W126: Add to bag hands the bag the plan's first Sanity picture with the line, or none for a plan with no picture. The
+ * card itself draws no picture, as Figma has it.
+ */
+export const AddToBagWithItsPicture: Story = {
+  name: "Add to bag: the plan's picture goes with the line",
+  globals: DESKTOP,
+  args: { cards: SAMPLE_MEMBERSHIP_CARDS_WITH_PICTURES },
+  play: async ({ canvasElement, args }) => {
+    const foal = within(parts(canvasElement).cards[0]!)
+    const { src, srcSet, alt } = SAMPLE_PLAN_PICTURES['plan-foal-core']!
+    await userEvent.click(foal.getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-foal-core', billing: 'monthly' }, expect.objectContaining({ name: 'Core - Foal', picture: { src, srcSet, alt } }))
+    // The same card's All-Access plan has no picture here: its line has none.
+    await userEvent.click(foal.getByText('All-Access'))
+    await userEvent.click(foal.getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-foal-all', billing: 'monthly' }, expect.objectContaining({ name: 'All-Access - Foal', picture: null }))
+    await expect(parts(canvasElement).section.querySelector('img')).toBeNull()
   },
 }
 

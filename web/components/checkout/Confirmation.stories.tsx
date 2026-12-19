@@ -194,7 +194,7 @@ export const Guest: Story = {
     await waitFor(() => expect(order.getByText('Brown - Medium - × 1')).toBeVisible())
     // W90d4 (WQ183): the session's is asked for too, by its session type's id; Sanity has none for it here, so its
     // box is plain, as Figma draws this frame.
-    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'], serviceTypes: ['service-contrast'], passTypes: [] }])
+    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'], serviceTypes: ['service-contrast'], passTypes: [], plans: [] }])
     await expect(cards.map((card) => card.querySelector('[data-purchase-picture] img') !== null)).toEqual([false, true, true, false])
     // The totals: the Worker's own figures, the postage by its method's name, and the card that paid.
     await expect(totalsOf(canvasElement)).toEqual(['Subtotal', '£188', 'Standard UK Delivery', '£5', 'Total paid (Visa •••• 1234)', '£193'])
@@ -311,7 +311,7 @@ export const MemberWithNewMembership: Story = {
     await expect(askedNow().orders).toEqual([{ orderId: SAMPLE_ORDER_ID, by: 'login', login: 'login-token' }])
     // W90d4 (WQ183): the one thing asked of Sanity is the session's picture, by its session type's id (until W90d4
     // nothing was: Figma draws neither card with a picture, and Sanity has none for this session type here).
-    await expect(askedNow().pictures).toEqual([{ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: [] }])
+    await expect(askedNow().pictures).toEqual([{ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: [], plans: ['plan-core-4'] }])
     await expect([...canvasElement.querySelectorAll('[data-purchase-picture] img')]).toEqual([])
   },
 }
@@ -391,9 +391,23 @@ export const SessionAndPassPictures: Story = {
     const pictureOf = (title: string) =>
       ([...canvasElement.querySelectorAll('[data-purchase-card]')].find((card) => card.querySelector('h3')?.textContent === title)?.querySelector('[data-purchase-picture] img') ?? null) as HTMLImageElement | null
     await waitFor(() => expect(pictureOf('Contrast Therapy')).not.toBeNull())
-    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'], serviceTypes: ['service-contrast'], passTypes: ['pass-core-5'] }])
+    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'], serviceTypes: ['service-contrast'], passTypes: ['pass-core-5'], plans: [] }])
     // Each card its own type's picture, never another line's.
     await expect([pictureOf('Contrast Therapy')?.getAttribute('src'), pictureOf('Core - 5 Session Pass')?.getAttribute('src')]).toEqual([SESSION_TYPE_PICTURE.src, PASS_TYPE_PICTURE.src])
+  },
+}
+
+/** W126: a membership's card fills its box with its plan's first Sanity image, asked for by the plan's Sanity id. */
+const PLAN_PICTURE = plainPicture('#7a4a2e')
+export const MembershipPicture: Story = {
+  name: 'W126: a membership’s picture, its plan’s first image',
+  args: { answers: [MEMBER_ORDER], pictures: { ...SAMPLE_PICTURES, plans: { 'plan-core-4': { picture: PLAN_PICTURE } } } },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 3, name: 'Core - 4 Session Membership' })
+    const card = [...canvasElement.querySelectorAll('[data-purchase-card]')].find((one) => one.querySelector('h3')?.textContent === 'Core - 4 Session Membership')!
+    await waitFor(() => expect(card.querySelector('[data-purchase-picture] img')?.getAttribute('src')).toBe(PLAN_PICTURE.src))
+    await expect(askedNow().pictures.map((ask) => ask.plans)).toEqual([['plan-core-4']])
   },
 }
 

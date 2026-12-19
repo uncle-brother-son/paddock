@@ -494,6 +494,9 @@ export const SERVICE_TYPE_PICTURES_QUERY = `*[_type == "serviceType" && ${PUBLIS
 /** W90d4 (WQ183): the same for every session pass type (the passes the Session Pass cards sell), for a pass's line. */
 export const PASS_TYPE_PICTURES_QUERY = `*[_type == "sessionPassType" && ${PUBLISHED}] | order(_createdAt asc){"id": _id, "picture": ${pictureAt('images[0]')}}`
 
+/** W126: the same for every membership plan (the plans the Membership cards sell), for a membership's line. */
+export const PLAN_PICTURES_QUERY = `*[_type == "membershipPlan" && ${PUBLISHED}] | order(_createdAt asc){"id": _id, "picture": ${pictureAt('images[0]')}}`
+
 /**
  * W111: every published document sitemap.xml asks about, with when it last changed: those with a page of their own, and
  * the settings of the three listings. Which of them show is settled in lib/seo/sitemap.ts.

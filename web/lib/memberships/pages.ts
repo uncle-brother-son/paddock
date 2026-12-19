@@ -28,11 +28,22 @@ export const readMembershipsAddress = cache(async (): Promise<string | null> => 
   return page ? membershipsAddress(page) : null
 })
 
-/** The Membership cards to show, with W80a's largest yearly saving (null when no yearly price saves). */
+/**
+ * The Membership cards to show, with W80a's largest yearly saving (null when no yearly price saves). W126: each plan
+ * offered carries its plan's first Sanity picture, for its line in the bag and the checkout's summary (the cards
+ * themselves draw none). The pictures may fail without the cards failing: a membership's line then has the plain box.
+ */
 export const readMembershipCards = cache(async (): Promise<{ cards: MembershipCardView[]; saveUpTo: number | null }> => {
   await connection()
-  const [cards, shop] = await Promise.all([readSanity('membershipCards'), readShopMembershipsKept()])
-  return { cards: membershipCards({ cards, plans: shop.plans }), saveUpTo: shop.saveUpTo }
+  const [cards, shop, pictures] = await Promise.all([
+    readSanity('membershipCards'),
+    readShopMembershipsKept(),
+    readSanity('planPictures').catch((error: unknown) => {
+      console.error("The membership plans' pictures could not be read from Sanity; a membership's line is shown without one.", error)
+      return [] as FirstPictures
+    }),
+  ])
+  return { cards: membershipCards({ cards, plans: shop.plans, pictures: cardPicturesById(pictures) }), saveUpTo: shop.saveUpTo }
 })
 
 /** W116 (WQ391): the MembershipFeature module's cards, one for each tier on sale, from the same two reads as the Membership cards. */
@@ -44,8 +55,8 @@ export const readMembershipFeatureCards = cache(async (): Promise<FeatureCardVie
 
 /**
  * The Session Pass cards to show. W90d4 (WQ183): each pass offered carries its pass type's first Sanity picture, for
- * its line in the bag and the checkout's summary (the cards themselves draw none). The pictures are the one read here
- * that may fail without the cards failing: a pass's line then has the plain box.
+ * its line in the bag and the checkout's summary (the cards themselves draw none). The pictures may fail without the
+ * cards failing: a pass's line then has the plain box.
  */
 export const readPassCards = cache(async (): Promise<PassCardView[]> => {
   await connection()

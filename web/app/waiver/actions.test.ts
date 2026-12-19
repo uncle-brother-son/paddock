@@ -92,8 +92,19 @@ describe("a session's picture for the waiver page's booking card (W90d4, WQ183)"
     expect(picture?.src).toMatch(/^https:\/\/cdn\.sanity\.io\/images\//)
     expect(picture?.alt).toBe('The sauna, lit')
     expect((picture?.width ?? 0) / (picture?.height ?? 1)).toBeCloseTo(CARD_RATIO, 2)
-    const confirmation = await readOrderPictures({ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: [] })
+    const confirmation = await readOrderPictures({ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: [], plans: [] })
     expect(picture).toEqual(confirmation.serviceTypes?.['service-contrast']?.picture)
+  })
+
+  it("W126: a membership's picture on the confirmation is its plan's first image, read from the plans alone; Sanity failing is none", async () => {
+    const ask = { products: [], events: [], serviceTypes: [], passTypes: [], plans: ['plan-foal-core', 'plan-champion-core', '../no'] }
+    fetched.mockResolvedValue(answers.planPictures)
+    const { plans } = await readOrderPictures(ask)
+    expect(Object.keys(plans ?? {}).sort()).toEqual(['plan-champion-core', 'plan-foal-core'])
+    expect([plans?.['plan-foal-core']?.picture?.alt, plans?.['plan-champion-core']?.picture]).toEqual(['A foal by a Land Rover', null])
+    expect(fetched.mock.calls).toEqual([[reads.planPictures.query, {}]])
+    fetched.mockRejectedValue(new Error('Sanity is down'))
+    expect((await readOrderPictures(ask)).plans).toEqual({})
   })
 
   it('asks Sanity one thing, the published session types, and tells it nothing', async () => {

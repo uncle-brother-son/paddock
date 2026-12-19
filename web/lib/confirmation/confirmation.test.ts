@@ -10,7 +10,7 @@ import { CLUB_MAP } from './calendar'
 import { helpEmail } from './help'
 import { ORDER_TOKEN_MARK, orderTokenKey, takeOrderToken, takeWaiverLink, WAIVER_LINK_KEY } from './link'
 import { asksForPictures } from './pictures'
-import { attendeeWaivers, beforeYouArrive, cardWords,confirmationSections, confirmationTotals, hasVisit, pictureAsk, receiptVatLine } from './order'
+import { attendeeWaivers, beforeYouArrive, cardWords,confirmationSections, confirmationTotals, hasVisit, pictureAsk, picturedCard, receiptVatLine } from './order'
 import { RECEIPT_COPY } from './words'
 
 // W90c: the confirmation page, the receipt and a guest's waiver page. Three things are held here: the link's token
@@ -361,7 +361,7 @@ describe('the cards, from the Worker’s read', () => {
       ],
     ])
     expect(confirmationSections(order, false)[0]?.cards[0]?.pictureOf).toEqual({ kind: 'event', id: 'event-aufguss' })
-    expect(pictureAsk({ ...order, events: [EVENT, EVENT], products: [{ name: 'Tee', sanityProductId: 'tee', size: 'M', quantity: 1, price: '45.00', fulfilled: false, refunded: false }] })).toEqual({ products: ['tee'], events: ['event-aufguss'], serviceTypes: [], passTypes: [] })
+    expect(pictureAsk({ ...order, events: [EVENT, EVENT], products: [{ name: 'Tee', sanityProductId: 'tee', size: 'M', quantity: 1, price: '45.00', fulfilled: false, refunded: false }] })).toEqual({ products: ['tee'], events: ['event-aufguss'], serviceTypes: [], passTypes: [], plans: [] })
   })
 
   // W90d4 (WQ183): a session's card shows its session type's picture and a pass's its pass type's, asked by the Sanity
@@ -377,12 +377,24 @@ describe('the cards, from the Worker’s read', () => {
       // No Sanity document for its session type: nothing to ask, the plain box.
       ['booking-b3', null],
     ])
-    expect(pictureAsk(order)).toEqual({ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: ['pass-5-core'] })
+    expect(pictureAsk(order)).toEqual({ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: ['pass-5-core'], plans: [] })
     expect(confirmationSections({ ...ORDER, passes: [{ ...pass, sanityPassTypeId: null }] }, false)[0]?.cards[0]?.pictureOf).toBeNull()
-    // An order of a gift card alone asks nothing at all; any of the four kinds asks.
+    // An order of a gift card alone asks nothing at all; any of the five kinds asks.
     const nothing = pictureAsk(ORDER)
     expect(asksForPictures(nothing)).toBe(false)
-    for (const one of ['products', 'events', 'serviceTypes', 'passTypes'] as const) expect(asksForPictures({ ...nothing, [one]: ['an-id'] }), one).toBe(true)
+    for (const one of ['products', 'events', 'serviceTypes', 'passTypes', 'plans'] as const) expect(asksForPictures({ ...nothing, [one]: ['an-id'] }), one).toBe(true)
+  })
+
+  it('W126: a membership’s picture is asked by its plan’s Sanity id, once, and drawn on its card; a plan with none is the plain box', () => {
+    const plan: OrderView['memberships'][number] = { name: 'Core - Foal', level: 'core', sanityPlanId: 'plan-core-4', billing: 'monthly', price: '45.00', status: 'active', startDate: '2026-11-12', nextPaymentDate: '2026-12-12', minimumTermMonths: 2, sessionsPerMonth: 4, unlimited: false, addOnsPerMonth: 0, renewalCard: null }
+    const order: OrderView = { ...ORDER, memberships: [plan, plan, { ...plan, sanityPlanId: null }] }
+    const cards = confirmationSections(order, false)[0]!.cards
+    expect(cards.map((card) => card.pictureOf)).toEqual([{ kind: 'plan', id: 'plan-core-4' }, { kind: 'plan', id: 'plan-core-4' }, null])
+    expect(pictureAsk(order).plans).toEqual(['plan-core-4'])
+    const picture = { src: 's', srcSet: 's 96w', width: 96, height: 120, alt: 'A foal' }
+    const pictures = { products: {}, events: {}, plans: { 'plan-core-4': { picture } } }
+    expect(cards.map((card) => picturedCard(card, pictures).picture)).toEqual([picture, picture, null])
+    expect(picturedCard(cards[0]!, { products: {}, events: {} }).picture).toBeNull()
   })
 
   it('the account’s buttons are a signed-in customer’s only', () => {

@@ -123,7 +123,7 @@ export function eventBookingCard(booking: CustomerEventBooking): PurchaseCardVie
 /** What a page asks Sanity for, each id once: its sessions' session types' and its events' pictures (WQ183). */
 export function pictureAskOf(items: ReadonlyArray<Pick<PurchaseCardView, 'pictureOf'>>): OrderPicturesAsk {
   const of = (kind: 'session' | 'event'): string[] => [...new Set(items.flatMap((item) => (item.pictureOf?.kind === kind ? [item.pictureOf.id] : [])))]
-  return { products: [], events: of('event'), serviceTypes: of('session'), passTypes: [] }
+  return { products: [], events: of('event'), serviceTypes: of('session'), passTypes: [], plans: [] }
 }
 
 /** A card's picture, once Sanity has answered: a session's is its session type's, an event's its own; none is the plain box. */

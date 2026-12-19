@@ -5,7 +5,7 @@ import { whenLine, yearDayLine } from '@/lib/dates'
 import type { CardPicture } from '@/lib/shop/cards'
 import { pounds, poundsWithPence } from '@/lib/shop/money'
 
-import type { OrderPictures } from './pictures'
+import type { OrderPictures, OrderPicturesAsk } from './pictures'
 import { CONFIRMATION_COPY as COPY, RECEIPT_COPY } from './words'
 
 // W90c: what the confirmation page and the receipt draw, made from the Worker's order read (W89e: contracts/
@@ -42,9 +42,10 @@ export type PurchaseCardView = {
   lines: PurchaseLine[]
   /**
    * Whose picture it shows, by its Sanity id (Figma draws a product's and an event's); null: the plain box. W90d4
-   * (WQ183): a session's is its session type's and a pass's its pass type's, when Sanity has one for it.
+   * (WQ183): a session's is its session type's and a pass's its pass type's, when Sanity has one for it. W126: and a
+   * membership's is its plan's.
    */
-  pictureOf: { kind: 'product' | 'event' | 'session' | 'pass'; id: string } | null
+  pictureOf: { kind: 'product' | 'event' | 'session' | 'pass' | 'plan'; id: string } | null
   /** A product's own line, whose colour comes with its picture: "Medium - × 1" until then, "Brown - Medium - × 1" after. */
   product: { size: string | null; quantity: number } | null
   /** Add to calendar's facts: an upcoming session or event only. */
@@ -170,6 +171,8 @@ export function confirmationSections(order: OrderView, signedIn: boolean, forAcc
         ...(renews ? [{ key: 'card', label: COPY.cardForRenewals, status: null, value: card }] : []),
       ],
       lines: [],
+      // W126: the plan's picture.
+      pictureOf: m.sanityPlanId ? { kind: 'plan', id: m.sanityPlanId } : null,
       account: into(COPY.manageMembership, '/account/membership'),
     }
   })
@@ -397,14 +400,15 @@ export const receiptVatLine = (vatIncluded: string | null): string => (vatInclud
 
 /**
  * A card with its picture, once Sanity has answered: a product's (and its colour, which joins its line: "Brown -
- * Medium - × 1"), an event's, and (W90d4, WQ183) a session's by its session type and a pass's by its pass type. None is
- * the plain box. W92b: the confirmation page's own, shared with the account's order page.
+ * Medium - × 1"), an event's, (W90d4, WQ183) a session's by its session type and a pass's by its pass type, and (W126)
+ * a membership's by its plan. None is the plain box. W92b: the confirmation page's own, shared with the account's order page.
  */
 export function picturedCard(card: PurchaseCardView, pictures: OrderPictures): { card: PurchaseCardView; picture: CardPicture | null } {
   if (!card.pictureOf) return { card, picture: null }
   if (card.pictureOf.kind === 'event') return { card, picture: pictures.events[card.pictureOf.id]?.picture ?? null }
   if (card.pictureOf.kind === 'session') return { card, picture: pictures.serviceTypes?.[card.pictureOf.id]?.picture ?? null }
   if (card.pictureOf.kind === 'pass') return { card, picture: pictures.passTypes?.[card.pictureOf.id]?.picture ?? null }
+  if (card.pictureOf.kind === 'plan') return { card, picture: pictures.plans?.[card.pictureOf.id]?.picture ?? null }
   const found = pictures.products[card.pictureOf.id]
   const line = card.product && found?.colour ? productLine(found.colour, card.product.size, card.product.quantity) : null
   return { card: line ? { ...card, rows: card.rows.map((row, index) => (index === 0 ? { ...row, label: line } : row)) } : card, picture: found?.picture ?? null }
@@ -426,14 +430,16 @@ export function beforeYouArrive(order: OrderView): string[] | null {
 
 /**
  * What the page asks Sanity for, each id once: the pictures Figma draws (a product's and an event's) and, W90d4
- * (WQ183), a session's and a pass's, by their session type's and pass type's Sanity ids.
+ * (WQ183), a session's and a pass's, by their session type's and pass type's Sanity ids, and (W126) a membership's, by
+ * its plan's.
  */
-export function pictureAsk(order: OrderView): { products: string[]; events: string[]; serviceTypes: string[]; passTypes: string[] } {
+export function pictureAsk(order: OrderView): OrderPicturesAsk {
   const once = (ids: Array<string | null>): string[] => [...new Set(ids.filter((id): id is string => Boolean(id)))]
   return {
     products: once(order.products.map((p) => p.sanityProductId)),
     events: once(order.events.map((e) => e.sanityEventId)),
     serviceTypes: once(order.bookings.map((b) => b.sanityServiceTypeId)),
     passTypes: once(order.passes.map((p) => p.sanityPassTypeId)),
+    plans: once(order.memberships.map((m) => m.sanityPlanId)),
   }
 }

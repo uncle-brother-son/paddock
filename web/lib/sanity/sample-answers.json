@@ -4259,5 +4259,47 @@
       "isHome": false,
       "updatedAt": "2026-12-05T09:00:00Z"
     }
+  ],
+  "planPictures": [
+    {
+      "id": "plan-foal-core",
+      "picture": {
+        "ref": "image-foal-1200x1200-webp",
+        "width": 1200,
+        "height": 1200,
+        "alt": "A foal by a Land Rover",
+        "crop": {
+          "top": 0,
+          "bottom": 0.1,
+          "left": 0,
+          "right": 0
+        },
+        "hotspot": {
+          "x": 0.6,
+          "y": 0.5,
+          "width": 0.5,
+          "height": 0.5
+        }
+      }
+    },
+    {
+      "id": "plan-foal-all",
+      "picture": {
+        "ref": "image-plunge-800x800-jpg",
+        "width": 800,
+        "height": 800,
+        "alt": "",
+        "crop": null,
+        "hotspot": null
+      }
+    },
+    {
+      "id": "plan-champion-core",
+      "picture": null
+    },
+    {
+      "id": "plan-soon",
+      "picture": null
+    }
   ]
 }

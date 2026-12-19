@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import { childNamed, readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
+import { offers } from '@/lib/checkout/offers'
 import { DEFAULT_SECTION_IDS } from '@/lib/modules/section'
 import { reads } from '@/lib/sanity/read'
 import answers from '@/lib/sanity/sample-answers.json'
@@ -103,12 +104,38 @@ describe('the Membership cards the site shows', () => {
 
   it('every level says what Figma writes for it, with its plan and its prices as the cards write them', () => {
     expect(shown[1]!.offers).toEqual([
-      { level: 'core', plan: 'plan-foal-core', name: 'Core', description: 'Off-Peak and Core times', prices: { monthly: { price: '£45', before: null }, yearly: { price: '£490', before: '£540' } } },
-      { level: 'allAccess', plan: 'plan-foal-all', name: 'All-Access', description: 'Every session, including Peak', prices: { monthly: { price: '£59', before: null }, yearly: { price: '£630', before: '£708' } } },
+      { level: 'core', plan: 'plan-foal-core', name: 'Core', description: 'Off-Peak and Core times', prices: { monthly: { price: '£45', before: null }, yearly: { price: '£490', before: '£540' } }, picture: null },
+      { level: 'allAccess', plan: 'plan-foal-all', name: 'All-Access', description: 'Every session, including Peak', prices: { monthly: { price: '£59', before: null }, yearly: { price: '£630', before: '£708' } }, picture: null },
     ])
     // Thousands are marked, as Figma writes "£1,308" and "£1,100".
     expect(shown[0]!.offers[0]!.prices.yearly).toEqual({ price: '£1,100', before: '£1,308' })
     expect(OFFER_WORDS.core.name).toBe('Core')
+  })
+
+  // W126: a membership's line in the bag and the checkout's summary shows its plan's first Sanity picture, as a pass's does.
+  it("W126: each level offered carries its own plan's picture as a card draws it, or none, under either billing", () => {
+    vi.stubEnv('NEXT_PUBLIC_SANITY_PROJECT_ID', 'project')
+    vi.stubEnv('NEXT_PUBLIC_SANITY_DATASET', 'production')
+    const pictures = cardPicturesById(firstPicturesSchema.parse(answers.planPictures))
+    const pictured = membershipCards({ cards: CARDS, plans: PLANS, pictures })
+    expect(pictured.flatMap((card) => card.offers.map((offer) => [offer.plan, offer.picture?.alt ?? null, offer.picture?.src.includes('/foal-1200x1200.webp') ?? null]))).toEqual([
+      ['plan-champion-core', null, null],
+      ['plan-foal-core', 'A foal by a Land Rover', true],
+      ['plan-foal-all', '', false],
+    ])
+    // A card's cut, 4 by 5: the bag's box is 96 by 120.
+    const core = pictured[1]!.offers[0]!.picture!
+    expect([core.width, core.height]).toEqual([360, 450])
+    for (const billing of ['monthly', 'yearly'] as const) expect(cardsFor(pictured, billing)[1]!.offers.map((offer) => offer.picture)).toEqual(pictured[1]!.offers.map((offer) => offer.picture))
+    // The checkout's own offer keeps the same picture for the line it adds: the three fields a kept line has.
+    expect(offers(pictured, [], {}).map((offer) => offer.show.picture)).toEqual([null, ...pictured[1]!.offers.map((offer) => ({ src: offer.picture!.src, srcSet: offer.picture!.srcSet, alt: offer.picture!.alt }))])
+    vi.unstubAllEnvs()
+  })
+
+  it("W126: the cards are read with the plans' pictures, and stand without them", () => {
+    const pages = source('lib/memberships/pages.ts')
+    expect(pages).toContain("readSanity('planPictures').catch((error: unknown) => {")
+    expect(pages).toContain('membershipCards({ cards, plans: shop.plans, pictures: cardPicturesById(pictures) })')
   })
 
   it('a plan that is off sale (not in the read) is not offered; with neither on sale the card is not shown; nothing throws', () => {
@@ -160,7 +187,7 @@ describe('the Membership cards the site shows', () => {
     expect(texts('monthly')).toEqual(['4 Sessions a month', 'Herd benefits after 6 months', 'Personalised sauna hat'])
     expect(texts('yearly')).toEqual(['4 Sessions a month', 'Immediate Herd benefits', 'Personalised sauna hat'])
     expect(cardsFor(shown, 'yearly')[1]!.herdBenefits.map((benefit) => benefit.text)).toEqual(['1 free smoothie per month'])
-    expect(cardsFor(shown, 'yearly')[1]!.offers[0]).toEqual({ level: 'core', plan: 'plan-foal-core', name: 'Core', description: 'Off-Peak and Core times', price: '£490', before: '£540' })
+    expect(cardsFor(shown, 'yearly')[1]!.offers[0]).toEqual({ level: 'core', plan: 'plan-foal-core', name: 'Core', description: 'Off-Peak and Core times', price: '£490', before: '£540', picture: null })
     expect(cardsFor(shown, 'monthly')[1]!.offers[0]).toMatchObject({ price: '£45', before: null })
   })
 
@@ -226,7 +253,7 @@ describe('the Session Pass cards the site shows', () => {
     expect(pages).toContain("readSanity('passTypePictures').catch((error: unknown) => {")
     expect(pages).toContain('return passCards({ cards, passes: shop.passes, pictures: cardPicturesById(pictures) })')
     // The checkout's own offer of a pass keeps the same picture for the line it adds.
-    expect(source('lib/checkout/offers.ts')).toContain('picture: offer.picture ? { src: offer.picture.src, srcSet: offer.picture.srcSet, alt: offer.picture.alt } : null')
+    expect(source('lib/checkout/offers.ts')).toContain('note: offer.validFor, picture: bagPicture(offer.picture) }')
   })
 
   it('a pass off sale, or of the other level, is not offered; nothing throws', () => {
@@ -268,7 +295,8 @@ describe('prices on the cards', () => {
   })
 
   it('Add to bag hands the bag the plan and the billing, or the pass: never a price', () => {
-    expect(source('components/modules/content/Memberships.tsx')).toContain('onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null, href: thisPage() })')
+    // W126: with the plan's picture, when Sanity has one.
+    expect(source('components/modules/content/Memberships.tsx')).toContain('onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: bagPicture(chosen.picture), href: thisPage() })')
     // W90d4 (WQ183): with the pass type's picture, when Sanity has one.
     expect(source('components/modules/content/SessionPasses.tsx')).toContain('onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: bagPicture(chosen.picture), href: thisPage() })')
     expect(source('lib/shop/bag.ts')).toContain("export type MembershipLine = { membershipPlan: string; billing: 'monthly' | 'yearly' }")

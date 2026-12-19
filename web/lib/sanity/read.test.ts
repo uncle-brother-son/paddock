@@ -118,6 +118,8 @@ describe('W72a: galleries and categories', () => {
       'navigation',
       'passTypePictures',
       'passesPage',
+      // W126: the membership plans' pictures (briefs/W126-logs/tools/gen-plan-picture-samples.mjs).
+      'planPictures',
       'product',
       'productCards',
       'serviceTypePictures',
@@ -211,6 +213,8 @@ describe('W72a: galleries and categories', () => {
   it.each([
     ['serviceTypePictures', 'serviceType', [['service-contrast', 'image-sauna-1200x1500-jpg', 'The sauna, lit'], ['service-private-60', 'image-plunge-800x800-jpg', ''], ['service-private-120', null, null], ['service-soon', null, null]]],
     ['passTypePictures', 'sessionPassType', [['pass-5-core', 'image-pass-1000x1250-jpg', 'Five passes on a bench'], ['pass-5-all', 'image-plunge-800x800-jpg', ''], ['pass-10-core', null, null], ['pass-10-all', null, null]]],
+    // W126: the membership plans, over the same kinds of document.
+    ['planPictures', 'membershipPlan', [['plan-foal-core', 'image-foal-1200x1200-webp', 'A foal by a Land Rover'], ['plan-foal-all', 'image-plunge-800x800-jpg', ''], ['plan-champion-core', null, null], ['plan-soon', null, null]]],
   ] as const)('W90d4 (WQ183): %s: each %s has its first picture, or none; drafts and other types are not read', (name, type, rows) => {
     expect(answers[name].map((row) => [row.id, row.picture?.ref ?? null, row.picture?.alt ?? null])).toEqual(rows)
     // The first picture's own crop and hotspot come with it, as an add-on's.

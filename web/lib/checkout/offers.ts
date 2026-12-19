@@ -1,5 +1,5 @@
 import type { MembershipCardView, PassCardView } from '@/lib/memberships/cards'
-import type { BagShow, MembershipLine, SessionPassLine } from '@/lib/shop/bag'
+import { bagPicture, type BagShow, type MembershipLine, type SessionPassLine } from '@/lib/shop/bag'
 
 import { CHECKOUT_COPY as COPY } from './words'
 
@@ -42,7 +42,8 @@ export function offers(memberships: readonly MembershipCardView[], passes: reado
         monthly,
         yearly,
         plan: offer.plan,
-        show: { name, detail: card.line, picture: null },
+        // W126: the plan's picture, as its own card's Add to bag keeps it.
+        show: { name, detail: card.line, picture: bagPicture(offer.picture) },
       }
     })
   )
@@ -56,8 +57,8 @@ export function offers(memberships: readonly MembershipCardView[], passes: reado
         label: COPY.passOption(name, offer.price),
         note: months === undefined ? offer.validFor : COPY.passValidFor(months),
         pass: offer.pass,
-        // W90d4 (WQ183): the pass type's picture, as its own card's Add to bag keeps it (a `BagPicture`'s three fields).
-        show: { name, detail: null, note: offer.validFor, picture: offer.picture ? { src: offer.picture.src, srcSet: offer.picture.srcSet, alt: offer.picture.alt } : null },
+        // W90d4 (WQ183): the pass type's picture, as its own card's Add to bag keeps it.
+        show: { name, detail: null, note: offer.validFor, picture: bagPicture(offer.picture) },
       }
     })
   )
