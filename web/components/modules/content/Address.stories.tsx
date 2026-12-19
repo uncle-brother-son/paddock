@@ -23,7 +23,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const DIRECTIONS = 'https://www.google.com/maps/dir/?api=1&destination=The%20Paddock%20Wellness%20Club%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW'
+const DIRECTIONS = 'https://www.google.com/maps/dir/?api=1&destination=The%20Paddock%20Wellness%20Club%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW&destination_place_id=ChIJH9aN9bvre0gR3kba6QGx0ew'
 
 const parts = (canvasElement: HTMLElement) => {
   const section = canvasElement.querySelector('[data-module="address"]') as HTMLElement
