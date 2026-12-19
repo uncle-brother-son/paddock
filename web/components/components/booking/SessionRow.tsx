@@ -24,18 +24,19 @@ const FIRST = 'min-w-0 flex-1 text-label-12 text-text-primary xl:flex-none'
 const SECOND = 'text-copy-12 whitespace-nowrap text-text-muted-primary xl:whitespace-normal'
 
 /**
- * The three columns on one line. W120 (WQ409): they share equally what the stepper and Book leave, each growing from the
- * same 100px (from 0 the price's padding would make its column the widest). Two have a least width, for the narrowest
- * windows: the service's 137 ("Contrast Therapy" is 129 wide), the price's 148 (its padding and "£22.50 per person",
- * 124), or a Peak price ("£17.50 per person") would take two lines. So the three are equal where each has 148: a window
- * from about 1355px. Under that the time's, whose words are the shortest, is up to 30px narrower. Nothing here follows a
- * row's own words, so every row's columns start at the same places.
+ * The three columns on one line. W120 (WQ415): they share what the stepper and Book leave as 1 : 2 : 2, the time one part,
+ * the service and the price two each. Each starts from its parts of 50px and grows by its parts, so the shares are exact
+ * (from 0 the price's padding would be added to its share). Each has a least width that holds its words on a line: the
+ * time's 50 ("120 min"), the service's 137 ("Contrast Therapy" is 129), the price's 148 (its padding and "£22.50 per
+ * person", 124; a Peak price is "£17.50 per person"). At 1280, the narrowest window with one line, the shares are 81, 161
+ * and 161, so none is at its least; at Figma's 1440 they are 98, 196 and 196. Nothing here follows a row's own words, so
+ * every row's columns start at the same places.
  * W93a (WQ235): the price's column has 24px inside its left edge, so a name that fills the service's column to its end
  * never touches the price beside it (seen live on a private row, "PRIVATE" against "£170").
  */
-const TIME = 'xl:basis-[100px] xl:grow'
-const SERVICE = 'xl:min-w-[137px] xl:basis-[100px] xl:grow'
-const PRICE = 'xl:min-w-[148px] xl:basis-[100px] xl:grow xl:pl-24'
+const TIME = 'xl:min-w-[50px] xl:basis-[50px] xl:grow'
+const SERVICE = 'xl:min-w-[137px] xl:basis-[100px] xl:grow-2'
+const PRICE = 'xl:min-w-[148px] xl:basis-[100px] xl:grow-2 xl:pl-24'
 
 function Details({ children }: { children: ReactNode }) {
   // On one line the three pairs are the row's own columns.

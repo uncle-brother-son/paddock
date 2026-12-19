@@ -255,9 +255,9 @@ export const Panel: Story = {
     // The rows' columns line up, whichever button a row has.
     const price = (row: HTMLElement): number => Math.round(box(within(row).getByText('£15')).left)
     await expect(price(current)).toBe(price(next))
-    // W120 (WQ409): the time, the service and the price share equally what the button leaves.
-    const widths = [...next.querySelectorAll('p')].filter((_, index) => index % 2 === 0).map((words) => Math.round(box(words.parentElement as HTMLElement).width))
-    await expect(new Set(widths).size).toBe(1)
+    // W120 (WQ415): the time, the service and the price share what the button leaves as 1 : 2 : 2.
+    const widths = [...next.querySelectorAll('p')].filter((_, index) => index % 2 === 0).map((words) => box(words.parentElement as HTMLElement).width) as [number, number, number]
+    await expect([widths[1] / widths[0], widths[2] / widths[0]].map((share) => share.toFixed(1))).toEqual(['2.0', '2.0'])
     await expect(within(next).getByRole('button', { name: 'Move here, 09:15' })).toBeEnabled()
     for (const asked of [story.quotes, story.presses]) await expect(asked).toEqual([])
     await noSideways()

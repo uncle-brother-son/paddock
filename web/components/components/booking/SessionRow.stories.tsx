@@ -1,12 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
 import { CHOOSE_PEOPLE } from '@/lib/book/book'
 
 import { samplePrivate, samplePublic, SAMPLE_TODAY } from '@/components/modules/booking/sample-book'
-import { painted } from '@/components/ui/story-kit'
+import { fontOf, painted } from '@/components/ui/story-kit'
 import { SessionRow, SessionRowLoading } from './SessionRow'
 
 type KeptProps = {
@@ -48,24 +48,27 @@ const near = (height: number, figma: number, lines: number) => height <= figma +
 /**
  * Figma "SessionRow", State=Non Member, Device=desktop (784:5620): Surface/Card, 16px inside, 65px tall: the time
  * over its length, the service over its band, the price over the spots left, then the stepper and Book, 8px apart,
- * each 33px tall. W120 (WQ409): the three columns are the same width, 163, sharing what the stepper and Book leave
+ * each 33px tall. W120 (WQ415): the three columns are 98, 196 and 196, sharing what the stepper and Book leave as 1 : 2 : 2
  * (Figma's are 100, what is left, and 160). W93a (WQ235): the price's has 24px inside its left edge.
  */
 export const NonMember: Story = {
   play: async ({ canvas, canvasElement }) => {
     const row = rowIn(canvasElement)
+    // Book is as wide as its word, so the columns are measured in the site's own font.
+    await document.fonts.ready
+    await waitFor(() => expect(document.fonts.check(fontOf(row.querySelector('p')!))).toBe(true))
     await expect(round(box(row).height, box(row).width)).toEqual([65, 733])
     await expect([getComputedStyle(row).paddingLeft, getComputedStyle(row).borderRadius]).toEqual(['16px', '4px'])
     const [time, length, service, band, price, spots] = [...row.querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
     await expect([time, length, service, band, price, spots].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15', '3 Spots Left'])
     await expect([getComputedStyle(time).textTransform, getComputedStyle(time).fontWeight, getComputedStyle(length).fontWeight, getComputedStyle(length).fontSize]).toEqual(['uppercase', '500', '400', '12px'])
     await expect(round(box(length).top - box(time).bottom, box(spots).left - box(price).left)).toEqual([8, 0])
-    await expect(box(service).left - box(time).left).toBeCloseTo(163.5, 0)
+    await expect(box(service).left - box(time).left).toBeCloseTo(98.1, 0)
     const stepper = canvas.getByRole('group', { name: 'Number of people, 08:00' })
     const book = canvas.getByRole('button', { name: 'Book 08:00' })
     await expect(round(box(book).left - box(stepper).right, box(stepper).height, box(book).height, box(row).right - box(book).right)).toEqual([8, 33, 33, 16])
     const columns = [time, service, price].map((words) => words.parentElement as HTMLElement) as [HTMLElement, HTMLElement, HTMLElement]
-    for (const column of columns) await expect(box(column).width).toBeCloseTo(163.5, 0)
+    await expect(round(...columns.map((column) => box(column).width))).toEqual([98, 196, 196])
     await expect([getComputedStyle(columns[2]).paddingLeft, Math.round(box(stepper).left - box(columns[2]).right)]).toEqual(['24px', 0])
     // With one person chosen Book is the normal button (W120).
     await expect([getComputedStyle(book).backgroundColor, getComputedStyle(book).color, book.getAttribute('aria-disabled')]).toEqual([painted(row, 'bg-surface-secondary'), painted(row, 'text-text-secondary', 'color'), 'false'])
@@ -392,14 +395,13 @@ function EveryKind({ width }: { width: number }) {
 }
 
 /**
- * W120 (WQ409): the time, the service and the price share equally what the stepper and Book leave, and every row's
+ * W120 (WQ415): the time, the service and the price share what the stepper and Book leave as 1 : 2 : 2, and every row's
  * columns start at the same places, whatever is in it: a Peak price for one person, a long name, a private session, a full
- * one, one still loading. At 733px (Figma's 1440 window) each is 163. At 646px, the narrowest a one-line row is (a window
- * of 1280), the service keeps 137 and the price 148, so "Contrast Therapy" and "£17.50 per person" stay on a line each, and
- * the time has what is left.
+ * one, one still loading. At 733px (Figma's 1440 window) they are 98, 196 and 196. At 646px, the narrowest a one-line row is (a
+ * window of 1280), 81, 161 and 161, where the time and length, "Contrast Therapy" and "£17.50 per person" are on a line each.
  */
 export const ColumnsLineUp: Story = {
-  name: 'Equal columns, in line across every kind of row (W120)',
+  name: 'Columns 1 : 2 : 2, in line across every kind of row (W120)',
   render: () => (
     <div className="flex flex-col gap-32">
       <EveryKind width={733} />
@@ -416,9 +418,14 @@ export const ColumnsLineUp: Story = {
         return round(...columns.flatMap((column) => [column.left - box(row).left, column.width]), box(row.lastElementChild!).left - box(row).left)
       }),
     )
-    await expect(read[0]).toEqual(Array.from({ length: 5 }, () => [16, 163, 179, 163, 343, 163, 506]))
-    await expect(read[1]).toEqual(Array.from({ length: 5 }, () => [16, 118, 134, 137, 271, 148, 419]))
-    for (const peak of [...canvasElement.querySelectorAll('ul')].map((list) => list.querySelectorAll('p')[4]!)) await expect([peak.textContent, linesOf(peak)]).toEqual(['£17.50 per person', 1])
+    await expect(read[0]).toEqual(Array.from({ length: 5 }, () => [16, 98, 114, 196, 310, 196, 506]))
+    await expect(read[1]).toEqual(Array.from({ length: 5 }, () => [16, 81, 97, 161, 258, 161, 419]))
+    // Nothing on the Peak row wraps at either width, nor does "120 min", the longest length.
+    for (const list of canvasElement.querySelectorAll('ul')) {
+      const words = [...list.querySelectorAll('p')]
+      await expect(words.slice(0, 6).map((one) => [one.textContent, linesOf(one)])).toEqual([['08:00', 1], ['60 min', 1], ['Contrast Therapy', 1], ['Peak', 1], ['£17.50 per person', 1], ['3 Spots Left', 1]])
+      await expect([words[13]!.textContent, linesOf(words[13]!)]).toEqual(['120 min', 1])
+    }
   },
 }
 
@@ -442,7 +449,7 @@ const privateNamed = (time: string, service: string) =>
 
 /**
  * W93a (WQ235): where it touched. At the narrowest a row is one line (646px: a window of 1280) the service's
- * column is 137px, and a name that fills it ended against the price ("PRIVATE" against "£170", seen live). The
+ * column was 137px (161 since W120), and a name that fills it ended against the price ("PRIVATE" against "£170", seen live). The
  * price's column now keeps 24px clear inside its left edge: whatever the name (one that fills its column, one that
  * wraps in it), its letters end 24px or more short of the price's. Public rows share the column.
  */
@@ -467,10 +474,10 @@ export const NameClearOfPrice: Story = {
       return { name: service.textContent, price: price.textContent, column: Math.round(box(service.parentElement as HTMLElement).width), wraps: linesOf(service) > 1, room: cost.left - name.right, inColumn: name.right <= box(service.parentElement as HTMLElement).right + 0.5 }
     })
     await expect(read.map((row) => [row.name, row.price, row.column, row.wraps, row.inColumn])).toEqual([
-      ['Contrast Private', '£170', 137, false, true],
-      ['Sauna & Ice Private', '£170', 137, false, true],
-      ['Contrast Therapy Private', '£170', 137, true, true],
-      ['Contrast Therapy Evening', '£15', 137, true, true],
+      ['Contrast Private', '£170', 161, false, true],
+      ['Sauna & Ice Private', '£170', 161, false, true],
+      ['Contrast Therapy Private', '£170', 161, true, true],
+      ['Contrast Therapy Evening', '£15', 161, true, true],
     ])
     for (const row of read) await expect(row.room).toBeGreaterThanOrEqual(24)
   },
