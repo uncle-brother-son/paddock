@@ -144,6 +144,29 @@ export const CardFieldsFromStripe: Story = {
   },
 }
 
+/**
+ * W129 (WQ462, Wayne, 19 Dec; not drawn): a card the browser fills in looks as one typed in. Stripe.js then writes its
+ * own pale yellow on the element each field is mounted in; it never shows, so the box's own fill does, resting and with
+ * focus. (The fake never does this, so the colour is written here as Stripe writes it.)
+ */
+export const CardFieldsFilledByTheBrowser: Story = {
+  name: 'Type=card, filled in by the browser: no yellow (W129, not drawn)',
+  args: { methods: methods({ saveOptional: false, card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
+  play: async ({ canvas, canvasElement }) => {
+    const number = await canvas.findByRole('textbox', { name: 'Card number' })
+    const mounts = [...canvasElement.querySelectorAll<HTMLElement>('[data-stripe-mount]')]
+    await expect(mounts).toHaveLength(3)
+    const box = number.closest<HTMLElement>('[data-stripe-field]') as HTMLElement
+    for (const mount of mounts) mount.style.backgroundColor = '#faffbd'
+    const shown = () => mounts.map((mount) => getComputedStyle(mount).backgroundColor)
+    await expect(shown()).toEqual(Array(3).fill('rgba(0, 0, 0, 0)'))
+    await expect(getComputedStyle(box).backgroundColor).toBe(painted(box, 'bg-surface-card'))
+    await userEvent.click(number)
+    await waitFor(() => expect(box).toHaveClass('bg-surface-card-selected'))
+    await expect(shown()).toEqual(Array(3).fill('rgba(0, 0, 0, 0)'))
+  },
+}
+
 /** The same in Light: the look is read from the tokens where each box is drawn, so Stripe's fields follow the theme. */
 export const CardFieldsFromStripeLight: Story = {
   ...CardFieldsFromStripe,

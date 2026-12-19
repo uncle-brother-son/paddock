@@ -65,7 +65,10 @@ export function StripeCardField({ seam, field, prompt, onChange, onFocus, handle
 
   return (
     <div className="relative">
-      <div ref={holder} data-stripe-mount={field} className={`${TYPED_TEXT} text-text-primary`} />
+      {/* W129 (WQ462): when the browser fills the field in, Stripe.js paints this element pale yellow (#faffbd, written on
+          the element itself; nothing in Stripe's own style options changes it), and the light words couldn't be read.
+          `bg-transparent!` outranks that, so the box's own fill shows behind the words in every state, as it does typed. */}
+      <div ref={holder} data-stripe-mount={field} className={`bg-transparent! ${TYPED_TEXT} text-text-primary`} />
       {drawn ? null : (
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center text-text-muted-primary">
           {prompt}

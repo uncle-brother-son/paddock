@@ -1410,6 +1410,12 @@ describe('Stripe’s fields: the look from the tokens, and only a card’s own w
     expect(style.invalid).toEqual({ color: look.color })
   })
 
+  it('W129 (WQ462): a field the browser fills in keeps its words in Text/Primary', () => {
+    // Stripe takes no fill here (it drops `backgroundColor` without a word): the fill is the box's own, which shows
+    // because StripeCardField keeps Stripe's yellow off the element it mounts in (its story holds that).
+    expect(styleOf(look).base?.[':-webkit-autofill']).toEqual({ color: look.color })
+  })
+
   it('finds the site’s own font file for Stripe’s frame, as an absolute address', () => {
     const faces = [
       { family: 'fontPrimary', weight: '400', src: 'url(/_next/static/media/sectra.woff2) format("woff2")', base: 'https://paddock.test/_next/static/css/a.css' },
