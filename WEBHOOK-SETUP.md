@@ -13,7 +13,7 @@ Sanity owns the content. Prices, stock and whether an item is on sale are set in
 |---|---|---|
 | `serviceType` | `service_types` | name, thumbnail (the first of its `images`) |
 | `product` | `products` | name, its category's Sanity id, thumbnail (the first image of its gallery) |
-| `addon` | `addons` | name, category (one of its three words), thumbnail (the first of its `images`) |
+| `addon` | `addons` | name, category (one of its three words), thumbnail (the first of its `images`), and (W124, migration 059) its place in the Studio's draggable Add-ons list (`orderRank`, kept as `sort_rank`; a document with none leaves the row's as it is) |
 | `membershipPlan` | `membership_plans` | name, thumbnail (the first of its `images`); its Stripe product made once and renamed (below) |
 | `sessionPassType` | `session_pass_types` | name, thumbnail (the first of its `images`) |
 | `giftCardType` | `gift_card_types` | name, thumbnail (the first image of its Physical gallery, else of its Digital one) |

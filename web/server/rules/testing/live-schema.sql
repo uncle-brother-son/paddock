@@ -60,7 +60,8 @@ CREATE TABLE public.addons (
   stripe_price_id_sale text,
   active boolean DEFAULT true,
   created_at timestamp with time zone DEFAULT now() NOT NULL,
-  updated_at timestamp with time zone DEFAULT now() NOT NULL
+  updated_at timestamp with time zone DEFAULT now() NOT NULL,
+  sort_rank text
 );
 
 CREATE TABLE public.api_idempotency (

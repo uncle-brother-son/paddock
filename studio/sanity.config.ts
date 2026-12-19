@@ -1,11 +1,13 @@
 import {defineConfig} from 'sanity'
 import {structureTool} from 'sanity/structure'
 import {visionTool} from '@sanity/vision'
+import {duplicateAtEnd} from './actions/duplicateAtEnd'
 import {
   duplicateWithoutPreviousSlugs,
   keepPreviousSlugsOnPublish,
   keepsPreviousSlugs,
 } from './actions/keepPreviousSlugs'
+import {isOrdered} from './lib/listOrder'
 import {schemaTypes} from './schemaTypes'
 import {isSingleton, structure} from './structure'
 
@@ -34,14 +36,16 @@ export default defineConfig({
         )
       }
       // A document with an address keeps its old slugs on publish, and a copy of it starts with none (W72a).
-      if (keepsPreviousSlugs(schemaType)) {
-        return actions.map((action) => {
-          if (action.action === 'publish') return keepPreviousSlugsOnPublish(action)
-          if (action.action === 'duplicate') return duplicateWithoutPreviousSlugs(action)
-          return action
-        })
-      }
-      return actions
+      const slugged = keepsPreviousSlugs(schemaType)
+        ? actions.map((action) => {
+            if (action.action === 'publish') return keepPreviousSlugsOnPublish(action)
+            if (action.action === 'duplicate') return duplicateWithoutPreviousSlugs(action)
+            return action
+          })
+        : actions
+      // A copy of an add-on or a product goes to the end of its draggable list (W124).
+      if (!isOrdered(schemaType)) return slugged
+      return slugged.map((action) => (action.action === 'duplicate' ? duplicateAtEnd(action) : action))
     },
   },
 })

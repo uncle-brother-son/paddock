@@ -522,11 +522,22 @@ describe('add-ons on sale', () => {
     await addon('members', { base_price: null, member_price: '2.00' })
     await addon('unpriced', { base_price: null })
     expect(await listShopAddons(db)).toEqual([
-      { sanityId: 'robe', name: 'Robe', category: 'amenities', price: '4.00' },
-      { sanityId: 'towel', name: 'Towel', category: 'amenities', price: '3.00' },
-      { sanityId: 'smoothie', name: 'Smoothie', category: 'food_drink', price: '6.50' },
       { sanityId: 'massage', name: 'Massage', category: 'services', price: '40.00' },
+      { sanityId: 'robe', name: 'Robe', category: 'amenities', price: '4.00' },
+      { sanityId: 'smoothie', name: 'Smoothie', category: 'food_drink', price: '6.50' },
+      { sanityId: 'towel', name: 'Towel', category: 'amenities', price: '3.00' },
     ])
+  })
+
+  it('W124 (WQ430): in the order they are dragged into in Sanity, compared letter by letter; one with no place comes last, by name', async () => {
+    await addon('a', { name: 'Apple', sort_rank: '0|10000o:' })
+    await addon('new-b', { name: 'Berry' })
+    await addon('z', { name: 'Zest', sort_rank: '0|100008:' })
+    await addon('new-a', { name: 'Almond' })
+    // Dragged in between Zest and Mint: its rank is longer.
+    await addon('m', { name: 'Melon', sort_rank: '0|100008:i' })
+    await addon('n', { name: 'Mint', sort_rank: '0|100009:' })
+    expect((await listShopAddons(db)).map(({ name }) => name)).toEqual(['Zest', 'Melon', 'Mint', 'Apple', 'Almond', 'Berry'])
   })
 
   it('on a connection of its own, closed, a failed read included', async () => {

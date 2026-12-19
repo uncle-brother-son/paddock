@@ -360,6 +360,25 @@ describe("Sanity's webhook on the Worker's connection (W66)", () => {
     }
   })
 
+  it("W124: an add-on's place in the Studio's list is its row's; a document with none, or one that isn't words, leaves it; a product's is never written here", async () => {
+    const documentId = `w124-${crypto.randomUUID()}`
+    const rank = async () => (await database.db.query<{ sort_rank: string | null }>('SELECT sort_rank FROM addons WHERE sanity_addon_id = $1', [documentId]))[0]?.sort_rank
+    const send = (over: Record<string, unknown>) => published({ _type: 'addon', _id: documentId, name: 'Robe', ...over })
+    // New, with and without a category: the two statements.
+    await send({ category: 'amenities', orderRank: '0|100014:' })
+    expect(await rank()).toBe('0|100014:')
+    await send({ orderRank: '0|100008:i' })
+    expect(await rank()).toBe('0|100008:i')
+    for (const none of [{}, { category: 'amenities' }, { orderRank: null }, { orderRank: '' }, { orderRank: 3 }]) {
+      expect((await send(none)).status).toBe(200)
+      expect(await rank(), JSON.stringify(none)).toBe('0|100008:i')
+    }
+    const another = `w124-new-${crypto.randomUUID()}`
+    await published({ _type: 'addon', _id: another, name: 'New', orderRank: '0|10001k:' })
+    expect(await database.db.query('SELECT sort_rank, active FROM addons WHERE sanity_addon_id = $1', [another])).toEqual([{ sort_rank: '0|10001k:', active: false }])
+    expect(await published({ _type: 'product', _id: `w124-p-${crypto.randomUUID()}`, name: 'Tee', orderRank: '0|100008:' })).toEqual({ status: 200, body: { success: true } })
+  })
+
   it("event: the extra waiver's flag and fingerprint, changed with its text", async () => {
     const info = TYPES.find((t) => t.type === 'event') as TypeInfo
     const documentId = `w66-event-${crypto.randomUUID()}`

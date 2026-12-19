@@ -32,6 +32,7 @@ import { adminWrite, WRITES_ONLY_WHAT_WAS_PRESSED, type AdminWriteOptions } from
 import type { AdminLockTable } from '@/server/rules/admin/locks'
 import { isUuid } from '@/server/rules/admin/locks'
 import { inShopOrder } from '@/server/rules/shop/size-order'
+import { ADDON_ORDER_SQL } from './addon-order'
 import { CATALOG_ADMIN_WORDS } from './failure-messages'
 import { CATALOG_ITEM_NEW_WORDS, PRICE_LIMIT_POUNDS } from './item-failure-messages'
 
@@ -340,11 +341,11 @@ export function listProductCategories(db: Queryable, reader: { actor: AdminActor
 }
 
 /** The add-ons' rows; on the customer channel, on sale only with the shop's columns. */
-const ADDONS_SQL = `SELECT ${itemColumnsSql('addon', 'a')} FROM addons a ORDER BY a.category, a.name`
+const ADDONS_SQL = `SELECT ${itemColumnsSql('addon', 'a')} FROM addons a ORDER BY ${ADDON_ORDER_SQL}`
 const CUSTOMER_ADDONS_SQL = `SELECT a.id, a.sanity_addon_id, a.name, a.thumbnail_url, a.category, a.base_price::text AS base_price, a.member_price::text AS member_price, a.sale_price::text AS sale_price
-  FROM addons a WHERE a.active = true ORDER BY a.category, a.name`
+  FROM addons a WHERE a.active = true ORDER BY ${ADDON_ORDER_SQL}`
 
-/** getAddons (`GET catalog/addons`): every add-on by category then name, as before. Any active staff member. */
+/** getAddons (`GET catalog/addons`): every add-on in the order set in Sanity (W124). Any active staff member. */
 export function listAddons(db: Queryable, reader: CatalogReader): Promise<Array<Record<string, unknown>>> {
   if (reader.channel === 'customer') return namedRead(db, { name: 'catalog.addons', sql: CUSTOMER_ADDONS_SQL })
   return adminRead(db, { name: 'catalog.addons', needs: 'staff', sql: ADDONS_SQL, times: ['created_at', 'updated_at'] }, { actor: reader.actor })

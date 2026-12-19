@@ -25,7 +25,7 @@ export type ShopCatalogue = {
   categories: ShopCategoryOption[]
 }
 
-/** Shop settings (its title, intro, Featured order, the lines under the buy button and SEO), or null when it isn't published. */
+/** Shop settings (its title, intro, the lines under the buy button and SEO), or null when it isn't published. */
 export const readShopSettings = cache(async (): Promise<ShopSettings | null> => {
   await connection()
   return readSanity('shopSettings')

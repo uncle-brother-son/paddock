@@ -118,7 +118,9 @@ describe('the Shop, at /shop', () => {
   it("is Shop settings, every product that is published and on sale as its card, the gift card, and the Worker's categories", async () => {
     sanity({})
     const { settings, items, categories } = await readShopCatalogue()
-    expect([settings?.title, settings?.featuredIds]).toEqual(['Shop', ['gift', 'prod-1']])
+    expect(settings?.title).toBe('Shop')
+    // W124: each with its place in the Featured order, which only a dragged product has.
+    expect(items.map((item) => item.rank)).toEqual([null, '0|100008:', null])
     // Sanity's order (newest first), then the gift card.
     expect(items.map((item) => [item.card.id, item.card.href, item.category])).toEqual([
       ['prod-2', '/shop/herd-hoodie-sand', null],

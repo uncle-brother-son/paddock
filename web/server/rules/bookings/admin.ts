@@ -61,6 +61,7 @@ import { flagWrite } from '@/server/rules/admin/flag'
 import { isUuid } from '@/server/rules/admin/locks'
 import { adminRead, namedRead } from '@/server/rules/admin/read'
 import { adminRefusal, type AdminActor } from '@/server/rules/admin/refusal'
+import { ADDON_ORDER_SQL } from '@/server/rules/catalog/addon-order'
 import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { LONDON_WALL_CLOCK_NOW_SQL, onOrAfterLondonDaySql, onOrBeforeLondonDaySql, withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 import { DEFAULT_WAIVER_VERSION, isWaiverMethodFor } from '@/server/rules/waivers/methods'
@@ -301,7 +302,8 @@ SELECT b.special_requests, b.refund_owed_amount::text AS refund_owed_amount,
 
 /**
  * getAddonPrepChecklistForRange (`GET bookings/addon-prep`): every add-on still on a booking that isn't cancelled,
- * for sessions on a London day from `startDate` to `endDate` (both included), in session order.
+ * for sessions on a London day from `startDate` to `endDate` (both included), in session order, then the add-ons' own
+ * order (W124).
  */
 export function listAddonPrep(db: Queryable, input: BookingDayRangeRouteInput, reader: BookingReader): Promise<AdminGetAddonPrepChecklistForRangeOutput> {
   const params = new Params()
@@ -318,7 +320,7 @@ SELECT aol.id, aol.booking_id, aol.addon_id, a.name AS addon_name, aol.quantity,
  WHERE ${withinLondonDaysSql('s.start_time', params.add(input.startDate), params.add(input.endDate))}
    AND b.status != 'cancelled'
    AND aol.removed_at IS NULL${ownOnly(reader, params)}
- ORDER BY s.start_time, a.name, aol.created_at, aol.id`
+ ORDER BY s.start_time, ${ADDON_ORDER_SQL}, aol.created_at, aol.id`
   return channelRead<AdminGetAddonPrepChecklistForRangeOutput[number]>(db, reader, { name: 'bookings.addon_prep', sql, params: params.values, times: ['prepared_at', 'start_time', 'end_time'] })
 }
 

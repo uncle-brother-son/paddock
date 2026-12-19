@@ -395,6 +395,14 @@
      "default": "now()",
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "sort_rank",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
     }
    ]
   },

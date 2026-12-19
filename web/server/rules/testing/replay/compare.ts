@@ -463,6 +463,8 @@ export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, stri
   // 058 (brief W123): the label a slot and its sessions are called by: none on any made here.
   service_type_schedule_slots: { label: null },
   sessions: { label: null },
+  // 059 (brief W124): an add-on's place in the list dragged in Sanity: none on any made here.
+  addons: { sort_rank: null },
 }
 const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
 /** True when `key` is one of LATER_COLUMNS on the row at `path`, and the new side holds the value it starts at. */

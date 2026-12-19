@@ -33,6 +33,7 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
       membership_credit_periods: { plan_allocated: null, plan_adjustment: null, addon_allocated: null, addon_adjustment: null },
       service_type_schedule_slots: { label: null },
       sessions: { label: null },
+      addons: { sort_rank: null },
     })
   })
 

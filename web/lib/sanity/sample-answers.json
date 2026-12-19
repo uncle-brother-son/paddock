@@ -3140,7 +3140,8 @@
             "hotspot": null
           }
         }
-      ]
+      ],
+      "orderRank": null
     },
     {
       "id": "prod-1",
@@ -3195,7 +3196,8 @@
             "hotspot": null
           }
         }
-      ]
+      ],
+      "orderRank": "0|100008:"
     }
   ],
   "product": {
@@ -3519,10 +3521,6 @@
   "shopSettings": {
     "title": "Shop",
     "intro": "Hello",
-    "featuredIds": [
-      "gift",
-      "prod-1"
-    ],
     "lines": {
       "both": "Sent to you, or collected from the Paddock.",
       "deliveryOnly": "",

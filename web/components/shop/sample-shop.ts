@@ -76,6 +76,9 @@ export const SAMPLE_CATEGORIES: ShopCategoryOption[] = [
 
 const ORDER: Colour[] = ['charcoal', 'navy', 'white', 'brown']
 
+/** The two products with a place in the Featured order, as they are dragged in the Studio (W124). */
+const FEATURED: Readonly<Record<string, string>> = { 'item-10': '0|100008:', 'item-4': '0|10000o:' }
+
 /**
  * A shop of 30, newest first: T-shirts at rising prices (the first two New In, the fourth 10% off, the seventh sold
  * out), the last five of them Hoodies, and the gift card.
@@ -94,13 +97,10 @@ export const SAMPLE_ITEMS: ShopItem[] = [
       soldOut,
       ...(soldOut ? { sizes: SIZES.map((size) => ({ size, available: false })) } : {}),
     })
-    return { card, category: index >= 24 ? 'cat-hoodies' : 'cat-apparel', pence: inPence(price) }
+    return { card, category: index >= 24 ? 'cat-hoodies' : 'cat-apparel', pence: inPence(price), rank: FEATURED[card.id] ?? null }
   }),
-  { card: SAMPLE_CARDS.giftCard, category: 'cat-gifts', pence: 1500 },
+  { card: SAMPLE_CARDS.giftCard, category: 'cat-gifts', pence: 1500, rank: null },
 ]
-
-/** Shop settings' Featured order: the gift card first, then two picked T-shirts. */
-export const SAMPLE_FEATURED = ['gift', 'item-10', 'item-4']
 
 const galleryItem = (key: string, colour: Colour, back: boolean, alt: string): GalleryItem => ({ key, picture: { desktop: tee(COLOURS[colour], back), mobile: tee(COLOURS[colour], back), alt }, video: null })
 

@@ -58,7 +58,7 @@ export function duplicateWithoutPreviousSlugs(
     duplicateAction({
       ...props,
       mapDocument: (document) => {
-        const copy = {...document}
+        const copy = {...(props.mapDocument?.(document) ?? document)}
         delete copy.previousSlugs
         return copy
       },

@@ -1,4 +1,5 @@
-import type {StructureBuilder, StructureResolver} from 'sanity/structure'
+import {orderableDocumentListDeskItem} from '@sanity/orderable-document-list'
+import type {StructureBuilder, StructureResolver, StructureResolverContext} from 'sanity/structure'
 import {createElement, type ComponentProps} from 'react'
 import {
   CalendarDays,
@@ -39,7 +40,25 @@ const single = (S: StructureBuilder, type: string, title: string, icon: typeof S
     .icon(icon)
     .child(S.document().schemaType(type).documentId(type).title(title))
 
-export const structure: StructureResolver = (S) =>
+/**
+ * W124 (WQ430): a type's documents in a list that is dragged into order; the site and the staff app follow it. The list
+ * is the plugin's; it opens its own type's documents beside it, as a plain list does (a link, a search, a new one).
+ */
+const dragged = (
+  S: StructureBuilder,
+  context: StructureResolverContext,
+  type: string,
+  title: string,
+  icon: typeof Settings,
+) => {
+  const item = orderableDocumentListDeskItem({type, title, icon, id: type, S, context})
+  const canHandleIntent = (intent: string, params: {id?: string; type?: string}) =>
+    params.type === type && (intent === 'create' || (intent === 'edit' && !!params.id))
+  if (item.child) Object.assign(item.child, {title, canHandleIntent})
+  return item
+}
+
+export const structure: StructureResolver = (S, context) =>
   S.list()
     .title('Paddock')
     // WQ44 (Wayne, 24 Nov): what is sold first (sessions, memberships, passes, add-ons, the shop, events), then the
@@ -92,10 +111,7 @@ export const structure: StructureResolver = (S) =>
                 .child(S.documentTypeList('sessionPassType').title('Session Pass Types')),
             ]),
         ),
-      S.listItem()
-        .title('Add-ons')
-        .icon(CupSoda)
-        .child(S.documentTypeList('addon').title('Add-ons')),
+      dragged(S, context, 'addon', 'Add-ons', CupSoda),
       S.listItem()
         .title('Shop')
         .icon(ShoppingBag)
@@ -103,10 +119,7 @@ export const structure: StructureResolver = (S) =>
           S.list()
             .title('Shop')
             .items([
-              S.listItem()
-                .title('Products')
-                .icon(Shirt)
-                .child(S.documentTypeList('product').title('Products')),
+              dragged(S, context, 'product', 'Products', Shirt),
               S.listItem()
                 .title('Categories')
                 .icon(ListFilter)

@@ -485,7 +485,8 @@ const productCardSchema = z.object({
 })
 export type ProductCard = z.infer<typeof productCardSchema>
 
-export const productCardsSchema = z.array(productCardSchema)
+/** The products the Shop lists. `orderRank` (W124, WQ430): its place in the order an editor dragged them into; null with none. */
+export const productCardsSchema = z.array(productCardSchema.extend({ orderRank: text }))
 
 const sizeGuideSchema = z.object({
   title: z.string(),
@@ -507,13 +508,12 @@ export const productSchema = productCardSchema.extend({
 export type Product = z.infer<typeof productSchema>
 
 /**
- * `featuredIds`: products and the gift card, in order. `lines` (W90c6, WQ169): the lines under the buy button as an
- * editor typed them, each null when left empty (the site then shows its own words: lib/shop/product.ts).
+ * `lines` (W90c6, WQ169): the lines under the buy button as an editor typed them, each null when left empty (the site
+ * then shows its own words: lib/shop/product.ts).
  */
 export const shopSettingsSchema = z.object({
   title: z.string(),
   intro: text,
-  featuredIds: z.array(z.string()),
   lines: z.object({ both: text, deliveryOnly: text, collectionOnly: text, digitalGiftCard: text }),
   seo: seoSchema.nullable(),
 })

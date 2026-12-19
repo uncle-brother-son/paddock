@@ -221,10 +221,14 @@ describe('Manage pricing on each write, and the staff check on every route', () 
 
     const addons = await read<Row[]>(addonsRoute, {}, TIA)
     expect([addons.status, addons.ok]).toEqual([200, true])
+    // W124: neither has a place in Sanity's list, so they go by name.
     expect(addons.data?.map((row) => [row.id, row.base_price, row.member_price, row.sale_price, row.active])).toEqual([
-      [addon, '5.00', null, null, true],
       [bareAddon, null, null, null, false],
+      [addon, '5.00', null, null, true],
     ])
+    // Dragged in Sanity, the first before one with no place: the staff app's lists draw them in this order.
+    await db.query("UPDATE addons SET sort_rank = '0|100008:' WHERE id = $1", [addon])
+    expect((await read<Row[]>(addonsRoute, {}, TIA)).data?.map((row) => row.id)).toEqual([addon, bareAddon])
     expect(catalogAddonsRouteOutputSchema.parse(addons.data)).toEqual(addons.data)
 
     // Null and text, nothing else: a number, or the field left out, is still not what the screens are promised.

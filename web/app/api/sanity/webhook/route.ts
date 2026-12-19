@@ -40,6 +40,8 @@ interface SanityDocument {
   _rev?: string
   name: string
   category?: unknown
+  /** W124 (WQ430): an add-on's place in the Studio's draggable list. */
+  orderRank?: unknown
   images?: SanityImage[]
   gallery?: unknown
   digitalGallery?: unknown
@@ -182,11 +184,13 @@ function sortOrderOf(order: unknown): number | null {
  * waiver, with a short fingerprint of its text as the version, so a changed waiver is a new version for attendees who
  * accept it later. W90d4 (WQ178): and whether the event asks for the Sauna & Cold Plunge Disclaimer: off only when
  * the document's `needsDisclaimer` is exactly `false`. Missing (every event published before the switch existed), or
- * anything else, is on: the side that asks for the waiver.
+ * anything else, is on: the side that asks for the waiver. W124 (WQ430): an add-on's place in the Studio's list, only
+ * when the document has one.
  */
 function mirrorOf(kind: SanityKind, payload: SanityDocument): SanityMirror {
   const mirror: SanityMirror = { name: payload.name, thumbnailUrl: thumbnailOf(kind, payload) }
   if (kind === 'addon' && 'category' in payload) mirror.category = typeof payload.category === 'string' ? payload.category : null
+  if (kind === 'addon' && typeof payload.orderRank === 'string' && payload.orderRank !== '') mirror.sortRank = payload.orderRank
   if (kind === 'product' && 'category' in payload) {
     const categoryId = categoryIdOf(payload.category)
     if (categoryId !== undefined) mirror.category = categoryId

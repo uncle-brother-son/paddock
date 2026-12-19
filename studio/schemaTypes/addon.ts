@@ -1,5 +1,6 @@
 import { defineType, defineField } from 'sanity'
 import { AddIcon } from '@sanity/icons'
+import { hiddenPlace } from './fields/orderRank'
 
 export const addon = defineType({
   name: 'addon',
@@ -75,6 +76,8 @@ export const addon = defineType({
       ],
       description: 'First image will be used as thumbnail in Supabase',
     }),
+    // Its place in the draggable list (W124). Never shown: it is set by dragging.
+    defineField({ name: 'orderRank', type: 'string', ...hiddenPlace('addon') }),
   ],
   preview: {
     select: {

@@ -389,8 +389,11 @@ export const INFO_MENU_QUERY =`*[_type == "infoPage" && ${PUBLISHED} && defined(
 
 const PRODUCT_CARD = `"id": _id, name, colourName, "slug": slug.current, ${CATEGORY}, "family": family._ref, newInUntil, "gallery": ${galleryAt('gallery')}`
 
-/** Every product with an address. Which are on sale, their prices and stock come from the Worker. */
-export const PRODUCT_CARDS_QUERY = `*[_type == "product" && ${PUBLISHED} && defined(slug.current)] | order(_createdAt desc){${PRODUCT_CARD}}`
+/**
+ * Every product with an address, newest first. Which are on sale, their prices and stock come from the Worker. W124
+ * (WQ430): `orderRank` is its place in the Studio's draggable list of products, for the shop's Featured order.
+ */
+export const PRODUCT_CARDS_QUERY = `*[_type == "product" && ${PUBLISHED} && defined(slug.current)] | order(_createdAt desc){${PRODUCT_CARD}, orderRank}`
 
 /** The product at /shop/[slug] ($slug). */
 export const PRODUCT_QUERY = `*[_type == "product" && ${PUBLISHED} && slug.current == $slug][0]{
@@ -415,7 +418,6 @@ export const PRODUCT_QUERY = `*[_type == "product" && ${PUBLISHED} && slug.curre
 export const SHOP_SETTINGS_QUERY = `*[_id == "shopSettings"][0]{
   title,
   intro,
-  "featuredIds": coalesce(featuredOrder[defined(@->_id)]._ref, []),
   "lines": {"both": deliveryBothLine, "deliveryOnly": deliveryOnlyLine, "collectionOnly": collectionOnlyLine, "digitalGiftCard": digitalGiftCardLine},
   "seo": ${seoAt('seo')}
 }`

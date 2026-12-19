@@ -28,6 +28,9 @@ type AddOnCardProps = {
  * again and brings "Add" back: so at 1 its minus is live, where Figma draws it dimmed and draws no way to remove one.
  * Focus follows the swap, so the keyboard is never left on a button that has gone.
  *
+ * W124 (WQ430): a card is as tall as the tallest in its row, with "Add" (or the stepper) at its foot, so they sit on one
+ * line across the row however many lines a name takes: the 12px above it is then the least there is.
+ *
  * The card's sale price (its `showSalePrice`) and any member's price wait: W77a gives a visitor's one price.
  */
 export function AddOnCard({ addOn, quantity, onQuantity, most = MOST_OF_AN_ADD_ON }: AddOnCardProps) {
@@ -49,7 +52,7 @@ export function AddOnCard({ addOn, quantity, onQuantity, most = MOST_OF_AN_ADD_O
   const { picture } = addOn
 
   return (
-    <li ref={card} data-book="add-on" className="flex min-w-0 flex-col gap-12">
+    <li ref={card} data-book="add-on" className="flex min-w-0 flex-col justify-between gap-12">
       <div className="flex flex-col gap-8">
         <div className="relative aspect-4/5 w-full overflow-clip rounded-s">
           {picture ? (

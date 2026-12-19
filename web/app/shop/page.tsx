@@ -23,6 +23,6 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function ShopPage({ searchParams }: Props) {
   const [params, { settings, items, categories }] = await Promise.all([searchParams, readShopCatalogue()])
-  const listing = shopListing({ items, categories, featuredIds: settings?.featuredIds ?? [], query: shopQuery(params, categories) })
+  const listing = shopListing({ items, categories, query: shopQuery(params, categories) })
   return <ShopListing title={settings?.title ?? SHOP_TITLE} listing={listing} categories={categories} />
 }

@@ -48,18 +48,16 @@ export function shopAddress({ category = null, sort = DEFAULT_SORT, page = 1 }: 
 }
 
 /**
- * The items in a sort's order (WQ38). `items` come newest first, which is New in. Featured: Shop settings' Featured
- * order (products and the gift card), then the rest by New in. Price: what a non-member pays.
+ * The items in a sort's order (WQ38). `items` come newest first, which is New in. Featured (W124, WQ430): the products as
+ * they are dragged in the Studio's list, then any with no place in it by New in, and the gift card last. Price: what a
+ * non-member pays.
  */
-export function sortedItems(items: ShopItem[], sort: ShopSort, featuredIds: string[]): ShopItem[] {
+export function sortedItems(items: ShopItem[], sort: ShopSort): ShopItem[] {
   if (sort === 'new-in') return items
   if (sort === 'price-asc') return [...items].sort(byPence(1))
   if (sort === 'price-desc') return [...items].sort(byPence(-1))
-  const place = (item: ShopItem): number => {
-    const index = featuredIds.indexOf(item.card.id)
-    return index === -1 ? featuredIds.length : index
-  }
-  return [...items].sort((a, b) => place(a) - place(b))
+  // A rank is compared letter by letter, as Sanity compares it. The sort keeps New in's order where neither goes first.
+  return [...items].sort(({ rank: a }, { rank: b }) => (a === b ? 0 : b === null || (a !== null && a < b) ? -1 : 1))
 }
 
 export type ShopListing = {
@@ -73,13 +71,13 @@ export type ShopListing = {
   sort: ShopSort
 }
 
-type ListingContent = { items: ShopItem[]; categories: ShopCategoryOption[]; featuredIds: string[]; query: ShopQuery }
+type ListingContent = { items: ShopItem[]; categories: ShopCategoryOption[]; query: ShopQuery }
 
 /** One page of the Shop: the category's items, sorted, twelve to a page. A page past the last is page 1. */
-export function shopListing({ items, categories, featuredIds, query }: ListingContent): ShopListing {
+export function shopListing({ items, categories, query }: ListingContent): ShopListing {
   const category = categories.find((option) => option.slug === query.category) ?? null
   const inCategory = category ? items.filter((item) => item.category === category.id) : items
-  const sorted = sortedItems(inCategory, query.sort, featuredIds)
+  const sorted = sortedItems(inCategory, query.sort)
   const { items: shown, ...place } = pageOf(sorted, query.page)
   return {
     cards: shown.map((item) => item.card),

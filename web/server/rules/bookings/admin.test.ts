@@ -328,6 +328,20 @@ describe('the prep list, the waiver gaps and payments needing attention', () => 
     expect((await get<Rows>(addonPrepRoute, range(JULY_2))).data).toEqual([])
   })
 
+  it('W124: the prep list has a session\'s add-ons in the order they are dragged into in Sanity', async () => {
+    const one = await bookingOn(await sessionAt(JULY_1, '08:00', '09:00'), mo)
+    const apple = await insert(db, 'addons', { name: 'Apple', base_price: '5.00' })
+    const [towelLine, appleLine] = [await towelOn(one.id), await towelOn(one.id, { addon_id: apple })]
+    const listed = async () => (await get<Rows>(addonPrepRoute, range(JULY_1), {}, TIA)).data?.map((row) => row['id'])
+    expect(await listed()).toEqual([appleLine, towelLine])
+    await db.query("UPDATE addons SET sort_rank = '0|100008:' WHERE id = $1", [towel])
+    try {
+      expect(await listed()).toEqual([towelLine, appleLine])
+    } finally {
+      await db.query('UPDATE addons SET sort_rank = NULL WHERE id = $1', [towel])
+    }
+  })
+
   it("the waiver gaps: every guest without a signed waiver on a booking that isn't cancelled, in session order, by named fields", async () => {
     const one = await bookingOn(await sessionAt(JULY_1, '08:00', '09:00'), sam, {}, ['Sam Test', 'Alex Guest'])
     const cancelled = await bookingOn(await sessionAt(JULY_1, '15:00', '16:00'), mo, { status: 'cancelled' }, ['Mo Member'])

@@ -56,6 +56,8 @@ export type ShopItem = {
   category: string | null
   /** What a non-member pays, in pence (WQ38); null with no price. */
   pence: number | null
+  /** W124 (WQ430): a product's place in the Featured order, as an editor dragged it; null with none, and for the gift card. */
+  rank: string | null
 }
 
 const sized = (media: Media | undefined): CardPicture | null => {
@@ -140,8 +142,8 @@ export function giftCardCard(content: GiftCard, lowestAmount: string | null): Sh
 }
 
 type ShopContent = {
-  /** Sanity's products, newest first (lib/sanity/queries.ts). */
-  products: SanityProduct[]
+  /** Sanity's products, newest first (lib/sanity/queries.ts), each with its place in the Featured order when it has one. */
+  products: (SanityProduct & { orderRank?: string | null })[]
   giftCard: GiftCard | null
   shop: Shop
   today: string
@@ -156,11 +158,11 @@ export function shopItems({ products, giftCard, shop, today }: ShopContent): Sho
   const items: ShopItem[] = products.flatMap((content) => {
     const product = onSale.get(content.id)
     if (!product) return []
-    return [{ card: productCard(content, product, today), category: product.category, pence: product.price === null ? null : inPence(product.price) }]
+    return [{ card: productCard(content, product, today), category: product.category, pence: product.price === null ? null : inPence(product.price), rank: content.orderRank ?? null }]
   })
   const type = giftCard ? shop.giftCards.find((one) => one.sanityId === giftCard.id) : undefined
   if (giftCard && type) {
-    items.push({ card: giftCardCard(giftCard, type.lowestAmount), category: giftCard.category?.id ?? null, pence: type.lowestAmount === null ? null : inPence(type.lowestAmount) })
+    items.push({ card: giftCardCard(giftCard, type.lowestAmount), category: giftCard.category?.id ?? null, pence: type.lowestAmount === null ? null : inPence(type.lowestAmount), rank: null })
   }
   return items
 }

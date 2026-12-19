@@ -4,12 +4,12 @@ import { expect, userEvent, within } from 'storybook/test'
 
 import { shopListing, type ShopQuery } from '@/lib/shop/listing'
 
-import { SAMPLE_CATEGORIES, SAMPLE_FEATURED, SAMPLE_ITEMS } from './sample-shop'
+import { SAMPLE_CATEGORIES, SAMPLE_ITEMS } from './sample-shop'
 import { ShopListing } from './ShopListing'
 
 /** One page of the sample shop, made as the site makes it (lib/shop/listing.ts) from what the address asks for. */
 const listingFor = (query: Partial<ShopQuery>, items = SAMPLE_ITEMS) =>
-  shopListing({ items, categories: SAMPLE_CATEGORIES, featuredIds: SAMPLE_FEATURED, query: { category: null, sort: 'featured', page: 1, ...query } })
+  shopListing({ items, categories: SAMPLE_CATEGORIES, query: { category: null, sort: 'featured', page: 1, ...query } })
 
 const meta = {
   title: 'Shop/Listing',
@@ -27,8 +27,8 @@ const namesOf = (canvasElement: HTMLElement) => cardsIn(canvasElement).map((card
 
 /**
  * Figma "Shop" (1684:41835): the title in H1 240px down, the count and ALL and SORT, then twelve cards four to a
- * row, 8px between them and 80px between rows, and the pages. Sorted by Featured, the default: Shop settings'
- * Featured order (here the gift card, then two picked T-shirts), then the rest newest first.
+ * row, 8px between them and 80px between rows, and the pages. Sorted by Featured, the default: as the
+ * products are dragged in the Studio (here two T-shirts have a place), then the rest newest first.
  */
 export const Desktop: Story = {
   globals: { viewport: { value: 'desktop', isRotated: false } },
@@ -48,7 +48,7 @@ export const Desktop: Story = {
     await expect(cards.slice(0, 5).map((card) => Math.round(box(card).left))).toEqual([16, 370, 724, 1078, 16])
     await expect(Math.round(box(cards[0]!).width)).toBe(346)
     await expect(Math.round(box(cards[4]!).top - box(cards[0]!).bottom)).toBe(80)
-    await expect(namesOf(canvasElement).slice(0, 4)).toEqual(['gift-card', 'item-10', 'item-4', 'item-1'])
+    await expect(namesOf(canvasElement).slice(0, 4)).toEqual(['item-10', 'item-4', 'item-1', 'item-2'])
     // ALL and SORT end at the grid's right edge; each is the browser's own list under the designed button (WQ37).
     const sort = canvas.getByRole('combobox', { name: 'Sort by' })
     await expect(Math.round(box(sort.parentElement!).right)).toBe(1424)

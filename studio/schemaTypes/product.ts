@@ -2,6 +2,7 @@ import { defineArrayMember, defineType, defineField } from 'sanity'
 import { TagIcon } from '@sanity/icons'
 import { checkSlug } from '../lib/checks'
 import { isSlugFree } from '../lib/slugs'
+import { hiddenPlace } from './fields/orderRank'
 import { previousSlugs } from './fields/previousSlugs'
 import { NO_SEO_AT_FIRST } from './objects/seo'
 
@@ -127,6 +128,8 @@ export const product = defineType({
       description: 'Optional. Left empty, the site shows others of the same category',
       validation: (rule) => rule.unique(),
     }),
+    // Its place in the draggable list (W124). Never shown: it is set by dragging.
+    defineField({ name: 'orderRank', type: 'string', ...hiddenPlace('product') }),
     defineField({ name: 'seo', title: 'SEO', type: 'seo' }),
   ],
   preview: {

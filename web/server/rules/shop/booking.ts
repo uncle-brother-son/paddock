@@ -200,7 +200,7 @@ export interface ShopAddon {
 
 type AddonRow = CatalogPrices & { sanity_addon_id: string | null; name: string; category: string | null }
 
-/** Every add-on on sale with a price for a visitor, by its category then its name, as the catalogue lists them. */
+/** Every add-on on sale with a price for a visitor, in the order set in Sanity (W124), as the catalogue lists them. */
 export async function listShopAddons(db: Queryable): Promise<ShopAddon[]> {
   const rows = (await listAddons(db, { channel: 'customer' })) as unknown as AddonRow[]
   return rows.flatMap((row) => {

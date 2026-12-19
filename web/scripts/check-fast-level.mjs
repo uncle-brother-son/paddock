@@ -110,7 +110,8 @@ export const WEBHOOK_BLOCKS = {
 export const WEBHOOK_FIELDS = {
   serviceType: ['name', 'images'],
   product: ['name', 'category', 'gallery'],
-  addon: ['name', 'category', 'images'],
+  // W124: an add-on's place in the Studio's draggable list.
+  addon: ['name', 'category', 'images', 'orderRank'],
   membershipPlan: ['name', 'images'],
   sessionPassType: ['name', 'images'],
   giftCardType: ['name', 'physicalGallery', 'digitalGallery'],

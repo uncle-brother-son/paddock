@@ -6,6 +6,7 @@
 import 'server-only'
 import { createElement } from 'react'
 import type { Queryable } from '@/server/db'
+import { ADDON_ORDER_SQL } from '@/server/rules/catalog/addon-order'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { CHANGED_ELSEWHERE } from '@/server/rules/orders/changed-elsewhere'
 import { stuckList } from '@/server/rules/orders/stuck-list'
@@ -120,7 +121,7 @@ SELECT a.name, sum(x.quantity)::int AS count
   JOIN addons a ON a.id = x.addon_id
  WHERE ${withinLondonDaysSql('s.start_time', '$1', '$1')} AND ${HAPPENING} AND x.removed_at IS NULL
  GROUP BY a.id, a.name
- ORDER BY a.name, a.id`
+ ORDER BY ${ADDON_ORDER_SQL}`
 /** Every event of the day, with nobody booked too. One row a booking (or one with none), its people named. */
 const DAY_EVENTS_SQL = `
 SELECT e.id AS event_id, ${CLOCK('e.starts_at')} AS time, e.name AS event, btrim(c.first_name || ' ' || c.last_name) AS who, eb.places,
@@ -258,7 +259,7 @@ async function staffAlert(db: Queryable, row: OutboxRow, config: EmailConfig): P
 const NEW_PRIVATE_SQL = `
 SELECT btrim(c.first_name || ' ' || c.last_name) AS who, c.email, c.phone, ${SESSION_NAME_SQL} AS what, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, b.party_size AS count, b.status,
-       ARRAY(SELECT sum(x.quantity) || ' x ' || a.name FROM addon_order_lines x JOIN addons a ON a.id = x.addon_id WHERE x.booking_id = b.id AND x.removed_at IS NULL GROUP BY a.id, a.name ORDER BY a.name, a.id) AS add_ons
+       ARRAY(SELECT sum(x.quantity) || ' x ' || a.name FROM addon_order_lines x JOIN addons a ON a.id = x.addon_id WHERE x.booking_id = b.id AND x.removed_at IS NULL GROUP BY a.id, a.name ORDER BY ${ADDON_ORDER_SQL}) AS add_ons
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id
   JOIN service_types st ON st.id = s.service_type_id

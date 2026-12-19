@@ -6613,3 +6613,13 @@ service type's name any other way, but to sort by.
 `sessions.label` is copied from `service_type_schedule_slots.label` by the nightly job. It is a name and nothing else: the price, the
 band, credits, passes, capacity, the one-sauna rule, the type's picture and the import from Wix all go by the service type. The staff
 app can't change a label yet: migration 058's header has the two updates to run. A slot removed and added again has none.
+
+## The order of add-ons (W124, WQ430; migration 059)
+
+The client drags the add-ons into order in the Studio's Add-ons list. Each drag writes the document's `orderRank`, and the webhook
+keeps it as `addons.sort_rank`. **Every list of add-ons is ordered by `catalog/addon-order.ts` (`ADDON_ORDER_SQL`)**, never by
+category or by name: the booking panel's and the account's, the staff app's, the prep list, the club's morning email and its email
+about a new private session. A rank is compared letter by letter (`COLLATE "C"`), as Sanity compares it, so the order never
+depends on the database's language. An add-on with no rank comes last, by name.
+
+Products are dragged the same way, for the shop's Featured order, but that order is read from Sanity by the website: no row keeps it.

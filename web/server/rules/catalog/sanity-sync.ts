@@ -62,6 +62,11 @@ export interface SanityMirror {
    * of its three words, as before.
    */
   category?: string | null
+  /**
+   * Add-ons only. W124 (WQ430): the document's place in the Studio's draggable list (its `orderRank`, `addons.sort_rank`,
+   * migration 059). None on the document: the row's is left as it is.
+   */
+  sortRank?: string | null
   /** Events only. */
   hasExtraWaiver?: boolean
   extraWaiverVersion?: string | null
@@ -93,16 +98,18 @@ const UPSERT_WITH_CATEGORY_SQL: Readonly<Record<'product' | 'addon', string>> = 
   product: `INSERT INTO products (sanity_product_id, name, category, thumbnail_url, active) VALUES ($1, $2, $3, $4, false)
     ON CONFLICT (sanity_product_id) DO UPDATE SET name = EXCLUDED.name, category = EXCLUDED.category, thumbnail_url = EXCLUDED.thumbnail_url, updated_at = now()
     RETURNING id, (xmax = 0) AS created, stripe_product_id`,
-  addon: `INSERT INTO addons (sanity_addon_id, name, category, thumbnail_url, active) VALUES ($1, $2, $3, $4, false)
-    ON CONFLICT (sanity_addon_id) DO UPDATE SET name = EXCLUDED.name, category = EXCLUDED.category, thumbnail_url = EXCLUDED.thumbnail_url, updated_at = now()
+  addon: `INSERT INTO addons (sanity_addon_id, name, category, thumbnail_url, sort_rank, active) VALUES ($1, $2, $3, $4, $5, false)
+    ON CONFLICT (sanity_addon_id) DO UPDATE SET name = EXCLUDED.name, category = EXCLUDED.category, thumbnail_url = EXCLUDED.thumbnail_url,
+      sort_rank = COALESCE(EXCLUDED.sort_rank, addons.sort_rank), updated_at = now()
     RETURNING id, (xmax = 0) AS created, stripe_product_id`,
 }
 const UPSERT_KEEPING_CATEGORY_SQL: Readonly<Record<'product' | 'addon', string>> = {
   product: `INSERT INTO products (sanity_product_id, name, thumbnail_url, active) VALUES ($1, $2, $3, false)
     ON CONFLICT (sanity_product_id) DO UPDATE SET name = EXCLUDED.name, thumbnail_url = EXCLUDED.thumbnail_url, updated_at = now()
     RETURNING id, (xmax = 0) AS created, stripe_product_id`,
-  addon: `INSERT INTO addons (sanity_addon_id, name, thumbnail_url, active) VALUES ($1, $2, $3, false)
-    ON CONFLICT (sanity_addon_id) DO UPDATE SET name = EXCLUDED.name, thumbnail_url = EXCLUDED.thumbnail_url, updated_at = now()
+  addon: `INSERT INTO addons (sanity_addon_id, name, thumbnail_url, sort_rank, active) VALUES ($1, $2, $3, $4, false)
+    ON CONFLICT (sanity_addon_id) DO UPDATE SET name = EXCLUDED.name, thumbnail_url = EXCLUDED.thumbnail_url,
+      sort_rank = COALESCE(EXCLUDED.sort_rank, addons.sort_rank), updated_at = now()
     RETURNING id, (xmax = 0) AS created, stripe_product_id`,
 }
 const UPSERT_EVENT_SQL = `INSERT INTO events (sanity_event_id, name, thumbnail_url, has_extra_waiver, extra_waiver_version, needs_disclaimer, active)
@@ -181,9 +188,11 @@ type Upserted = { id: string; created: boolean; stripe_product_id: string | null
 async function upsert(tx: Tx, kind: SanityKind, documentId: string, mirror: SanityMirror): Promise<Upserted> {
   let rows: Upserted[]
   if (kind === 'product' || kind === 'addon') {
+    // W124: only an add-on's statements take its place in the list.
+    const rank = kind === 'addon' ? [mirror.sortRank ?? null] : []
     rows = 'category' in mirror
-      ? await tx.query<Upserted>(UPSERT_WITH_CATEGORY_SQL[kind], [documentId, mirror.name, mirror.category ?? null, mirror.thumbnailUrl])
-      : await tx.query<Upserted>(UPSERT_KEEPING_CATEGORY_SQL[kind], [documentId, mirror.name, mirror.thumbnailUrl])
+      ? await tx.query<Upserted>(UPSERT_WITH_CATEGORY_SQL[kind], [documentId, mirror.name, mirror.category ?? null, mirror.thumbnailUrl, ...rank])
+      : await tx.query<Upserted>(UPSERT_KEEPING_CATEGORY_SQL[kind], [documentId, mirror.name, mirror.thumbnailUrl, ...rank])
   } else if (kind === 'event') {
     rows = await tx.query<Upserted>(UPSERT_EVENT_SQL, [documentId, mirror.name, mirror.thumbnailUrl, mirror.hasExtraWaiver === true, mirror.extraWaiverVersion ?? null, mirror.needsDisclaimer !== false])
   } else {

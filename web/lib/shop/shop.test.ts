@@ -217,21 +217,28 @@ describe("the Shop's address (?category=&sort=&page=)", () => {
 })
 
 describe("the Shop's sorts (WQ38)", () => {
-  const item = (id: string, price: string | null): ShopItem => ({ card: productCard(content(id), onSale(id, { price }), TODAY), category: APPAREL.id, pence: price === null ? null : inPence(price) })
+  const item = (id: string, price: string | null, rank: string | null = null): ShopItem => ({ card: productCard(content(id), onSale(id, { price }), TODAY), category: APPAREL.id, pence: price === null ? null : inPence(price), rank })
   // Newest first, as Sanity gives them.
   const items = [item('d', '30.00'), item('c', null), item('b', '100.00'), item('a', '30.00')]
   const ids = (sorted: ShopItem[]) => sorted.map((one) => one.card.id).join('')
 
-  it("Featured, the default: Shop settings' Featured order, then the rest by New in", () => {
-    expect(ids(sortedItems(items, 'featured', ['a', 'gone', 'c']))).toBe('acdb')
-    expect(ids(sortedItems(items, 'featured', []))).toBe('dcba')
+  it('Featured, the default: as the products are dragged in the Studio (W124), then any with no place by New in, the gift card last', () => {
+    const placed = [item('d', '30.00'), item('c', null, '0|10000o:'), item('b', '100.00'), item('a', '30.00', '0|100008:')]
+    expect(ids(sortedItems(placed, 'featured'))).toBe('acdb')
+    expect(ids(sortedItems(items, 'featured'))).toBe('dcba')
+    // Dragged between the two: its rank is longer.
+    expect(ids(sortedItems([...placed, item('e', '1.00', '0|100008:i')], 'featured'))).toBe('aecdb')
+    // Made from Sanity's products: each keeps the place it was given; a new one with none, and the gift card, come after.
+    const shop = { products: [onSale('new'), onSale('one'), onSale('two')], categories: [], giftCards: [{ sanityId: 'gift', lowestAmount: '15.00' }] }
+    const listed = shopItems({ products: [content('new'), { ...content('one'), orderRank: '0|10000o:' }, { ...content('two'), orderRank: '0|100008:' }], giftCard: giftCard(), shop, today: TODAY })
+    expect(sortedItems(listed, 'featured').map((one) => one.card.id)).toEqual(['two', 'one', 'new', 'gift'])
   })
   it('New in: newest first', () => {
-    expect(ids(sortedItems(items, 'new-in', ['a']))).toBe('dcba')
+    expect(ids(sortedItems([...items.slice(0, 3), item('a', '30.00', '0|100008:')], 'new-in'))).toBe('dcba')
   })
   it('Price: what a non-member pays, low to high or high to low; the same price keeps its New in order; no price goes last', () => {
-    expect(ids(sortedItems(items, 'price-asc', ['a']))).toBe('dabc')
-    expect(ids(sortedItems(items, 'price-desc', ['a']))).toBe('bdac')
+    expect(ids(sortedItems(items, 'price-asc'))).toBe('dabc')
+    expect(ids(sortedItems(items, 'price-desc'))).toBe('bdac')
   })
 })
 
@@ -242,9 +249,9 @@ describe('one page of the Shop', () => {
   ]
   const items = Array.from({ length: 30 }, (_, index) => {
     const id = `p${String(index + 1).padStart(2, '0')}`
-    return { card: productCard(content(id), onSale(id), TODAY), category: index < 25 ? APPAREL.id : HOODIES.id, pence: 4500 }
+    return { card: productCard(content(id), onSale(id), TODAY), category: index < 25 ? APPAREL.id : HOODIES.id, pence: 4500, rank: null }
   })
-  const page = (query: Partial<{ category: string | null; sort: 'featured' | 'new-in'; page: number }>) => shopListing({ items, categories, featuredIds: [], query: { category: null, sort: 'featured', page: 1, ...query } })
+  const page = (query: Partial<{ category: string | null; sort: 'featured' | 'new-in'; page: number }>) => shopListing({ items, categories, query: { category: null, sort: 'featured', page: 1, ...query } })
 
   it('is twelve cards, with the count of every page and how many pages there are', () => {
     const first = page({})
@@ -262,7 +269,7 @@ describe('one page of the Shop', () => {
   it('a page past the last is page 1; an empty shop is one empty page', () => {
     expect(page({ page: 4 }).page).toBe(1)
     expect(page({ category: 'hoodies', page: 2 }).page).toBe(1)
-    const empty = shopListing({ items: [], categories: [], featuredIds: [], query: { category: null, sort: 'featured', page: 1 } })
+    const empty = shopListing({ items: [], categories: [], query: { category: null, sort: 'featured', page: 1 } })
     expect([empty.cards, empty.count, empty.page, empty.pages]).toEqual([[], 0, 1, 1])
   })
   it('counts its items in words', () => {
