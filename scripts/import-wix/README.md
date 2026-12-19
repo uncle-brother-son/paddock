@@ -10,6 +10,8 @@ Run it from the paddock repo. Migration 055 must be applied before a real run; a
 | Real run | `node scripts/import-wix/index.mjs <folder> --write` |
 | What an undo would take out | `node scripts/import-wix/index.mjs --undo <batch id>` |
 | The undo | `node scripts/import-wix/index.mjs --undo <batch id> --write` |
+| The top-up, a dry run (W125) | `node scripts/import-wix/index.mjs <folder> --top-up` |
+| The top-up, for real | `node scripts/import-wix/index.mjs <folder> --top-up --write` |
 
 Add `--report <file>` to any of them to keep the report in a new file as well. It never writes over a file that is there. The report has counts and Wix ids only, so it can be kept beside the brief's logs.
 
@@ -35,9 +37,32 @@ These files hold real customer data. They stay outside both git repos.
 ## Running it again, and undoing it
 
 - A run is one transaction: everything is written or nothing is.
-- A second run adds only what is new. It changes nothing that was imported before, even if the Wix file has changed since.
+- A second run without `--top-up` adds only what is new. It changes nothing that was imported before, even if the Wix file has changed since.
 - Each run that writes something prints its batch id and the command that undoes it.
 - The undo removes every row that batch made. It keeps, and lists, anything used here since: money taken or given, a Stripe subscription, or a real customer who has signed in. Customers who were here before the import are never touched.
+
+## The top-up (W125)
+
+A second, small import of what was made or changed on Wix after the main import read it. It is refused until something has been imported.
+
+Its folder is a new one, with the same four files. Plans: every current one again (Wix can't list only the changed ones). Bookings: the ones made or changed since, **whatever their status**, so a cancelled one is in it. Gift cards: at least the ones made or changed since, with their codes. Customers: the ones made or changed since, or only the column names.
+
+**Pull it before the Wix plans are cancelled.** Afterwards every member reads as leaving, and a new one isn't listed at all.
+
+| On Wix since the main import | What the top-up does |
+|---|---|
+| Something new | Adds it, as the main import would |
+| A booking moved, resized or paid for | Changes it here, under the same id, and gives its old places back |
+| A booking cancelled | Takes it out here and gives its places back. No email and no store credit: Wix deals with the refund |
+| A session used on a membership or pass, a membership renewed, a gift card spent | Changes the number left, and the renewal date |
+| A membership cancelled, paused, ended or missing from the file | Nothing: listed for a person |
+| Anything that somebody has used here since | Nothing: listed for a person |
+| A 90-minute booking changed or cancelled | Nothing: listed for a person |
+
+- The report starts with every record and what is done with it. `FULL` and `CLASH` mark a booking on a session with no room, or at the same time as another one. Both are still brought in.
+- More than ten bookings cancelled, or more than ten memberships and passes cancelled, ended or missing, stops the run: it is more likely a wrong pull. `--many` lets it through.
+- Running it again with the same folder changes nothing.
+- Its undo takes out what it added and what it changed. Run the main folder again after it (without `--top-up`) to bring the changed ones back as they were. A booking cancelled on Wix stays out.
 
 ## The 90-minute bookings and the moved ones (W114)
 

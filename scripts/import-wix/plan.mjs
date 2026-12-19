@@ -223,7 +223,7 @@ export function makePlan(files, facts, newId) {
   for (const [email, orders] of monthly) {
     // W110b: one membership each. The one imported before stays the one kept, whatever its payment says now; else a paid one
     // before one that isn't, and the earliest of two alike.
-    const rank = (one) => (imported('membership', one.orderId) ? 0 : one.pay === 'PAID' ? 1 : 2)
+    const rank = (one) => (imported('membership', one.orderId) || facts.replacing?.has(one.orderId) ? 0 : one.pay === 'PAID' ? 1 : 2)
     const [order, ...others] = orders.sort((a, b) => rank(a) - rank(b) || (a.start === b.start ? (a.created < b.created ? -1 : 1) : a.start < b.start ? -1 : 1))
     for (const other of others) note('membership', other.orderId, 'second_membership', { plan: other.plan, pay: other.pay, nextPayment: other.nextPayment, kept: order.orderId, 'kept pay': order.pay })
     if (imported('membership', order.orderId)) {

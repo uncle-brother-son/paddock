@@ -23,7 +23,7 @@ function expect(what, written, wanted) {
 const LONDON_TODAY = "(now() AT TIME ZONE 'Europe/London')::date"
 /** Now as the sessions store their times: London's wall clock, labelled UTC. */
 const WALL_NOW = "((now() AT TIME ZONE 'Europe/London') AT TIME ZONE 'UTC')"
-const DIGITS = (column) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+export const DIGITS = (column) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 const LIVE_BOOKING = "('pending', 'confirmed', 'payment_needed')"
 /** Whether the session `s` has somebody on it: what Block Session refuses for (sessions/admin.ts), or places counted on it. */
 const IN_USE_SESSION = `(s.total_booked > 0 OR EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = s.id AND b.status <> 'cancelled')
@@ -65,7 +65,7 @@ export async function readFacts(q, files) {
     [[services.public.id, services.private.id]]
   )
   const liveBookings = await q.query(
-    `SELECT b.customer_id, b.session_id, ${DIGITS('s.start_time')} AS start_time, ${DIGITS('s.end_time')} AS end_time
+    `SELECT b.id AS booking_id, b.customer_id, b.session_id, ${DIGITS('s.start_time')} AS start_time, ${DIGITS('s.end_time')} AS end_time
        FROM bookings b JOIN sessions s ON s.id = b.session_id WHERE b.status IN ${LIVE_BOOKING} AND s.end_time > ${WALL_NOW}`
   )
   // W114: every session, of any type and length, on the days of the 90-minute bookings: what those may have to close.
@@ -270,7 +270,7 @@ const countKinds = (rows) => rows.reduce((into, row) => ({ ...into, [row.kind]: 
  * What has happened to a row since it was imported that must not be thrown away: money taken or given here, a Stripe
  * subscription, a change of plan (W96), or (a real person's) sign-in. `b`, `m`, `p`, `g`, `s`, `c` the row itself.
  */
-const IN_USE = {
+export const IN_USE = {
   booking: `
     (EXISTS (SELECT 1 FROM order_line_items x WHERE x.booking_id = b.id) OR EXISTS (SELECT 1 FROM addon_order_lines x WHERE x.booking_id = b.id)
      OR EXISTS (SELECT 1 FROM store_credit_transactions x WHERE x.booking_id = b.id) OR EXISTS (SELECT 1 FROM gift_card_redemptions x WHERE x.booking_id = b.id)
@@ -305,7 +305,7 @@ SELECT r.id AS row_id, r.wix_id, r.entity_id, ${alias}.id IS NULL AS gone, (${al
  ORDER BY r.wix_id`
 }
 /** A live booking's places given back as a cancel gives them (bookings/cancel.ts), a private one's whole session. */
-const PLACES_BACK_SQL = `
+export const PLACES_BACK_SQL = `
 WITH gone AS (
   SELECT b.session_id, bool_or(st.booking_type = 'private') AS private, sum(b.party_size)::int AS people
     FROM bookings b JOIN sessions s ON s.id = b.session_id JOIN service_types st ON st.id = s.service_type_id
