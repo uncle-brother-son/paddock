@@ -80,7 +80,7 @@ describe('in the Studio', () => {
       ['orientation', 'Orientation', 'string'],
     ])
     expect(source).toContain("of: [defineArrayMember({ type: 'string' })],")
-    expect([...source.matchAll(/\{ title: '(\w+)', value: '(\w+)' \}/g)].map((match) => match.slice(1))).toEqual([['Left', 'left'], ['Right', 'right'], ['Center', 'center']])
+    expect([...source.matchAll(/\{ title: '(\w+)', value: '(\w+)' \}/g)].map((match) => match.slice(1))).toEqual([['Left', 'left'], ['Right', 'right'], ['Centre', 'center']])
     expect(source).toContain("initialValue: 'left',")
     expect(source).toContain('fieldsets: [sectionFieldset],')
     expect(source).toContain('...sectionFields(),')

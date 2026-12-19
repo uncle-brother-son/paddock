@@ -26,12 +26,12 @@ export const textList = defineType({
       name: 'orientation',
       title: 'Orientation',
       type: 'string',
-      description: 'Where the text goes. Left or Right: the list is at the other side. Center: the list is above',
+      description: 'Where the text goes. Left or Right: the list is at the other side. Centre: the list is above',
       options: {
         list: [
           { title: 'Left', value: 'left' },
           { title: 'Right', value: 'right' },
-          { title: 'Center', value: 'center' },
+          { title: 'Centre', value: 'center' },
         ],
         layout: 'radio',
         direction: 'horizontal',
@@ -43,7 +43,7 @@ export const textList = defineType({
   preview: {
     select: { first: 'text.0.children.0.text', line: 'list.0', orientation: 'orientation' },
     prepare({ first, line, orientation }) {
-      return { title: first || line || 'Text and List', subtitle: `Text and List, ${orientation === 'center' || orientation === 'right' ? orientation : 'left'}` }
+      return { title: first || line || 'Text and List', subtitle: `Text and List, ${orientation === 'center' ? 'centre' : orientation === 'right' ? 'right' : 'left'}` }
     },
   },
 })
