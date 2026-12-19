@@ -24,18 +24,19 @@ const FIRST = 'min-w-0 flex-1 text-label-12 text-text-primary xl:flex-none'
 const SECOND = 'text-copy-12 whitespace-nowrap text-text-muted-primary xl:whitespace-normal'
 
 /**
- * The three columns on one line. W120 (WQ415): they share what the stepper and Book leave as 1 : 2 : 2, the time one part,
- * the service and the price two each. Each starts from its parts of 50px and grows by its parts, so the shares are exact
+ * The three columns on one line. W120 (WQ416): they share what the stepper and Book leave as 1 : 3 : 2, the time one part,
+ * the service three and the price two. Each starts from its parts of 50px and grows by its parts, so the shares are exact
  * (from 0 the price's padding would be added to its share). Each has a least width that holds its words on a line: the
  * time's 50 ("120 min"), the service's 137 ("Contrast Therapy" is 129), the price's 148 (its padding and "£22.50 per
- * person", 124; a Peak price is "£17.50 per person"). At 1280, the narrowest window with one line, the shares are 81, 161
- * and 161, so none is at its least; at Figma's 1440 they are 98, 196 and 196. Nothing here follows a row's own words, so
+ * person", 124; a Peak price is "£17.50 per person"). At 1280, the narrowest window with one line, the price is at its
+ * least and the other two share the rest as 1 : 3 (64, 192 and 148); from about 1355 all three are 1 : 3 : 2, at Figma's
+ * 1440 82, 245 and 163, where the club's private names ("Contrast Therapy - Private 120 min") fit on a line. Nothing here follows a row's own words, so
  * every row's columns start at the same places.
  * W93a (WQ235): the price's column has 24px inside its left edge, so a name that fills the service's column to its end
  * never touches the price beside it (seen live on a private row, "PRIVATE" against "£170").
  */
 const TIME = 'xl:min-w-[50px] xl:basis-[50px] xl:grow'
-const SERVICE = 'xl:min-w-[137px] xl:basis-[100px] xl:grow-2'
+const SERVICE = 'xl:min-w-[137px] xl:basis-[150px] xl:grow-3'
 const PRICE = 'xl:min-w-[148px] xl:basis-[100px] xl:grow-2 xl:pl-24'
 
 function Details({ children }: { children: ReactNode }) {
