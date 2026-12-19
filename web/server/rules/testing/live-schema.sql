@@ -704,7 +704,8 @@ CREATE TABLE public.service_type_schedule_slots (
   day_of_week smallint NOT NULL,
   start_time time without time zone NOT NULL,
   created_at timestamp with time zone DEFAULT now() NOT NULL,
-  updated_at timestamp with time zone DEFAULT now() NOT NULL
+  updated_at timestamp with time zone DEFAULT now() NOT NULL,
+  label text
 );
 
 CREATE TABLE public.service_types (
@@ -764,7 +765,8 @@ CREATE TABLE public.sessions (
   created_at timestamp with time zone DEFAULT now() NOT NULL,
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
   band_id uuid,
-  band_overridden boolean DEFAULT false NOT NULL
+  band_overridden boolean DEFAULT false NOT NULL,
+  label text
 );
 
 CREATE TABLE public.sessions_made_up_to (
@@ -1264,12 +1266,13 @@ begin
     into v_open, v_closed
     from unnest(v_days) as q(day) left join closed_dates c on c.closed_on = q.day;
 
-  insert into sessions (service_type_id, start_time, end_time, type, capacity, status)
+  insert into sessions (service_type_id, start_time, end_time, type, capacity, status, label)
+  -- 058: a session has its slot's label ('Women Only'), or none.
   -- 034 (H11): a session's time is London's wall-clock digits stored as UTC, named here, so the row is the same
   -- whatever zone the connection running the job is in.
   select svc.id, ((d.day + sl.start_time) at time zone 'UTC'),
          ((d.day + sl.start_time) at time zone 'UTC') + (svc.duration || ' minutes')::interval,
-         svc.booking_type, svc.capacity, 'open'
+         svc.booking_type, svc.capacity, 'open', sl.label
   from unnest(v_open) as g(day_ts)
   cross join lateral (select g.day_ts::date as day) d
   join service_type_schedule_slots sl on sl.day_of_week = extract(dow from d.day)::smallint
@@ -1966,6 +1969,7 @@ ALTER TABLE public.service_type_price_tiers ADD CONSTRAINT service_type_price_ti
 ALTER TABLE public.service_type_price_tiers ADD CONSTRAINT service_type_price_tiers_service_band_min_key UNIQUE (service_type_id, band_id, min_people);
 ALTER TABLE public.service_type_price_tiers ADD CONSTRAINT service_type_price_tiers_stripe_price_id_key UNIQUE (stripe_price_id);
 ALTER TABLE public.service_type_schedule_slots ADD CONSTRAINT service_type_schedule_slots_day_of_week_check CHECK (((day_of_week >= 0) AND (day_of_week <= 6)));
+ALTER TABLE public.service_type_schedule_slots ADD CONSTRAINT service_type_schedule_slots_label_check CHECK (((label = btrim(label)) AND ((char_length(label) >= 1) AND (char_length(label) <= 40))));
 ALTER TABLE public.service_type_schedule_slots ADD CONSTRAINT service_type_schedule_slots_pkey PRIMARY KEY (id);
 ALTER TABLE public.service_type_schedule_slots ADD CONSTRAINT service_type_schedule_slots_service_type_id_day_of_week_sta_key UNIQUE (service_type_id, day_of_week, start_time);
 ALTER TABLE public.service_types ADD CONSTRAINT service_types_booking_type_check CHECK ((booking_type = ANY (ARRAY['public'::text, 'private'::text])));
@@ -1981,6 +1985,7 @@ ALTER TABLE public.session_pass_types ADD CONSTRAINT session_pass_types_pkey PRI
 ALTER TABLE public.session_pass_types ADD CONSTRAINT session_pass_types_sanity_pass_type_id_key UNIQUE (sanity_pass_type_id);
 ALTER TABLE public.session_pass_types ADD CONSTRAINT session_pass_types_stripe_price_id_key UNIQUE (stripe_price_id);
 ALTER TABLE public.session_pass_types ADD CONSTRAINT session_pass_types_stripe_product_id_key UNIQUE (stripe_product_id);
+ALTER TABLE public.sessions ADD CONSTRAINT sessions_label_check CHECK (((label = btrim(label)) AND ((char_length(label) >= 1) AND (char_length(label) <= 40))));
 ALTER TABLE public.sessions ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
 ALTER TABLE public.sessions ADD CONSTRAINT sessions_service_type_start_time_key UNIQUE (service_type_id, start_time);
 ALTER TABLE public.sessions ADD CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['open'::text, 'blocked'::text])));

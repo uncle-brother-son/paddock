@@ -15,6 +15,7 @@
 import 'server-only'
 import type { CustomerPassesOutput, CustomerStoreCreditMovement, CustomerStoreCreditOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
+import { sessionNameSql } from '@/server/rules/sessions/session-name'
 import { LONDON_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { PASS_NOT_UNPAID_SQL, UNPAID_ORDER_SQL } from './sign-in'
 
@@ -95,7 +96,7 @@ SELECT to_char(s.created_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') AS on_da
             ELSE 'refund' END AS kind,
        CASE WHEN uo.id IS NOT NULL THEN 'PAD-' || uo.order_number END AS order_number,
        CASE WHEN b.id IS NOT NULL THEN 'session' WHEN eb.id IS NOT NULL THEN 'event' END AS booking_kind,
-       CASE WHEN b.id IS NOT NULL THEN st.name ELSE e.name END AS booking_name,
+       CASE WHEN b.id IS NOT NULL THEN ${sessionNameSql('ses', 'st')} ELSE e.name END AS booking_name,
        CASE WHEN b.id IS NOT NULL THEN to_char(ses.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD')
             WHEN eb.id IS NOT NULL THEN to_char(e.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') END AS booking_on,
        CASE WHEN s.reason = 'migrated_from_gift_card' THEN right(gc.code, 4) END AS gift_card_last4

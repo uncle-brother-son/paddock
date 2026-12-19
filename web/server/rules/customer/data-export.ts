@@ -26,6 +26,7 @@ import type { DataFileEntry, DataFileProps } from '@/lib/email/data-file'
 import { pounds } from '@/lib/shop/money'
 import type { Db, Queryable } from '@/server/db'
 import { queueDataExportEmail } from '@/server/rules/email/close-emails'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { listCustomerBookings, listCustomerEventBookings, londonIsoOfMoment } from './account-bookings'
 import { listCustomerMemberships } from './account-memberships'
@@ -141,7 +142,7 @@ SELECT w.waiver, w.name, w.starts_at, w.version, ${londonIsoOfMoment('w.at')} AS
     SELECT 'club' AS waiver, NULL::text AS name, NULL::text AS starts_at, c.waiver_version AS version, c.waiver_accepted_at AS at, 0 AS sort
       FROM customers c WHERE c.id = $1::uuid AND c.waiver_accepted
     UNION ALL
-    SELECT 'club', st.name, ${londonIso('s.start_time')}, bg.waiver_version, bg.waiver_accepted_at, 1
+    SELECT 'club', ${SESSION_NAME_SQL}, ${londonIso('s.start_time')}, bg.waiver_version, bg.waiver_accepted_at, 1
       FROM bookings b
       JOIN booking_guests bg ON bg.booking_id = b.id AND bg.guest_type = 'account_holder' AND bg.waiver_accepted
       JOIN sessions s ON s.id = b.session_id

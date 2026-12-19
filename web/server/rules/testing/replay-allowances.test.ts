@@ -12,7 +12,7 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none; W110 (055): and what came from Wix, at none; W96 (056): and what a change of plan did to a credit period, at none", () => {
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none; W110 (055): and what came from Wix, at none; W96 (056): and what a change of plan did to a credit period, at none; W123 (058): and a slot's and a session's label, at none", () => {
     expect(LATER_COLUMNS).toEqual({
       event_bookings: { refund_owed_amount: '0.00' },
       customers: {
@@ -31,6 +31,8 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
       bookings: { wix_booking_id: null, paid_elsewhere: null, wix_overlap: false },
       addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
       membership_credit_periods: { plan_allocated: null, plan_adjustment: null, addon_allocated: null, addon_adjustment: null },
+      service_type_schedule_slots: { label: null },
+      sessions: { label: null },
     })
   })
 

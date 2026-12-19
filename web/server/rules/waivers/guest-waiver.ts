@@ -35,6 +35,7 @@ import { ENDED_SQL } from '@/server/rules/events/cancel-event'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { queueSignedWaiverEmail } from '@/server/rules/email/outbox'
 import { OWN_CALENDAR_ENTRY } from '@/server/rules/email/sql'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { placeCalendarFacts, type CalendarFacts } from '@/lib/calendar/ics'
@@ -67,7 +68,7 @@ SELECT bg.guest_name AS name, bg.guest_email AS email, ${HAS_ACCOUNT_SQL('bg.gue
        (bg.waiver_accepted IS TRUE) AS signed, bg.waiver_version AS signed_version,
        ${utcIso('bg.waiver_accepted_at')} AS signed_at,
        b.id AS booking_id, (b.status = 'cancelled') AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
-       st.name AS title, st.sanity_service_type_id AS sanity_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at,
+       ${SESSION_NAME_SQL} AS title, st.sanity_service_type_id AS sanity_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at,
        ${londonIso('s.end_time')} AS ends_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
        (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended, ${calendarRevisionSql('b.id')} AS revision,
        ${OWN_CALENDAR_ENTRY('bg.guest_type', 'bg.guest_email', 'btrim(c.email)')} AS own_entry

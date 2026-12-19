@@ -87,6 +87,7 @@ import { holdBandGuardShared, holdSessionDay, isUuid, lockAdminRows } from '@/se
 import { adminRead, namedRead } from '@/server/rules/admin/read'
 import { adminRefusal, requireAdminPermission, type AdminActor } from '@/server/rules/admin/refusal'
 import { adminWrite, WRITES_ONLY_WHAT_WAS_PRESSED, type AdminWriteOptions } from '@/server/rules/admin/write'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 import { COUNTS_CHANGED_REASON, MOVE_IN_FLIGHT_REASON, SESSION_ADMIN_DIALOG_WORDS, SESSION_ADMIN_NEW_WORDS, SESSION_ADMIN_WORDS } from './admin-failure-messages'
 
@@ -204,7 +205,7 @@ const dateClosed = (action: string, message: string): ApiError => adminRefusal('
 const SESSIONS_FOR_RANGE_SQL = `
 SELECT s.id,
        s.service_type_id,
-       st.name AS service_type_name,
+       ${SESSION_NAME_SQL} AS service_type_name,
        st.booking_type,
        s.start_time,
        s.end_time,
@@ -257,7 +258,7 @@ export async function listSessions(db: Queryable, input: SessionsRouteInput, opt
  */
 const SERVICE_TYPES_FOR_SLOT_SQL = `
 SELECT st.id AS service_type_id,
-       st.name AS service_type_name,
+       ${SESSION_NAME_SQL} AS service_type_name,
        st.booking_type,
        st.duration,
        s.id AS session_id,
@@ -308,7 +309,7 @@ SELECT b.id, c.first_name AS customer_first_name, c.last_name AS customer_last_n
 const DAY_CONFLICTS_SQL = `
 SELECT b.id,
        s.id AS session_id,
-       st.name AS service_type_name,
+       ${SESSION_NAME_SQL} AS service_type_name,
        st.booking_type,
        s.start_time AS session_start_time,
        s.end_time AS session_end_time,
@@ -346,7 +347,7 @@ SELECT COALESCE(b.id, p.record_id) AS id, COALESCE(c.first_name, '') AS customer
 const DAY_MOVES_OFF_SQL = `
 SELECT COALESCE(b.id, p.record_id) AS id,
        s.id AS session_id,
-       st.name AS service_type_name,
+       ${SESSION_NAME_SQL} AS service_type_name,
        st.booking_type,
        s.start_time AS session_start_time,
        s.end_time AS session_end_time,

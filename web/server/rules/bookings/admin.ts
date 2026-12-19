@@ -61,6 +61,7 @@ import { flagWrite } from '@/server/rules/admin/flag'
 import { isUuid } from '@/server/rules/admin/locks'
 import { adminRead, namedRead } from '@/server/rules/admin/read'
 import { adminRefusal, type AdminActor } from '@/server/rules/admin/refusal'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { LONDON_WALL_CLOCK_NOW_SQL, onOrAfterLondonDaySql, onOrBeforeLondonDaySql, withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 import { DEFAULT_WAIVER_VERSION, isWaiverMethodFor } from '@/server/rules/waivers/methods'
 import { BOOKING_ADMIN_NEW_WORDS, BOOKING_ADMIN_WORDS } from './admin-failure-messages'
@@ -118,7 +119,7 @@ SELECT b.id, b.session_id, b.customer_id, b.party_size, b.status, b.price_paid::
        b.redeemed_session_pass_id, b.band_id, b.credit_period_id, b.payment_due_by, b.cancel_reason, b.special_requests,
        b.guests_over_18_confirmed_at, b.part_refunded_amount::text AS part_refunded_amount,
        b.refund_owed_amount::text AS refund_owed_amount,
-       s.start_time, s.end_time, s.service_type_id, st.name AS service_type_name, st.booking_type,
+       s.start_time, s.end_time, s.service_type_id, ${SESSION_NAME_SQL} AS service_type_name, st.booking_type,
        c.first_name AS customer_first_name, c.last_name AS customer_last_name, c.email AS customer_email,
        ord.payment_method
   FROM bookings b
@@ -306,7 +307,7 @@ export function listAddonPrep(db: Queryable, input: BookingDayRangeRouteInput, r
   const params = new Params()
   const sql = `
 SELECT aol.id, aol.booking_id, aol.addon_id, a.name AS addon_name, aol.quantity, aol.prepared, aol.prepared_at, aol.prepared_by,
-       s.id AS session_id, s.start_time, s.end_time, st.name AS service_type_name,
+       s.id AS session_id, s.start_time, s.end_time, ${SESSION_NAME_SQL} AS service_type_name,
        c.first_name AS customer_first_name, c.last_name AS customer_last_name, b.status AS booking_status, b.special_requests
   FROM addon_order_lines aol
   JOIN addons a ON a.id = aol.addon_id
@@ -329,7 +330,7 @@ export function listWaiverGaps(db: Queryable, input: BookingDayRangeRouteInput, 
   const params = new Params()
   const sql = `
 SELECT bg.id, bg.booking_id, bg.guest_name, bg.guest_type, c.first_name AS customer_first_name, c.last_name AS customer_last_name,
-       s.start_time, st.name AS service_type_name
+       s.start_time, ${SESSION_NAME_SQL} AS service_type_name
   FROM booking_guests bg
   JOIN bookings b ON b.id = bg.booking_id
   JOIN sessions s ON s.id = b.session_id

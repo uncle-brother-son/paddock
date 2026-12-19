@@ -9,6 +9,7 @@ import type { Queryable } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { CHANGED_ELSEWHERE } from '@/server/rules/orders/changed-elsewhere'
 import { stuckList } from '@/server/rules/orders/stuck-list'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 import { atLine, dayLine, whenLine, yearDayLine } from '@/lib/dates'
@@ -103,7 +104,7 @@ const CLOCK = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC',
 const HAPPENING = `b.status NOT IN ('pending', 'cancelled')`
 
 const DAY_BOOKINGS_SQL = `
-SELECT s.id AS session_id, ${CLOCK('s.start_time')} AS time, st.name AS service, (s.type = 'private') AS private, btrim(c.first_name || ' ' || c.last_name) AS who, b.party_size AS people,
+SELECT s.id AS session_id, ${CLOCK('s.start_time')} AS time, ${SESSION_NAME_SQL} AS service, (s.type = 'private') AS private, btrim(c.first_name || ' ' || c.last_name) AS who, b.party_size AS people,
        (b.status = 'payment_needed') AS to_pay
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id
@@ -255,7 +256,7 @@ async function staffAlert(db: Queryable, row: OutboxRow, config: EmailConfig): P
 // --- Item 17: a new private hire or event booking
 
 const NEW_PRIVATE_SQL = `
-SELECT btrim(c.first_name || ' ' || c.last_name) AS who, c.email, c.phone, st.name AS what, ${londonIso('s.start_time')} AS starts_at,
+SELECT btrim(c.first_name || ' ' || c.last_name) AS who, c.email, c.phone, ${SESSION_NAME_SQL} AS what, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, b.party_size AS count, b.status,
        ARRAY(SELECT sum(x.quantity) || ' x ' || a.name FROM addon_order_lines x JOIN addons a ON a.id = x.addon_id WHERE x.booking_id = b.id AND x.removed_at IS NULL GROUP BY a.id, a.name ORDER BY a.name, a.id) AS add_ons
   FROM bookings b

@@ -202,7 +202,7 @@ describe('on: your membership has moved', () => {
     })
   })
 
-  it('W113: a Core plan, whose sessions can’t be used at peak times, is never said to cover any session, and its price, the same as on Wix, isn’t called new; nor is a plan with no level said to cover any', async () => {
+  it('W113: a Core plan, whose sessions can’t be used at peak times, is never said to cover any session, and its price is called new, as any plan’s (W123); nor is a plan with no level said to cover any', async () => {
     await run('membership-core', true, async () => {
       await queue()
       for (const level of ["'core'", 'NULL']) {
@@ -211,13 +211,13 @@ describe('on: your membership has moved', () => {
         if (level !== 'NULL') keepEmail('wix-membership-core', email)
         expect(bodyOf(email)[1], level).toBe('We’ve moved to a new website, and your membership has come with us. You’re now on Core, which gives you 4 sessions a month.')
         expect(email.text, level).not.toMatch(/peak|any session|any day/i)
-        expect(bodyOf(email)[2], level).toBe(`You have 4 sessions left this month. Your next payment is on 10 December 2026, at ${level === 'NULL' ? 'the new price of ' : ''}£40 a month.`)
+        expect(bodyOf(email)[2], level).toBe('You have 4 sessions left this month. Your next payment is on 10 December 2026, at the new price of £40 a month.')
       }
       await plan("level = 'core'")
       at('2026-12-10T09:00:00Z')
-      expect(bodyOf(await emailOf(MEMBERSHIP))[2]).toBe('Your payment is due today, 10 December 2026, at £40 a month.')
+      expect(bodyOf(await emailOf(MEMBERSHIP))[2]).toBe('Your payment is due today, 10 December 2026, at the new price of £40 a month.')
       at('2026-12-12T09:00:00Z')
-      expect(bodyOf(await emailOf(MEMBERSHIP))[2]).toBe('Your payment was due on 10 December 2026, at £40 a month.')
+      expect(bodyOf(await emailOf(MEMBERSHIP))[2]).toBe('Your payment was due on 10 December 2026, at the new price of £40 a month.')
     })
   })
 

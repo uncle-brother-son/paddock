@@ -46,6 +46,7 @@ import { EMAIL, type CodeLimiter } from '@/server/rules/orders/checkout-quote'
 import { fieldWords } from '@/server/rules/orders/checkout-words'
 import type { BasketOwnAddonMembershipFacts } from '@/server/rules/orders/load-basket'
 import { chooseAddonCredits } from '@/server/rules/orders/price-basket'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import type { StripeClient } from '@/server/stripe/client'
 import { websiteFlowsGate } from './account-switch'
@@ -264,7 +265,7 @@ export async function addCustomerGuest(db: Db, bookingId: string, input: Booking
 // A move (W92m)
 
 /** The session chosen, as the booking panel names it. `$1`: the session. */
-const MOVE_TO_SQL = `SELECT st.name, sb.name AS band, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes
+const MOVE_TO_SQL = `SELECT ${SESSION_NAME_SQL} AS name, sb.name AS band, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes
   FROM sessions s JOIN service_types st ON st.id = s.service_type_id LEFT JOIN session_bands sb ON sb.id = s.band_id WHERE s.id = $1::uuid`
 
 /** POST /api/v1/customer/bookings/:bookingId/move/quote. */

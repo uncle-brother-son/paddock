@@ -39,6 +39,7 @@ import { HERD_FROM_SQL } from '@/server/rules/memberships/herd-from-sql'
 import { londonDateOfSeconds } from '@/server/rules/memberships/payment-date'
 import { RENEWAL_PRICE_SQL, SCHEDULED_CHANGE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { CARD_BEING_SET_UP_SQL, CARD_BY_SQL, NO_CARD_SINCE_SQL, RENEWAL_MOMENT, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { LONDON_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
@@ -81,7 +82,7 @@ SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
                   'used_count', (SELECT count(*) FROM bookings b
                                   WHERE b.credit_period_id = p.id AND b.redemption_source = 'membership_credit' AND b.status <> 'cancelled'),
                   'used', COALESCE((
-                    SELECT json_agg(json_build_object('on', to_char(s.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 'name', st.name)
+                    SELECT json_agg(json_build_object('on', to_char(s.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 'name', ${SESSION_NAME_SQL})
                                     ORDER BY s.start_time DESC, b.id)
                       FROM bookings b
                       JOIN sessions s ON s.id = b.session_id

@@ -17,6 +17,7 @@ import { openSteps } from '@/server/rules/memberships/left'
 import { RENEWAL_BILLING_SQL, RENEWAL_PLAN_NAME_SQL, RENEWAL_PRICE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { BEFORE_FIRST_PAYMENT_SQL, WAITING_SQL } from '@/server/rules/memberships/waiting-sql'
 import { readOrderView } from '@/server/rules/orders/order-view'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { MONTHS, yearDayLine } from '@/lib/dates'
 import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
@@ -547,7 +548,7 @@ async function herdJoined(db: Queryable, row: OutboxRow, config: EmailConfig): P
 // --- Refunds and store credit
 
 const REFUNDED_BOOKING_SQL = `
-SELECT c.first_name, (c.closed_at IS NOT NULL) AS closed, NULL::text AS order_number, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+SELECT c.first_name, (c.closed_at IS NOT NULL) AS closed, NULL::text AS order_number, ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, c.store_credit_balance::numeric(10,2)::text AS balance,
        (SELECT o.reader_payment->'card' FROM orders o WHERE o.id = $2::uuid) AS card
   FROM bookings b

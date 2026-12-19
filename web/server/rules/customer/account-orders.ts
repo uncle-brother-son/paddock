@@ -31,6 +31,7 @@ import {
   ORDER_TOTAL_PAID_SQL,
   orderMadeBookingSql,
 } from '@/server/rules/orders/order-view'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { ORDER_WAS_PAID_SQL } from './sign-in'
 
 /** A product line (`l`) of an order (`o`) that is posted: the order has an address (as the order page says it). */
@@ -163,7 +164,7 @@ SELECT i.order_id, i.kind, i.name, i.count, i.amount, i.billing
       JOIN session_pass_types pt ON pt.id = p.pass_type_id
      WHERE l.order_id = ANY($1::uuid[]) AND l.item_type = 'session_pass'
     UNION ALL
-    SELECT bo.order_id, 3, s.start_time, b.id::text, NULL, CASE WHEN bo.made THEN 'booking' ELSE 'booking_payment' END, st.name,
+    SELECT bo.order_id, 3, s.start_time, b.id::text, NULL, CASE WHEN bo.made THEN 'booking' ELSE 'booking_payment' END, ${SESSION_NAME_SQL},
            CASE WHEN bo.made THEN b.party_size ELSE 1 END, NULL, NULL
       FROM bookings_of bo
       JOIN bookings b ON b.id = bo.booking_id

@@ -6602,3 +6602,14 @@ where it is claimed (`WIX_HOLD_SQL`), not dropped. A new kind of email about a m
 
 **A gift card's code is compared by its key** (`lib/checkout/code-key.ts`, `GIFT_CARD_KEY_SQL`): capitals, with no spaces or dashes.
 Wix's codes aren't in the club's format. A discount code is still compared as it is typed.
+
+## What a session is called (W123; migration 058)
+
+A session is called by its service type's name, and by its label when it has one: "Contrast Therapy - Women Only". The one place that
+puts the two together is `sessions/session-name.ts` (`SESSION_NAME_SQL`): every read that shows or sends a session's name uses it, the
+staff app's too, so no screen or email adds the label itself. `sessions/session-name.test.ts` fails if a file under `server/` reads a
+service type's name any other way, but to sort by.
+
+`sessions.label` is copied from `service_type_schedule_slots.label` by the nightly job. It is a name and nothing else: the price, the
+band, credits, passes, capacity, the one-sauna rule, the type's picture and the import from Wix all go by the service type. The staff
+app can't change a label yet: migration 058's header has the two updates to run. A slot removed and added again has none.

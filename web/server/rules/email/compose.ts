@@ -78,6 +78,7 @@ import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { openSteps } from '@/server/rules/memberships/left'
 import { RENEWAL_PRICE_SQL, SOLD_BILLING_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { calendarFacts, calendarRevisionSql, eventRevisionSql, readOrderView } from '@/server/rules/orders/order-view'
+import { SESSION_NAME_SQL, sessionNameSql } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
@@ -989,7 +990,7 @@ const EVENT_CALENDAR_FIELDS = `eb.id AS calendar_id, ${londonIso('e.ends_at')} A
 
 /** The session booking a `booking_cancelled` row is about, as it is now. */
 const CANCELLED_BOOKING_SQL = `
-SELECT (b.status = 'cancelled') AS cancelled, c.first_name, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+SELECT (b.status = 'cancelled') AS cancelled, c.first_name, ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, b.party_size, ${SESSION_CALENDAR_FIELDS}
   FROM bookings b
   JOIN customers c ON c.id = b.customer_id
@@ -1009,7 +1010,7 @@ SELECT (eb.status = 'cancelled') AS cancelled, c.first_name, e.name AS title, ${
 /** A guest's place a `guest_booking_cancelled` row is about (a session guest's), with who booked it. */
 const CANCELLED_GUEST_SQL = `
 SELECT bg.guest_name AS name, (b.status = 'cancelled') AS cancelled, false AS taken_off, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
-       st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
+       ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
        ${SESSION_CALENDAR_FIELDS}
   FROM booking_guests bg
   JOIN bookings b ON b.id = bg.booking_id
@@ -1042,7 +1043,7 @@ SELECT ea.name, (ea.cancelled_at IS NOT NULL) AS cancelled, (eb.status <> 'cance
 const REMOVED_GUEST_SQL = `
 SELECT NOT EXISTS (SELECT 1 FROM booking_guests bg WHERE bg.id = $2::uuid) AS cancelled, true AS taken_off,
        btrim(c.first_name || ' ' || c.last_name) AS booked_by,
-       st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
+       ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
        ${SESSION_CALENDAR_FIELDS}
   FROM bookings b
   JOIN customers c ON c.id = b.customer_id
@@ -1173,7 +1174,7 @@ async function guestBookingCancelled(db: Queryable, row: OutboxRow, config: Emai
  * session the guest was taken off (`$2`, the row's `details.removed.session`), wherever the booking has moved to since.
  */
 const GUEST_REMOVED_BOOKING_SQL = `
-SELECT (b.status = 'cancelled') AS cancelled, c.first_name, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+SELECT (b.status = 'cancelled') AS cancelled, c.first_name, ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes
   FROM bookings b
   JOIN customers c ON c.id = b.customer_id
@@ -1362,8 +1363,8 @@ async function emailChangedNotice(db: Queryable, row: OutboxRow, config: EmailCo
  * undone) or refunded (a cheaper move's card refund not yet recorded): the booking is on that move's session, and that
  * move has written no email of its own yet.
  */
-const CHANGED_SESSION_FIELDS = `b.status, b.session_id, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
-       (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, was_st.name AS was_title, ${londonIso('was.start_time')} AS was_at,
+const CHANGED_SESSION_FIELDS = `b.status, b.session_id, ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at,
+       (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, ${sessionNameSql('was', 'was_st')} AS was_title, ${londonIso('was.start_time')} AS was_at,
        (EXTRACT(EPOCH FROM was.end_time - was.start_time) / 60)::int AS was_minutes,
        b.id AS booking_id, ${londonIso('s.end_time')} AS ends_at, ${calendarRevisionSql('b.id')} AS revision,
        (s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,
@@ -1687,7 +1688,7 @@ async function eventMoved(db: Queryable, row: OutboxRow, config: EmailConfig, at
 const ATTENDEE_UNSIGNED_SQL = `(${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL})`
 
 /** What every reminder reads beside its own: the booking's state now, its start (as the key has it), and its calendar file. */
-const REMINDER_SESSION_FIELDS = `(b.status = 'confirmed') AS confirmed, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+const REMINDER_SESSION_FIELDS = `(b.status = 'confirmed') AS confirmed, ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, ${START_KEY_SQL('s.start_time')} AS start_key,
        c.booking_reminders, (c.closed_at IS NOT NULL) AS closed, btrim(c.first_name || ' ' || c.last_name) AS booked_by, ${SESSION_CALENDAR_FIELDS}`
 const REMINDER_SESSION_JOINS = `JOIN customers c ON c.id = b.customer_id
@@ -1871,7 +1872,7 @@ async function bookingConfirmed(db: Queryable, row: OutboxRow, config: EmailConf
  * (null) every one. One paid for, confirmed again, cancelled or past its pay-by time since isn't there.
  */
 const BOOKINGS_TO_PAY_SQL = `
-SELECT b.id, st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
+SELECT b.id, ${SESSION_NAME_SQL} AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
        to_char(b.payment_due_by AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS pay_by
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id

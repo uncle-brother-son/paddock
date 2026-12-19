@@ -43,6 +43,7 @@ import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { SOLD_BILLING_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { eventRevisionSql } from '@/server/rules/email/sql'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_NOW_SQL, LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { vatIncluded } from './vat'
@@ -284,7 +285,7 @@ export { eventRevisionSql }
  * none, and say their own whole prices.
  */
 const BOOKINGS_SQL = `
-SELECT b.id, st.name, st.sanity_service_type_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
+SELECT b.id, ${SESSION_NAME_SQL} AS name, st.sanity_service_type_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
        ${calendarRevisionSql('b.id')} AS revision,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, sb.name AS band, b.party_size, b.status,
        (b.status <> 'cancelled' AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,

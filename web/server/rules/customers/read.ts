@@ -15,6 +15,7 @@ import type {
 import type { Queryable } from '@/server/db'
 import { CUSTOMER_MEMBERSHIP_COLUMNS, customerMemberships, type MembershipReadOptions } from '@/server/rules/memberships/list'
 import { likeContaining } from '@/server/rules/admin/like'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 
 // W40: the profile's membership rows are read by memberships/list.ts, with the Subscriptions list. The column list is
 // still named here for the tests that hold it to the saved schema.
@@ -124,7 +125,7 @@ ORDER BY csp.created_at DESC, csp.id`
 
 const BOOKINGS_SQL = `
 SELECT b.id, b.status, b.party_size, b.price_paid::text AS price_paid, b.checked_in_at, b.created_at, b.payment_due_by,
-       s.start_time, s.end_time, st.name AS service_type_name
+       s.start_time, s.end_time, ${SESSION_NAME_SQL} AS service_type_name
 FROM bookings b
 JOIN sessions s ON s.id = b.session_id
 JOIN service_types st ON st.id = s.service_type_id

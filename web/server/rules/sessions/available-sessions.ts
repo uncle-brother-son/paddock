@@ -2,6 +2,7 @@
 import 'server-only'
 import type { AvailableSessionRow, AvailableSessionsInput } from '@/contracts'
 import type { Queryable } from '@/server/db'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 
 /**
@@ -12,7 +13,7 @@ import { withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 export const AVAILABLE_SESSIONS_SQL = `SELECT
        s.id,
        s.service_type_id,
-       st.name AS service_type_name,
+       ${SESSION_NAME_SQL} AS service_type_name,
        st.booking_type,
        s.start_time,
        s.end_time,

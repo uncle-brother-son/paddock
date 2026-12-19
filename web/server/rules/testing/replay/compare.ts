@@ -460,6 +460,9 @@ export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, stri
   addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
   // 056 (brief W96): what a period was given before a change of plan, and what the change added: none on any without one.
   membership_credit_periods: { plan_allocated: null, plan_adjustment: null, addon_allocated: null, addon_adjustment: null },
+  // 058 (brief W123): the label a slot and its sessions are called by: none on any made here.
+  service_type_schedule_slots: { label: null },
+  sessions: { label: null },
 }
 const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
 /** True when `key` is one of LATER_COLUMNS on the row at `path`, and the new side holds the value it starts at. */

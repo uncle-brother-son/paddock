@@ -323,6 +323,7 @@ CREATE TABLE public.sessions (
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
   band_id uuid,
   band_overridden boolean DEFAULT false NOT NULL,
+  label text,
   CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['open'::text, 'blocked'::text]))),
   CONSTRAINT sessions_type_check CHECK ((type = ANY (ARRAY['public'::text, 'private'::text]))),
   CONSTRAINT sessions_pkey PRIMARY KEY (id),

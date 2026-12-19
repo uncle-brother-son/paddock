@@ -36,6 +36,7 @@ import { notSeenEndedSql } from '@/server/rules/memberships/still-live'
 import { ORDER_OWED_TOTAL_SQL } from '@/server/rules/orders/money-owed'
 import { SUBSCRIPTIONS_LEFT_SQL } from '@/server/rules/orders/stuck-list'
 import { BOOKING_CLAIMS, EVENT_BOOKING_CLAIMS, ORDER_CLAIMS, type ClaimSubject } from '@/server/rules/refunds/pipeline'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_NOW_SQL, LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { listCustomerPasses } from './account-money'
@@ -49,7 +50,7 @@ import { BOOKING_NOT_UNPAID_SQL, EVENT_BOOKING_NOT_UNPAID_SQL, MEMBERSHIP_NOT_UN
  * waiting to be paid for, soonest first. None an unpaid order holds (WQ103): that order is a payment still being taken.
  */
 const BOOKINGS_SQL = `
-SELECT b.id::text AS id, st.name, ${londonIso('s.start_time')} AS starts_at, (b.status = 'payment_needed') AS to_pay
+SELECT b.id::text AS id, ${SESSION_NAME_SQL} AS name, ${londonIso('s.start_time')} AS starts_at, (b.status = 'payment_needed') AS to_pay
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id
   JOIN service_types st ON st.id = s.service_type_id

@@ -40,6 +40,7 @@ import { adminRefusal, type AdminActor } from '@/server/rules/admin/refusal'
 import { BOOKING_ROW_SQL, BOOKING_ROW_TIMES, type BookingReader, type StaffFlagPress } from '@/server/rules/bookings/admin'
 import { LONDON_WALL_CLOCK_NOW_SQL, onOrAfterLondonDaySql, onOrBeforeLondonDaySql } from '@/server/rules/time/london-day-sql'
 import { likeContaining } from '@/server/rules/admin/like'
+import { SESSION_NAME_SQL } from '@/server/rules/sessions/session-name'
 import { ORDER_ADMIN_NEW_WORDS, ORDER_PAYMENT_METHOD_LABELS } from './admin-failure-messages'
 import { ORDER_OWED_TOTAL_SQL } from './money-owed'
 
@@ -312,7 +313,7 @@ SELECT oli.id, oli.order_id, oli.item_type, oli.quantity, oli.unit_price::text A
        oli.booking_id, oli.product_variant_id, oli.membership_plan_id, oli.session_pass_type_id, oli.gift_card_id, oli.addon_id,
        oli.refunded_at, oli.refund_method, oli.restocked, oli.fulfillment_status, oli.system_unit_price::text AS system_unit_price,
        oli.price_override_reason, oli.discount_amount::text AS discount_amount, oli.created_at,
-       st.name AS service_type_name, p.name AS product_name, pv.size AS product_variant_size,
+       ${SESSION_NAME_SQL} AS service_type_name, p.name AS product_name, pv.size AS product_variant_size,
        CASE WHEN EXISTS (SELECT 1 FROM membership_plan_changes mpc WHERE mpc.order_id = oli.order_id) THEN 'Change of plan: ' || mp.name ELSE mp.name END AS membership_plan_name,
        spt.name AS session_pass_type_name, gc.code AS gift_card_code, gc.fulfillment_method AS gift_card_fulfillment_method,
        gc.picked_up AS gift_card_picked_up, gc.shipped_at AS gift_card_shipped_at, a.name AS addon_name,

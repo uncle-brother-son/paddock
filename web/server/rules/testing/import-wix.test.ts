@@ -105,6 +105,23 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
     ])
   })
 
+  it('W123: a "Women\'s Only" or "Silent session" booking joins the labelled session at its time: no one-off, no overlap', async () => {
+    const tuesday = (startUTC: string) => startUTC.startsWith('2027-01-12T11:30')
+    const there = files.bookings.filter((one: { startUTC: string }) => tuesday(one.startUTC)).length
+    expect(there).toBeGreaterThan(0)
+    for (const [title, label] of [["Women's Only Session - 60 Minute", 'Women Only'], ['Silent Session - 60 Minute', 'Silent']] as const) {
+      const titled = { ...files, bookings: files.bookings.map((one: { startUTC: string }) => (tuesday(one.startUTC) ? { ...one, title } : one)) }
+      const planned = async () => makePlan(titled, await readFacts(t.db, titled), randomUUID)
+      const plain = await planned()
+      const [session] = await rows<{ id: string }>("UPDATE sessions SET label = $1 WHERE start_time = '2027-01-12 11:30+00' RETURNING id", [label])
+      const plan = await planned()
+      const on = plan.bookings.filter((one: { session_id: string }) => one.session_id === session?.id)
+      expect([on.length, on.filter((one: { wix_overlap: boolean }) => one.wix_overlap).length]).toEqual([there, 0])
+      expect(plan.sessions.filter((one: { start_time: string }) => one.start_time.startsWith('2027-01-12'))).toEqual([])
+      expect([plan.bookings.length, plan.sessions.length]).toEqual([plain.bookings.length, plain.sessions.length])
+    }
+  })
+
   it('owes no email and tells Klaviyo nothing, and both know so', async () => {
     await run()
     expect(await rows('SELECT 1 FROM klaviyo_outbox')).toEqual([])
