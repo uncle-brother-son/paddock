@@ -281,7 +281,11 @@ export const IN_USE = {
      OR EXISTS (SELECT 1 FROM membership_payment_date_changes x WHERE x.membership_id = m.id)
      OR EXISTS (SELECT 1 FROM audit_log x WHERE x.entity_type = 'membership' AND x.entity_id = m.id::text AND x.action IN ('membership.first_payment', 'membership.plan_change')))`,
   pass: 'EXISTS (SELECT 1 FROM bookings x WHERE x.redeemed_session_pass_id = p.id)',
-  gift_card: "(EXISTS (SELECT 1 FROM gift_card_redemptions x WHERE x.gift_card_id = g.id) OR EXISTS (SELECT 1 FROM store_credit_transactions x WHERE x.gift_card_id = g.id) OR g.remaining_balance <> (r.details->>'balance')::numeric)",
+  // W127: or staff have done something with it: a paper voucher they switched on has been sold.
+  gift_card: `
+    (EXISTS (SELECT 1 FROM gift_card_redemptions x WHERE x.gift_card_id = g.id) OR EXISTS (SELECT 1 FROM store_credit_transactions x WHERE x.gift_card_id = g.id)
+     OR g.remaining_balance <> (r.details->>'balance')::numeric
+     OR EXISTS (SELECT 1 FROM audit_log x WHERE x.entity_type = 'gift_card' AND x.entity_id = g.id::text AND x.actor_type <> 'system'))`,
   session: 'EXISTS (SELECT 1 FROM bookings x WHERE x.session_id = s.id)',
   customer: `
     (($2::text = 'wix' AND c.auth_user_id IS NOT NULL) OR c.store_credit_balance <> 0
