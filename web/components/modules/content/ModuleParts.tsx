@@ -21,6 +21,8 @@ export function ParagraphWords({ paragraph }: { paragraph: Paragraph }) {
   )
 }
 
+const TEXT_SIZE = { h1: 'text-h1', h2: 'text-h2', 'copy-14': 'text-copy-14' } as const
+
 /**
  * A module's large text, in Figma's H2 (or H1: TextMediaSticky's big size). Figma sets its paragraphs as one text
  * with 8px between them (the style's paragraph spacing), so the style is on the element round them: it is trimmed
@@ -35,12 +37,12 @@ export function ParagraphWords({ paragraph }: { paragraph: Paragraph }) {
  * text's, so the first line's words start after it and the lines below run the text's whole width. It is the real
  * heading, read before the text; no space is typed into the words for it.
  *
- * `apart` (W98): 16px between its paragraphs in place of 8, as Figma sets a TextBlock that has a list.
+ * `size="copy-14"` (W119): TextList's text, which Figma sets in Copy 14, its paragraphs apart as Facilities' are.
  */
-export function LeadText({ paragraphs, size = 'h2', runIn, apart = false, className }: { paragraphs: Paragraph[]; size?: 'h2' | 'h1'; runIn?: ReactNode; apart?: boolean; className?: string }) {
+export function LeadText({ paragraphs, size = 'h2', runIn, className }: { paragraphs: Paragraph[]; size?: keyof typeof TEXT_SIZE; runIn?: ReactNode; className?: string }) {
   if (paragraphs.length === 0) return null
   return (
-    <div data-module-text="" className={`${size === 'h1' ? 'text-h1' : 'text-h2'} text-text-primary ${apart ? '[&>p+p]:mt-16' : '[&>p+p]:mt-8'} ${className ?? ''}`}>
+    <div data-module-text="" className={`${TEXT_SIZE[size]} text-text-primary [&>p+p]:mt-8 ${className ?? ''}`}>
       {runIn}
       {paragraphs.map((paragraph) => (
         <p key={paragraph.key}>

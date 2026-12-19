@@ -168,7 +168,14 @@ const splitSideAt = (field: string): string =>
 
 /** The kinds of module the site draws. */
 const MODULE_TYPES =
-  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery", "contactForm", "membershipFeature", "upSellRow", "address"]'
+  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery", "contactForm", "membershipFeature", "upSellRow", "address", "textList"]'
+
+/**
+ * W119 (WQ408): a TextBlock an editor gave a list, before the list moved to a module of its own. The site reads it as that
+ * module, so The Experience keeps its list until its block is replaced in Sanity. Once it has been, no document holds one:
+ * take this out, and read `_type` and the two modules' own types below.
+ */
+const LISTED_TEXT_BLOCK = '_type == "textBlock" && defined(list[0])'
 
 /**
  * W73b: a page's modules, top to bottom, each with the fields of its own kind. A kind the site doesn't know is left
@@ -191,8 +198,8 @@ const MODULE_TYPES =
  * both hold, and PageHeader's large image with its small one (`largeMedia`, `smallMedia`: each null without one). A
  * GalleryScroll item is there only with its file, and its note is read with it, so the two can't come apart.
  *
- * W98 (WQ291-WQ294): Facilities (its rows, each with its own media), AddOnFeature and BackgroundScroll, and TextBlock's
- * list. AddOnFeature's items are Add-on documents: each one's name and its first image, the picture the rest of the site
+ * W98 (WQ291-WQ294): Facilities (its rows, each with its own media), AddOnFeature and BackgroundScroll.
+ * AddOnFeature's items are Add-on documents: each one's name and its first image, the picture the rest of the site
  * shows for it (ADDONS_QUERY); one that isn't published is left out.
  *
  * W100 (WQ302): FeatureGallery's cards: one is there only with its file; its link is null with none chosen.
@@ -201,9 +208,11 @@ const MODULE_TYPES =
  * documents), UpSellRow as a page module (its heading, its "Shop all" button, and the ids of the products an editor
  * picked, in order: one that isn't published is left out, and with none the site lists the newest) and Address (its
  * heading; its words are Site settings').
+ *
+ * W119 (WQ408): TextList: its text, button and lines, and where the text stands (left for none chosen).
  */
 const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
-  "type": _type,
+  "type": select(${LISTED_TEXT_BLOCK} => "textList", _type),
   "key": _key,
   "theme": select(theme in ["light", "dark", "fjord", "mud"] => theme, null),
   "sectionId": sectionId,
@@ -231,13 +240,18 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     "size": select(size == "big" => "big", "small"),
     "flip": coalesce(flip, false)
   },
-  _type == "textBlock" => {
+  _type == "textBlock" && !(${LISTED_TEXT_BLOCK}) => {
     heading,
     "text": ${richTextAt('text')},
     "button": ${moduleButtonAt('button')},
     "align": select(alignment in ["center", "right"] => alignment, "left"),
-    "buttonStyle": select(buttonStyle == "primary" => "primary", "secondary"),
-    "list": coalesce(list[defined(@)], [])
+    "buttonStyle": select(buttonStyle == "primary" => "primary", "secondary")
+  },
+  _type == "textList" || (${LISTED_TEXT_BLOCK}) => {
+    "text": ${richTextAt('text')},
+    "button": ${moduleButtonAt('button')},
+    "list": coalesce(list[defined(@)], []),
+    "orientation": select(orientation in ["right", "center"] => orientation, "left")
   },
   _type == "heroMedia" => {
     "media": select(defined(media) => media{"item": ${MEDIA}}.item, null),

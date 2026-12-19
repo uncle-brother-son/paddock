@@ -26,6 +26,7 @@ import { SAMPLE_PICTURE } from './content/sample-media'
 import { SectionSpacer } from './content/SectionSpacer'
 import { box, DESKTOP, MOBILE, near } from './content/story-parts'
 import { TextBlock } from './content/TextBlock'
+import { TextList } from './content/TextList'
 import { TextMediaSmoothie } from './content/TextMediaSmoothie'
 import { TextMediaSticky } from './content/TextMediaSticky'
 
@@ -234,10 +235,10 @@ const theExperience = (
     <Facilities rows={FACILITY_ROWS} {...PLAIN} />
     <AddOnFeature heading="Our Smoothies" items={SMOOTHIES} {...PLAIN} reducedMotion={false} />
     <BackgroundScroll background={{ picture: SAMPLE_PICTURE, video: null }} {...COUNTRYSIDE} theme="dark" sectionId={null} reducedMotion={false} />
-    <TextBlock heading={null} {...MORE_THAN_A_SAUNA} align="left" theme="dark" sectionId={null} />
+    <TextList {...MORE_THAN_A_SAUNA} orientation="left" theme="dark" sectionId={null} />
   </>
 )
-const EXPERIENCE_KINDS = ['page-header', 'hero', 'facilities', 'add-on-feature', 'background-scroll', 'text-block']
+const EXPERIENCE_KINDS = ['page-header', 'hero', 'facilities', 'add-on-feature', 'background-scroll', 'text-list']
 
 /**
  * W107 (WQ328): everything that sticks on a content page, under a header that stays or (`stays` off) one that slides away.

@@ -49,6 +49,7 @@ import { sectionSpacer } from './objects/sectionSpacer'
 import { seo } from './objects/seo'
 import { sessionPasses } from './objects/sessionPasses'
 import { textBlock } from './objects/textBlock'
+import { textList } from './objects/textList'
 import { textMediaSmoothie } from './objects/textMediaSmoothie'
 import { textMediaSticky } from './objects/textMediaSticky'
 import { upcomingEvents } from './objects/upcomingEvents'
@@ -137,4 +138,6 @@ export const schemaTypes = [
   membershipFeature,
   upSellRow,
   addressModule,
+  // W119
+  textList,
 ]

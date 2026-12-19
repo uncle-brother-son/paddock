@@ -12,6 +12,7 @@ export const PAGE_MODULES = [
   defineArrayMember({ type: 'featureGallery' }),
   defineArrayMember({ type: 'membershipFeature' }),
   defineArrayMember({ type: 'textBlock' }),
+  defineArrayMember({ type: 'textList' }),
   defineArrayMember({ type: 'textMediaSticky' }),
   defineArrayMember({ type: 'textMediaSmoothie' }),
   defineArrayMember({ type: 'facilities' }),

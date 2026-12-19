@@ -211,7 +211,7 @@ const textMediaStickyModuleSchema = z.object({
 })
 export type TextMediaStickyModule = z.infer<typeof textMediaStickyModuleSchema>
 
-/** TextBlock (W80): a heading, text and an optional button (W95: light or dark), at the left, the centre or the right. W98 (WQ294): `list`, the lines of its list, none without one. */
+/** TextBlock (W80): a heading, text and an optional button (W95: light or dark), at the left, the centre or the right. */
 const textBlockModuleSchema = z.object({
   type: z.literal('textBlock'),
   key: z.string(),
@@ -221,9 +221,20 @@ const textBlockModuleSchema = z.object({
   button: moduleButtonSchema.nullable(),
   align: z.enum(['left', 'center', 'right']),
   buttonStyle: z.enum(['primary', 'secondary']),
-  list: z.array(z.string()),
 })
 export type TextBlockModule = z.infer<typeof textBlockModuleSchema>
+
+/** TextList (W119): text with an optional button, and a list of lines; `orientation` is where the text stands. */
+const textListModuleSchema = z.object({
+  type: z.literal('textList'),
+  key: z.string(),
+  ...sectionSettings,
+  text: richTextSchema,
+  button: moduleButtonSchema.nullable(),
+  list: z.array(z.string()),
+  orientation: z.enum(['left', 'right', 'center']),
+})
+export type TextListModule = z.infer<typeof textListModuleSchema>
 
 /** SectionSpacer (W80): empty space; it has only what every module has. */
 const sectionSpacerModuleSchema = z.object({ type: z.literal('sectionSpacer'), key: z.string(), ...sectionSettings })
@@ -407,6 +418,7 @@ export const moduleSchema = z.discriminatedUnion('type', [
   membershipFeatureModuleSchema,
   upSellRowModuleSchema,
   addressModuleSchema,
+  textListModuleSchema,
 ])
 export type PageModule = z.infer<typeof moduleSchema>
 

@@ -98,7 +98,8 @@ describe("Sanity's answer for a page", () => {
       ['af2', 'addOnFeature'],
       ['bs1', 'backgroundScroll'],
       ['bs2', 'backgroundScroll'],
-      ['tb2', 'textBlock'],
+      // W119: a TextBlock that still has its list is read as a TextList (./text-list.test.ts).
+      ['tb2', 'textList'],
       // W100: ./feature-gallery.test.ts reads these.
       ['fg1', 'featureGallery'],
       ['fg2', 'featureGallery'],
@@ -121,6 +122,11 @@ describe("Sanity's answer for a page", () => {
       ['as7', 'articleImageSplit'],
       ['as8', 'articleImageSplit'],
       ['as9', 'articleImageSplit'],
+      // W119: ./text-list.test.ts reads these.
+      ['tl1', 'textList'],
+      ['tl2', 'textList'],
+      ['tl3', 'textList'],
+      ['tl4', 'textList'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })

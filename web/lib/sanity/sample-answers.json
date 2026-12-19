@@ -1031,8 +1031,7 @@
           }
         },
         "align": "center",
-        "buttonStyle": "secondary",
-        "list": []
+        "buttonStyle": "secondary"
       },
       {
         "type": "textBlock",
@@ -1051,8 +1050,7 @@
           }
         },
         "align": "right",
-        "buttonStyle": "secondary",
-        "list": []
+        "buttonStyle": "secondary"
       },
       {
         "type": "textBlock",
@@ -1080,8 +1078,7 @@
         ],
         "button": null,
         "align": "left",
-        "buttonStyle": "secondary",
-        "list": []
+        "buttonStyle": "secondary"
       },
       {
         "type": "sectionSpacer",
@@ -1283,8 +1280,7 @@
           }
         },
         "align": "left",
-        "buttonStyle": "primary",
-        "list": []
+        "buttonStyle": "primary"
       },
       {
         "type": "galleryScroll",
@@ -2059,11 +2055,10 @@
         ]
       },
       {
-        "type": "textBlock",
+        "type": "textList",
         "key": "tb2",
         "theme": null,
         "sectionId": null,
-        "heading": null,
         "text": [
           {
             "_type": "block",
@@ -2083,13 +2078,12 @@
           }
         ],
         "button": null,
-        "align": "right",
-        "buttonStyle": "secondary",
         "list": [
           "Changing facilities",
           " ",
           "Showers and toilets "
-        ]
+        ],
+        "orientation": "left"
       },
       {
         "type": "featureGallery",
@@ -2272,8 +2266,7 @@
           }
         },
         "align": "left",
-        "buttonStyle": "secondary",
-        "list": []
+        "buttonStyle": "secondary"
       },
       {
         "type": "textBlock",
@@ -2318,8 +2311,7 @@
           }
         },
         "align": "left",
-        "buttonStyle": "secondary",
-        "list": []
+        "buttonStyle": "secondary"
       },
       {
         "type": "contactForm",
@@ -2668,6 +2660,111 @@
           "button": null
         },
         "padding": false
+      },
+      {
+        "type": "textList",
+        "key": "tl1",
+        "theme": "mud",
+        "sectionId": "what-is-here",
+        "text": [
+          {
+            "_type": "block",
+            "_key": "tl1a",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "tl1as",
+                "text": "Surrounded by open fields.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          },
+          {
+            "_type": "block",
+            "_key": "tl1b",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "tl1bs",
+                "text": "Every visit feels a little different.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "button": {
+          "text": "Book Your Experience",
+          "link": {
+            "destination": "book",
+            "document": null,
+            "url": null,
+            "sectionId": null
+          }
+        },
+        "list": [
+          "Changing facilities",
+          "On-site parking"
+        ],
+        "orientation": "right"
+      },
+      {
+        "type": "textList",
+        "key": "tl2",
+        "theme": null,
+        "sectionId": null,
+        "text": [],
+        "button": null,
+        "list": [
+          "Changing facilities",
+          " ",
+          "On-site parking "
+        ],
+        "orientation": "center"
+      },
+      {
+        "type": "textList",
+        "key": "tl3",
+        "theme": null,
+        "sectionId": null,
+        "text": [
+          {
+            "_type": "block",
+            "_key": "tl3a",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "tl3as",
+                "text": "Only text",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "button": null,
+        "list": [],
+        "orientation": "left"
+      },
+      {
+        "type": "textList",
+        "key": "tl4",
+        "theme": null,
+        "sectionId": null,
+        "text": [],
+        "button": null,
+        "list": [],
+        "orientation": "left"
       }
     ],
     "seo": {

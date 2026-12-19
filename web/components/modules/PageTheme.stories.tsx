@@ -17,6 +17,7 @@ import { SAMPLE_PICTURE } from './content/sample-media'
 import { SectionSpacer } from './content/SectionSpacer'
 import { fontsIn, MOBILE, SAMPLE_BUTTON, SAMPLE_TEXT } from './content/story-parts'
 import { TextBlock } from './content/TextBlock'
+import { TextList } from './content/TextList'
 import { PageTheme } from './PageTheme'
 
 // W80 (WQ87, Wayne, 27 Nov) and W99 (WQ299, Wayne, 15 Dec): as the top edge of a section in another theme goes from 75%
@@ -27,7 +28,7 @@ import { PageTheme } from './PageTheme'
 type StoryArgs = {
   /** The theme of the run of modules in the middle of the page. */
   run: Exclude<SectionTheme, 'light'>
-  /** `run`: three modules in the theme. `short`: one 120px spacer in it, then modules in Dark. `experience`: The Experience's end, Facilities in Light, then Background Scroll and a Text Block in Dark. */
+  /** `run`: three modules in the theme. `short`: one 120px spacer in it, then modules in Dark. `experience`: The Experience's end, Facilities in Light, then Background Scroll and a Text and List in Dark. */
   middle: 'run' | 'short' | 'experience'
   /** A HeroMedia after the run, which is Dark by itself and takes no part. */
   hero: boolean
@@ -67,7 +68,7 @@ function SamplePage({ run, middle, hero, reducedMotion }: StoryArgs) {
             <>
               <Facilities rows={FACILITY_ROWS} theme={null} sectionId={null} />
               <BackgroundScroll background={{ picture: SAMPLE_PICTURE, video: null }} {...COUNTRYSIDE} theme="dark" sectionId={null} reducedMotion={false} />
-              <TextBlock heading={null} {...MORE_THAN_A_SAUNA} align="left" theme="dark" sectionId={null} />
+              <TextList {...MORE_THAN_A_SAUNA} orientation="left" theme="dark" sectionId={null} />
             </>
           ) : null}
           {hero ? <HeroMedia picture={SAMPLE_PICTURE} video={null} button={null} reducedMotion /> : null}

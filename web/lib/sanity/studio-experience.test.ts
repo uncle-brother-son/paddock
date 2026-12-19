@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { WEBHOOK_FIELDS } from '../../scripts/check-fast-level.mjs'
 
-// Brief W98 in the Studio: The Experience page's modules (WQ291-WQ293) and TextBlock's list (WQ294).
+// Brief W98 in the Studio: The Experience page's modules (WQ291-WQ293).
 
 const STUDIO = path.resolve(__dirname, '../../../studio')
 const studioFile = (file: string) => readFileSync(path.join(STUDIO, file), 'utf8')
@@ -66,10 +66,6 @@ describe("The Experience page's modules in the Studio", () => {
     // W108 (WQ336): where the line is, and what the pictures do.
     expect(source).toContain("'A few words in small capitals, kept in the middle of the screen over the pictures'")
     expect(source).toContain("'They float up between the background and the Line, at either side in turn. Shown 4 by 5'")
-  })
-
-  it('TextBlock has an optional list of lines', () => {
-    expect(studioFile('schemaTypes/objects/textBlock.ts')).toMatch(/name: 'list',\s+title: 'List',\s+type: 'array',\s+description: '[^']+',\s+of: \[defineArrayMember\(\{ type: 'string' \}\)\],\s+\}\),/)
   })
 
   it('every hint is one short line', () => {

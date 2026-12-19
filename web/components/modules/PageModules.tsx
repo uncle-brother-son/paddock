@@ -26,6 +26,7 @@ import {
   pageHeaderContent,
   sectionSettings,
   textBlockContent,
+  textListContent,
   textMediaSmoothieContent,
   textMediaStickyContent,
   upSellRowContent,
@@ -39,6 +40,7 @@ import {
   type MembershipFeatureSettings,
   type PageHeaderContent,
   type TextBlockContent,
+  type TextListContent,
   type TextMediaSmoothieContent,
   type TextMediaStickyContent,
   type UpSellRowSettings,
@@ -64,6 +66,7 @@ import { HeroMedia } from './content/HeroMedia'
 import { PageHeader } from './content/PageHeader'
 import { SectionSpacer } from './content/SectionSpacer'
 import { TextBlock } from './content/TextBlock'
+import { TextList } from './content/TextList'
 import { TextMediaSmoothie } from './content/TextMediaSmoothie'
 import { TextMediaSticky } from './content/TextMediaSticky'
 import { AddressModule } from './AddressModule'
@@ -84,6 +87,7 @@ type Shown = { key: string } & (
   | { kind: 'accordions'; content: AccordionListContent }
   | { kind: 'sticky'; content: TextMediaStickyContent }
   | { kind: 'text'; content: TextBlockContent }
+  | { kind: 'textList'; content: TextListContent }
   | { kind: 'spacer'; section: SectionSettings }
   | { kind: 'memberships'; heading: string | null; note: RichText; section: SectionSettings }
   | { kind: 'passes'; heading: string | null; section: SectionSettings }
@@ -133,6 +137,10 @@ function shownOf(module: PageModule, post: PostArticle | null): Shown[] {
     case 'textBlock': {
       const content = textBlockContent(module)
       return content ? [{ key, kind: 'text', content }] : []
+    }
+    case 'textList': {
+      const content = textListContent(module)
+      return content ? [{ key, kind: 'textList', content }] : []
     }
     case 'sectionSpacer':
       return [{ key, kind: 'spacer', section: sectionSettings(module) }]
@@ -206,7 +214,7 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * component here: HeroMedia, the Upcoming Events list (W75), W80's content modules (PageHeader, GalleryCarousel,
  * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, W95's
  * GalleryScroll, TextMediaSmoothie and article modules, W98's Facilities, AddOnFeature and BackgroundScroll, W100's
- * FeatureGallery, W102's ContactForm, and W116's MembershipFeature, UpSellRow and Address. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
+ * FeatureGallery, W102's ContactForm, W116's MembershipFeature, UpSellRow and Address, and W119's TextList. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
  * with no upcoming event, a text module with no words, a Memberships or SessionPasses module with no card on sale.
  *
  * Every module's section has its Section ID as its id, when an editor gave it one (WQ83). The page's first events
@@ -264,6 +272,8 @@ export function PageModules({ modules, heading, colour = 'light', post = null, f
         return <TextMediaSticky key={one.key} {...one.content} />
       case 'text':
         return <TextBlock key={one.key} {...one.content} />
+      case 'textList':
+        return <TextList key={one.key} {...one.content} />
       case 'spacer':
         return <SectionSpacer key={one.key} {...one.section} />
       case 'memberships':

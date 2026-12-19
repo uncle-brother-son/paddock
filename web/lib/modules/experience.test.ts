@@ -6,9 +6,9 @@ import { readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import answers from '@/lib/sanity/sample-answers.json'
 import { contentPageSchema, type PageModule } from '@/lib/sanity/schemas'
 
-import { addOnFeatureContent, backgroundScrollContent, facilitiesContent, textBlockContent } from './content'
+import { addOnFeatureContent, backgroundScrollContent, facilitiesContent } from './content'
 
-// Brief W98, The Experience page (WQ291-WQ294): Facilities, AddOnFeature, BackgroundScroll and TextBlock's list. The page
+// Brief W98, The Experience page (WQ291-WQ293): Facilities, AddOnFeature and BackgroundScroll. The page
 // sample is Sanity's own answer, made by its query engine (briefs/W98-logs/tools/gen-page-samples.mjs, in the staff app
 // repo).
 
@@ -105,19 +105,6 @@ describe('BackgroundScroll (WQ293)', () => {
     for (const layer of layers) expect(layer).toMatch(/^0 0 var\(--spacing-(12|24|40)\) var\(--color-black-65\)$/)
     // The shadow alone: the line's colour, type and size are as they were.
     expect(others).toEqual({})
-  })
-})
-
-describe("TextBlock's list (WQ294)", () => {
-  it('its lines in order, an empty one left out; without one the block is what it was', () => {
-    expect(textBlockContent(byKey('tb2', 'textBlock'))?.list).toEqual(['Changing facilities', 'Showers and toilets'])
-    for (const key of ['k1', 'k2', 'k3', 'tb1']) expect(Object.keys(textBlockContent(byKey(key, 'textBlock'))!), key).not.toContain('list')
-  })
-
-  it('a list alone is something to show', () => {
-    const listed = { ...byKey('tb2', 'textBlock'), text: [] }
-    expect(textBlockContent(listed)?.list).toHaveLength(2)
-    expect(textBlockContent({ ...listed, list: [' '] })).toBeNull()
   })
 })
 

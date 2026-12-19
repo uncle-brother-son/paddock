@@ -17,6 +17,7 @@ import type {
   Picture,
   RichText,
   TextBlockModule,
+  TextListModule,
   TextMediaSmoothieModule,
   TextMediaStickyModule,
   UpSellRowModule,
@@ -29,7 +30,7 @@ import { sectionIdOf, type SectionSettings } from './section'
 // from Sanity's answer. Nothing here reads Sanity. A module with nothing to show is null: it takes no room. W95:
 // TextMediaSmoothie and GalleryScroll too; the article modules are in ./article.ts. W98: Facilities, AddOnFeature and
 // BackgroundScroll. W100: FeatureGallery. W116: what an editor sets on MembershipFeature and on UpSellRow as a page module
-// (their cards are read where they are drawn: components/modules/).
+// (their cards are read where they are drawn: components/modules/). W119: TextList.
 
 /** What a module's section is given (WQ81, WQ83): its theme, and its id when it is one. */
 export const sectionSettings = (module: Pick<PageModule, 'theme' | 'sectionId'>): SectionSettings => ({ theme: module.theme, sectionId: sectionIdOf(module.sectionId) })
@@ -220,17 +221,31 @@ export type TextBlockContent = SectionSettings & {
   align: TextBlockModule['align']
   /** W95: Figma's Button, Type=secondary (the light one, when it isn't said) or Type=primary (the dark one). */
   buttonStyle?: TextBlockModule['buttonStyle']
-  /** W98 (WQ294): the lines of its list; a block with none says nothing of it. */
-  list?: string[]
 }
 
 export function textBlockContent(module: TextBlockModule): TextBlockContent | null {
   const heading = module.heading?.trim() || null
   const text = paragraphsOf(module.text)
   const button = moduleButton(module.button)
+  if (!heading && text.length === 0 && !button) return null
+  return { ...sectionSettings(module), heading, text, button, align: module.align, buttonStyle: module.buttonStyle }
+}
+
+export type TextListContent = SectionSettings & {
+  text: Paragraph[]
+  button: ModuleButton | null
+  /** Its lines in order, an empty one left out. */
+  list: string[]
+  /** Where the text stands: the list is at the other side, or (center) above it. */
+  orientation: TextListModule['orientation']
+}
+
+export function textListContent(module: TextListModule): TextListContent | null {
+  const text = paragraphsOf(module.text)
+  const button = moduleButton(module.button)
   const list = module.list.map((line) => line.trim()).filter((line) => line !== '')
-  if (!heading && text.length === 0 && !button && list.length === 0) return null
-  return { ...sectionSettings(module), heading, text, button, align: module.align, buttonStyle: module.buttonStyle, ...(list.length > 0 ? { list } : {}) }
+  if (text.length === 0 && !button && list.length === 0) return null
+  return { ...sectionSettings(module), text, button, list, orientation: module.orientation }
 }
 
 export type TextMediaSmoothieContent = SectionSettings & {
