@@ -56,6 +56,8 @@ describe('the map tiles are the ones the script cuts, and the ones the page asks
 
   it('the pin is inside the area, with room round it at the zoom the map opens at', () => {
     const [west, south, east, north] = MAP_AREA
+    // Where the club's Google listing has it (WQ436).
+    expect(PADDOCK).toEqual({ lat: 53.7524552, lng: -2.0023936 })
     expect(PADDOCK.lng).toBeGreaterThan(west + 0.03)
     expect(PADDOCK.lng).toBeLessThan(east - 0.03)
     expect(PADDOCK.lat).toBeGreaterThan(south + 0.02)
@@ -122,8 +124,8 @@ describe('the map style', () => {
 })
 
 describe('what the map sends a visitor to', () => {
-  it('directions are a Google Maps link to the place, with the start left to the visitor', () => {
-    expect(directionsLink('The Paddock Wellness Club, Old Town, Hebden Bridge, HX7 8SW')).toBe('https://www.google.com/maps/dir/?api=1&destination=The%20Paddock%20Wellness%20Club%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW')
+  it("directions are a Google Maps link to the club's own listing, with the start left to the visitor", () => {
+    expect(directionsLink('The Paddock Wellness Club, Old Town, Hebden Bridge, HX7 8SW')).toBe('https://www.google.com/maps/dir/?api=1&destination=The%20Paddock%20Wellness%20Club%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW&destination_place_id=ChIJH9aN9bvre0gR3kba6QGx0ew')
   })
 
   it("the credit names the data's owner and goes to its licence", () => {

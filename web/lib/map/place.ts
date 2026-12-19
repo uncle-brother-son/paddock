@@ -3,11 +3,11 @@
 // is asked of a map company, and nothing is stored on the visitor's device. Plain numbers and addresses: nothing is
 // imported here, and nothing here loads the map library.
 
-/**
- * The pin: The Paddock. This is the middle of the club's postcode (HX7 8SW) as the Ordnance Survey gives it, which is
- * within a few doors of the club; to move the pin, change these two numbers.
- */
-export const PADDOCK = { lng: -2.003134, lat: 53.75165 } as const
+/** The pin: The Paddock, where the club's Google listing has it (WQ436): Google's listing, not the postcode centre. */
+export const PADDOCK = { lng: -2.0023936, lat: 53.7524552 } as const
+
+/** The club's own listing on Google Maps, by Google's id for it. */
+export const PADDOCK_LISTING = 'ChIJH9aN9bvre0gR3kba6QGx0ew'
 
 /** West, south, east, north: the area the tiles were cut for (the script's AREA; lib/map/map.test.ts holds the two together). */
 export const MAP_AREA = [-2.08, 53.71, -1.93, 53.79] as const
@@ -41,5 +41,8 @@ export const WORKER_PATH = '/map/maplibre-gl-worker.js'
 /** What the map's data asks to be said beside it, and where its licence is. */
 export const MAP_CREDIT = { words: '© OpenStreetMap', href: 'https://www.openstreetmap.org/copyright' } as const
 
-/** Directions to a place on Google Maps, which opens with the visitor's own start left for them to fill. */
-export const directionsLink = (destination: string): string => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`
+/**
+ * Directions to the club on Google Maps, which opens with the visitor's own start left for them to fill. Google goes to
+ * the club's listing, and to the destination's words only if it can't find that.
+ */
+export const directionsLink = (destination: string): string => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}&destination_place_id=${PADDOCK_LISTING}`

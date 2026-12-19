@@ -43,7 +43,7 @@ describe("the address and where it goes", () => {
   it("is on Figma's two lines (the footer's own), and goes to directions to the club by name, the name said once", () => {
     const details = addressDetails(LIVE)
     expect(details.address?.lines).toEqual(['The Paddock, Old Town,', 'Hebden Bridge, HX7 8SW'])
-    expect(decodeURIComponent(details.address!.href)).toBe('https://www.google.com/maps/dir/?api=1&destination=The Paddock Wellness Club, Old Town, Hebden Bridge, HX7 8SW')
+    expect(decodeURIComponent(details.address!.href)).toBe('https://www.google.com/maps/dir/?api=1&destination=The Paddock Wellness Club, Old Town, Hebden Bridge, HX7 8SW&destination_place_id=ChIJH9aN9bvre0gR3kba6QGx0ew')
     expect(details.directions).toBe(details.address!.href)
     expect(details.place).toBe('The Paddock Wellness Club')
   })
@@ -57,12 +57,12 @@ describe("the address and where it goes", () => {
     for (const settings of [{ ...LIVE, address: null }, { ...LIVE, address: { line1: ' ', line2: null, town: null, county: null, postcode: null } }]) {
       const details = addressDetails(settings)
       expect(details.address).toBeNull()
-      expect(decodeURIComponent(details.directions)).toBe('https://www.google.com/maps/dir/?api=1&destination=53.75165,-2.003134')
+      expect(decodeURIComponent(details.directions)).toBe('https://www.google.com/maps/dir/?api=1&destination=53.7524552,-2.0023936&destination_place_id=ChIJH9aN9bvre0gR3kba6QGx0ew')
       expect(details.hours).toHaveLength(7)
     }
   })
 
   it('with Site settings not there to read, the map stands alone', () => {
-    expect(addressDetails(null)).toEqual({ hours: [], address: null, place: 'The Paddock', directions: 'https://www.google.com/maps/dir/?api=1&destination=53.75165%2C-2.003134' })
+    expect(addressDetails(null)).toEqual({ hours: [], address: null, place: 'The Paddock', directions: 'https://www.google.com/maps/dir/?api=1&destination=53.7524552%2C-2.0023936&destination_place_id=ChIJH9aN9bvre0gR3kba6QGx0ew' })
   })
 })
