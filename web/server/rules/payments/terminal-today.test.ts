@@ -150,6 +150,6 @@ describe('the saved card with `card_moves` off (W68, H5): refused, never saved t
   })
 
   it('the old save is gone from payments/terminal.ts', () => {
-    expect(Object.keys(terminal).sort()).toEqual(['DEFAULT_TERMINAL_LOCATION_ID', 'SETUP_NOT_SENT_REASON', 'terminalConnectionToken', 'terminalSetupIntent'])
+    expect(Object.keys(terminal).sort()).toEqual(['NO_TERMINAL_LOCATION_MESSAGE', 'SETUP_NOT_SENT_REASON', 'terminalConnectionToken', 'terminalSetupIntent'])
   })
 })

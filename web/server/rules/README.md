@@ -466,7 +466,9 @@ request started, each with what is left (at most 10 s) and none with under 2 s l
 their own transactions with the lock and statement limits cut to what is left, so they end by it too. Finalise and cancel are
 safe twice and against each other: T2 and the undo lock the order and re-check it, and Stripe's own state
 decides which can go. Memberships on the reader
-stay NOT_BUILT (W13). Card saving with no order (`payments/terminal.ts`): the connection token, the
+stay NOT_BUILT (W13). Card saving with no order (`payments/terminal.ts`): the connection token (W130: for the
+location in the Worker's `TERMINAL_LOCATION_ID` secret, refused with words that name it when it is missing; the answer
+also carries that `locationId` and `simulated`, true only on a Stripe test key, and the staff app finds its reader by them), the
 SetupIntent (`ensureStripeCustomer`, then `card_present` for off-session use under a key from the customer
 and the press), and the saved card, ported as it is (W03-decisions Q19).
 

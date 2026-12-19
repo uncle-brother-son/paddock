@@ -10,12 +10,18 @@ import { z } from 'zod'
 // --- POST /api/v1/staff/terminal/connection-token
 
 export const terminalConnectionTokenInputSchema = z.object({
-  /** Only for a second location one day; the club's one Terminal location otherwise. */
+  /** Only for a second location one day; the Worker's TERMINAL_LOCATION_ID otherwise. */
   locationId: z.string().optional(),
 })
 export type TerminalConnectionTokenInput = z.infer<typeof terminalConnectionTokenInputSchema>
 
-export const terminalConnectionTokenOutputSchema = z.object({ secret: z.string() })
+export const terminalConnectionTokenOutputSchema = z.object({
+  secret: z.string(),
+  /** W130: the Terminal location the token is for, where the staff app looks for the reader. */
+  locationId: z.string(),
+  /** W130: look for Stripe's simulated reader, not a real one. Only ever true on a Stripe test key. */
+  simulated: z.boolean(),
+})
 export type TerminalConnectionTokenOutput = z.infer<typeof terminalConnectionTokenOutputSchema>
 
 // --- POST /api/v1/staff/terminal/setup-intents

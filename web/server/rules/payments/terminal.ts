@@ -16,24 +16,34 @@ import type { StripeClient } from '@/server/stripe/client'
 import { ensureStripeCustomer } from '@/server/stripe/customer'
 import { NoTimeLeft, sendOptions, type StripeTiming } from '@/server/stripe/deadline'
 
-/** The club's one Stripe Terminal location (the legacy route's default). */
-export const DEFAULT_TERMINAL_LOCATION_ID = 'tml_GpvkTAMWAnUGe1'
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const stripeErrorMessage = (err: unknown): string => (err instanceof Stripe.errors.StripeError && err.message ? err.message : 'Unknown error')
 
 /** W11a: the words after the legacy route's prefix when a call wasn't sent because the press's deadline was near. */
 export const SETUP_NOT_SENT_REASON = "Stripe was too slow to answer, so it wasn't asked: no card was saved. Try again."
 
+/** W130: the club's Stripe Terminal location isn't set on this Worker. There is no fallback: a location belongs to one mode. */
+export const NO_TERMINAL_LOCATION_MESSAGE = "The card reader isn't set up: TERMINAL_LOCATION_ID is missing from the Worker's settings."
+
 /**
  * A connection token for the Terminal SDK, which asks for one whenever it needs one. Creating one
  * moves no money. Stripe's failure is answered with the legacy route's words.
+ *
+ * W130 (WQ468): the location is the Worker's setting TERMINAL_LOCATION_ID, and the answer says which location to look for
+ * the reader at and whether to look for Stripe's simulated one: only when the key in use is a test key, so a live key (or
+ * one that doesn't say) always means the real reader.
  */
-export async function terminalConnectionToken(stripe: StripeClient, input: TerminalConnectionTokenInput): Promise<TerminalConnectionTokenOutput> {
+export async function terminalConnectionToken(
+  stripe: StripeClient,
+  input: TerminalConnectionTokenInput,
+  settingLocationId: string | undefined = process.env.TERMINAL_LOCATION_ID
+): Promise<TerminalConnectionTokenOutput> {
+  const locationId = input.locationId || settingLocationId?.trim()
+  if (!locationId) throw new ApiError('INTERNAL', NO_TERMINAL_LOCATION_MESSAGE, { logDetail: 'TERMINAL_LOCATION_ID is not set' })
   try {
-    const token = await stripe.terminal.connectionTokens.create({ location: input.locationId || DEFAULT_TERMINAL_LOCATION_ID })
+    const token = await stripe.terminal.connectionTokens.create({ location: locationId })
     if (!token.secret) throw new Error('no secret')
-    return { secret: token.secret }
+    return { secret: token.secret, locationId, simulated: stripe.keyLivemode === false }
   } catch (err) {
     throw new ApiError('INTERNAL', `Failed to create connection token: ${stripeErrorMessage(err)}`, { logDetail: err instanceof Error ? err.message : String(err) })
   }

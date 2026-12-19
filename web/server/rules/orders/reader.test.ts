@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import Stripe from 'stripe'
 import type { CancelReaderOrderOutput, FinaliseReaderOrderOutput, PlaceOrderOutput } from '@/contracts'
 import { POST as savedCardRoute } from '@/app/api/v1/staff/customers/[customerId]/saved-card/route'
@@ -51,6 +51,8 @@ let db: Db
 
 beforeAll(async () => {
   process.env.STAFF_API_KEY = 'test-staff-api-key'
+  // W130: where the connection token's reader is.
+  process.env.TERMINAL_LOCATION_ID = 'tml_club'
   environment = await startReplay()
   db = environment.database.db
   holder.db = db
@@ -1265,16 +1267,44 @@ async function staffPost(route: (request: Request, context?: { params?: Promise<
 }
 
 describe('card saving (getTerminalConnectionToken, createTerminalSetupIntent, saveCustomerCardOnFile)', () => {
-  it('the connection token: the club\'s Terminal location, or the one sent; Stripe\'s failure in the legacy route\'s words', async () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('the connection token: the Worker\'s Terminal location, or the one sent, and the answer says which; Stripe\'s failure in the legacy route\'s words', async () => {
+    vi.stubEnv('TERMINAL_LOCATION_ID', ' tml_club\n')
     await onASeed(async (stripe) => {
-      expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body).toMatchObject({ ok: true, data: { secret: expect.stringMatching(/^pst_test_/) } })
-      await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', { locationId: 'tml_second' })
-      expect(stripe.calls.map((call) => call.params)).toEqual([{ location: 'tml_GpvkTAMWAnUGe1' }, { location: 'tml_second' }])
+      expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body).toMatchObject({
+        ok: true,
+        data: { secret: expect.stringMatching(/^pst_test_/), locationId: 'tml_club', simulated: true },
+      })
+      expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', { locationId: 'tml_second' })).body).toMatchObject({ ok: true, data: { locationId: 'tml_second' } })
+      expect(stripe.calls.map((call) => call.params)).toEqual([{ location: 'tml_club' }, { location: 'tml_second' }])
       stripe.failNext('terminal.connectionTokens.create', { kind: 'error', error: fakeStripeErrors.server() })
       expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body).toMatchObject({
         ok: false,
         error: { code: 'INTERNAL', message: 'Failed to create connection token: An error occurred with our API.' },
       })
+    })
+  })
+
+  // W130 (WQ468): the site is on live Stripe, where the old test location doesn't exist and there is no simulated reader.
+  it.each([undefined, '', '  '])('W130: with TERMINAL_LOCATION_ID missing (%j) the token is refused with words that name it, and Stripe is asked nothing', async (value) => {
+    vi.stubEnv('TERMINAL_LOCATION_ID', value)
+    await onASeed(async (stripe) => {
+      const answer = await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})
+      expect([answer.status, answer.body.error]).toEqual([500, { code: 'INTERNAL', message: "The card reader isn't set up: TERMINAL_LOCATION_ID is missing from the Worker's settings." }])
+      expect(stripe.calls).toEqual([])
+    })
+  })
+
+  it('W130: the simulated reader only on a test key: a live key, or one that does not say, means the real reader', async () => {
+    await onASeed(async (stripe) => {
+      const simulated = async (livemode: boolean | null) => {
+        stripe.keyLivemode = livemode
+        return (await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body.data?.['simulated']
+      }
+      expect([await simulated(true), await simulated(null), await simulated(false)]).toEqual([false, false, true])
     })
   })
 
