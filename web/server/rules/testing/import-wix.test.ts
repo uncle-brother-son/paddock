@@ -286,6 +286,20 @@ describe('the import, its second run and its undo (the rehearsal set)', () => {
     expect((await undo(result?.batchId as string)).removed).toMatchObject({ booking: 8 })
   })
 
+  it('W128: the Sundays it moves are read from the last day sessions are made', async () => {
+    const sunday = { ...files, bookings: files.bookings.map((one: { key: string }) => (one.key === 'aaaa0010' ? { ...one, startUTC: '2027-01-17T18:15' } : one)) }
+    const moved = async () => makePlan(sunday, await readFacts(t.db, sunday), randomUUID).bookings.find((one: { wix: string }) => one.wix === 'aaaa0010')
+    const madeUpTo = (sql: string) => t.pg.exec(`RESET ROLE; DELETE FROM public.sessions_made_up_to; ${sql} SET ROLE paddock_worker;`)
+    try {
+      await madeUpTo("INSERT INTO public.sessions_made_up_to (made_up_to) VALUES ('2027-01-17');")
+      expect(await moved()).toMatchObject({ start_time: '2027-01-17T18:45:00.000Z', moved_from: '2027-01-17T18:15', band_id: expect.any(String) })
+      await madeUpTo("INSERT INTO public.sessions_made_up_to (made_up_to) VALUES ('2027-01-16');")
+      expect(await moved()).toMatchObject({ start_time: '2027-01-17T18:15:00.000Z', moved_from: null })
+    } finally {
+      await madeUpTo('')
+    }
+  })
+
   it('run again, it changes nothing, nor makes a batch', async () => {
     await run()
     const before = await counts()

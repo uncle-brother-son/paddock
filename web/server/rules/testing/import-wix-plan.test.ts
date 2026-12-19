@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { codeKey } from '@/lib/checkout/code-key'
 import { codeKey as importKey, parseCsv, sourceOf } from '../../../../scripts/import-wix/files.mjs'
-import { customerKey, londonDigits, makePlan, monthsBefore, paymentOf, serviceOf } from '../../../../scripts/import-wix/plan.mjs'
+import { customerKey, londonDigits, makePlan, monthsBefore, paymentOf, serviceOf, startsOf, sundayMoves } from '../../../../scripts/import-wix/plan.mjs'
 import { reportOf } from '../../../../scripts/import-wix/report.mjs'
 
 // Brief W110: what the import makes of each Wix row, with no database. The writing and the undo are import-wix.test.ts.
@@ -401,7 +401,33 @@ describe('W114: the 90-minute bookings, and the moved ones', () => {
     expect(plan.bookings[0]).toMatchObject({ session_id: 'session-1', start_time: `2027-01-03T${to}:00.000Z`, moved_from: `2027-01-03T${from}` })
     expect(plan.notes.find((one: Row) => one['why'] === 'moved_to_a_new_time')).toMatchObject({ from: `2027-01-03T${from}`, to: `2027-01-03T${to}` })
     // Any other booking at a time we have no session for is still a one-off, as before, and never moved.
-    expect(planned({ bookings: [booking({ startUTC: '2027-01-10T17:00' })] }).bookings[0]).toMatchObject({ moved_from: null, start_time: '2027-01-10T17:00:00.000Z' })
+    expect(planned({ bookings: [booking({ startUTC: '2027-01-09T17:00' })] }, { madeUpTo: '2027-03-27' }).bookings[0]).toMatchObject({ moved_from: null, start_time: '2027-01-09T17:00:00.000Z' })
+  })
+
+  it('W128: the Sundays after it run from 10 January to the last day sessions are made, that day too', () => {
+    const days = (lastDay: string | null) => [...new Set([...sundayMoves(lastDay).keys()].map((at: string) => at.slice(0, 10)))]
+    expect(days('2027-03-27')).toEqual(['2027-01-10', '2027-01-17', '2027-01-24', '2027-01-31', '2027-02-07', '2027-02-14', '2027-02-21', '2027-02-28', '2027-03-07', '2027-03-14', '2027-03-21'])
+    expect(days('2027-03-28').at(-1)).toBe('2027-03-28')
+    expect([days('2027-01-09'), days(null)]).toEqual([[], []])
+    expect([...sundayMoves('2027-01-16')]).toEqual([['2027-01-10T14:30', '2027-01-10T15:00'], ['2027-01-10T17:00', '2027-01-10T17:30'], ['2027-01-10T18:15', '2027-01-10T18:45']])
+    // readFacts asks the band of each new time too, in case a one-off has to be made there.
+    expect(startsOf(files() as never, '2027-01-16')).toEqual(expect.arrayContaining(['2027-01-10T15:00:00.000Z', '2027-01-10T17:30:00.000Z', '2027-01-10T18:45:00.000Z']))
+  })
+
+  it.each([
+    ['2027-01-10', '14:30', '15:00'],
+    ['2027-01-17', '17:00', '17:30'],
+    ['2027-03-21', '18:15', '18:45'],
+  ])('W128: a public booking on Sunday %s at %s is brought into our %s session; a private one, a 90-minute one and a later Sunday’s are not moved', (day, from, to) => {
+    const known = { madeUpTo: '2027-03-21', sessions: [session({ start_time: `${day}T${to}:00.000Z`, end_time: `${day}T20:00:00.000Z` })] }
+    const at = (more: Row = {}, facts_: Row = known) => planned({ bookings: [booking({ startUTC: `${day}T${from}`, title: 'Friday-Sunday Contrast Therapy 60 Minute', ...more })] }, facts_)
+    const plan = at()
+    expect(plan.sessions).toEqual([])
+    expect(plan.bookings[0]).toMatchObject({ session_id: 'session-1', start_time: `${day}T${to}:00.000Z`, moved_from: `${day}T${from}` })
+    expect(whys(plan)).toEqual(['aaaa0001 moved_to_a_new_time', 'aaaa0001 paid_amount_not_known'])
+    expect(at({ title: 'Private Session 60 minute' }).bookings[0]).toMatchObject({ moved_from: null, start_time: `${day}T${from}:00.000Z` })
+    expect(whys(at({ title: 'Contrast Therapy 90 minute' }))).toEqual(['aaaa0001 ninety_minutes'])
+    expect(at({}, { ...known, madeUpTo: '2027-01-09' }).bookings[0]).toMatchObject({ moved_from: null, start_time: `${day}T${from}:00.000Z` })
   })
 })
 

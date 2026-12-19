@@ -46,6 +46,22 @@ export const MOVES = new Map([
   ['2027-01-03T17:00', '2027-01-03T17:30'],
   ['2027-01-03T18:15', '2027-01-03T18:45'],
 ])
+/**
+ * W128 (WQ449): Wix goes on selling its old Sunday times after that, so a public booking at one of them moves on every Sunday
+ * from 10 January to `lastDay`, the last day our sessions are made to. After it there is no session to move to: none moves.
+ */
+const FIRST_SUNDAY = '2027-01-10'
+const SUNDAY_MOVES = [
+  ['14:30', '15:00'],
+  ['17:00', '17:30'],
+  ['18:15', '18:45'],
+]
+export function sundayMoves(lastDay) {
+  const moves = new Map()
+  if (!lastDay) return moves
+  for (let day = FIRST_SUNDAY; day <= lastDay; day = addDays(day, 7)) for (const [from, to] of SUNDAY_MOVES) moves.set(`${day}T${from}`, `${day}T${to}`)
+  return moves
+}
 const NINETY_MINUTES = 90
 
 /** A title in small letters, with straight apostrophes and single spaces, and none of the dots Wix starts some with. */
@@ -98,10 +114,10 @@ export function londonDigits(moment) {
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.000Z`
 }
 /** Every time a booking in the files starts or is moved to, as londonDigits: what readFacts finds the band of. */
-export const startsOf = (files) => [
+export const startsOf = (files, madeUpTo) => [
   ...new Set([
     ...files.bookings.map((row) => new Date(`${row.startUTC.replace(/(Z|\+00:00)$/, '')}Z`)).filter((at) => !Number.isNaN(at.getTime())).map(londonDigits),
-    ...[...MOVES.values()].map((to) => `${to}:00.000Z`),
+    ...[...MOVES.values(), ...sundayMoves(madeUpTo).values()].map((to) => `${to}:00.000Z`),
   ]),
 ]
 const minutesAfter = (start, minutes) => new Date(new Date(start).getTime() + minutes * 60_000).toISOString()
@@ -322,6 +338,7 @@ export function makePlan(files, facts, newId) {
   const nineties = []
   /** Club sessions made longer, because a 90-minute one can't be added at the same time as one of its own type. */
   const lengthened = []
+  const sundays = sundayMoves(facts.madeUpTo)
   const ninety = files.source === 'rehearsal' ? new Map([...NINETY, ...NINETY_IN_REHEARSAL]) : NINETY
   const inUse = new Set(facts.daySessions.filter((one) => one.in_use).map((one) => one.id))
   const taken = new Map(facts.sessions.map((session) => [session.id, session.total_booked]))
@@ -360,7 +377,7 @@ export function makePlan(files, facts, newId) {
       long = (service && ninety.get(`${service} ${asked.slice(0, 16)}`)) ?? null
       if (long) mapped = { service }
     }
-    const moved = long ? null : (MOVES.get(asked.slice(0, 16)) ?? null)
+    const moved = long ? null : (MOVES.get(asked.slice(0, 16)) ?? (mapped.service === 'public' ? sundays.get(asked.slice(0, 16)) : null) ?? null)
     if (mapped.none) {
       note('booking', row.key, mapped.none, about)
       continue

@@ -78,7 +78,9 @@ export async function readFacts(q, files) {
     [days]
   )
   // The band of each time a booking asks for, as the database's own trigger would give a session made there.
-  const starts = startsOf(files)
+  const [made] = await q.query('SELECT made_up_to::text AS day FROM sessions_made_up_to')
+  const madeUpTo = made?.day ?? null
+  const starts = startsOf(files, madeUpTo)
   const bandAt = new Map((await q.query('SELECT t AS start, band_for_session_start(t::timestamptz) AS band_id FROM unnest($1::text[]) AS t', [starts])).map((row) => [row.start, row.band_id]))
   const pence = (text) => (text === null ? null : Math.round(Number(text) * 100))
   const bands = new Map((await q.query('SELECT id, price::text AS price FROM session_bands')).map((row) => [row.id, pence(row.price)]))
@@ -90,6 +92,8 @@ export async function readFacts(q, files) {
     migrationApplied: there,
     now: Number(clock.now),
     today: clock.today,
+    /** The last day our sessions are made to, or null when none are. */
+    madeUpTo,
     imported,
     customersByEmail: new Map(customers.map((row) => [row.email, { id: row.id }])),
     liveMembers: new Set(members.map((row) => row.customer_id)),
