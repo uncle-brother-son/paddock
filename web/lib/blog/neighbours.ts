@@ -5,13 +5,15 @@ import type { BlogPostCard } from '@/lib/sanity/schemas'
 import { byPublished, postCard } from './listing'
 
 // W97 (WQ288): the previous and next posts at the foot of every blog post, drawn by the site as Figma's
-// ArticleImageSplit (1978:51476), never entered by an editor. Nothing here reads anything.
+// ArticleImageSplit (1978:51476), never entered by an editor. W118 (WQ407): with the title and "Read more" only, as a
+// post an editor chose for a half is (W117), and always with space round the halves (Padding=yes). Nothing here reads
+// anything.
 
-/** A post as one side: its featured picture (a video's poster, which never plays here) under its title, excerpt and link. */
+/** A post as one side: its featured picture (a video's poster, which never plays here) under its title and link. */
 function sideOf(post: BlogPostCard): ArticleImageSide[] {
   if (!post.media) return []
-  const { title, excerpt, href } = postCard(post)
-  return [{ media: { ...moduleMedia(post.media, UPRIGHT_RATIO), video: null }, message: { heading: title, text: excerpt, button: { text: READ_MORE, href } } }]
+  const { title, href } = postCard(post)
+  return [{ media: { ...moduleMedia(post.media, UPRIGHT_RATIO), video: null }, message: { heading: title, text: null, button: { text: READ_MORE, href } } }]
 }
 
 /**
@@ -29,5 +31,5 @@ export function postNeighbours(posts: BlogPostCard[], id: string): ArticleImageS
   const others = [...new Set([previous, next])].flatMap((post) => (post && post.id !== id ? sideOf(post) : []))
   const [left, right] = others
   if (!left) return null
-  return { theme: null, sectionId: null, padding: false, sides: right ? [left, right] : [left] }
+  return { theme: null, sectionId: null, padding: true, sides: right ? [left, right] : [left] }
 }

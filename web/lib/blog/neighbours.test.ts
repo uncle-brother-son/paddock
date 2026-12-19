@@ -74,17 +74,19 @@ describe('WQ288: the previous and next posts at the foot of every post', () => {
     expect(foot([OCTOBER, bare, DECEMBER, SEPTEMBER], 'november')).toEqual(['Post october', 'Post december'])
   })
 
-  it('each side: its featured picture cut 4 by 5, its title, its excerpt, and Read more to its page; edge to edge, with no theme', () => {
+  it('each side: its featured picture cut 4 by 5, its title and Read more to its page, with no excerpt (WQ407); with space round them, and no theme', () => {
     const content = postNeighbours(POSTS, 'october')!
-    expect([content.padding, content.theme, content.sectionId]).toEqual([false, null, null])
+    expect([content.padding, content.theme, content.sectionId]).toEqual([true, null, null])
     const [left] = content.sides
-    expect(left.message).toEqual({ heading: 'Post september', text: 'About september.', button: { text: 'Read more', href: '/blog/post-september' } })
+    expect(left.message).toEqual({ heading: 'Post september', text: null, button: { text: 'Read more', href: '/blog/post-september' } })
     expect(left.media.picture.alt).toBe('Steam')
     for (const cut of [left.media.picture.desktop, left.media.picture.mobile]) {
       expect(cut.src).toContain('a-1600x900.jpg')
       expect(cut.width / cut.height).toBeCloseTo(4 / 5, 2)
     }
-    expect(postNeighbours([OCTOBER, { ...NOVEMBER, excerpt: ' ' }], 'october')!.sides[0].message?.text).toBeNull()
+    // One neighbour alone is drawn the same way.
+    const alone = postNeighbours([OCTOBER, NOVEMBER], 'october')!
+    expect([alone.padding, alone.sides.map((side) => side.message?.text)]).toEqual([true, [null]])
   })
 
   it('a featured video shows its poster, and does not play', () => {

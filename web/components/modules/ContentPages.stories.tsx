@@ -210,10 +210,10 @@ const blogPost = (
     />
     <ArticleImageSplit
       sides={[
-        { media: UPRIGHT, message: MUCK_IN },
-        { media: UPRIGHT, message: SEASONS_CHANGE },
+        { media: UPRIGHT, message: { ...MUCK_IN, text: null } },
+        { media: UPRIGHT, message: { ...SEASONS_CHANGE, text: null } },
       ]}
-      padding={false}
+      padding
       {...PLAIN}
       reducedMotion
     />

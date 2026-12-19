@@ -3,28 +3,33 @@ import type { ArticleImageSplitContent, MediaMessage } from '@/lib/modules/artic
 
 import { ModuleMedia } from './ModuleMedia'
 import { ModuleSection } from './ModuleSection'
+import { StickyMiddle } from './StickyMiddle'
 
 /**
- * The words over a picture (Figma's Media, Show Message=true): Object/Dark Shade over the whole of it and, at its
- * middle, the heading (H2), a line (Copy 14) and a MenuButton, 24px apart and at most 346px wide, in the Dark mode.
+ * The words over a picture (Figma's Media, Show Message=true): Object/Dark Shade over the whole of it and, over that,
+ * the heading (H2), a line (Copy 14) and a MenuButton, 24px apart and at most 346px wide, in the Dark mode.
  *
- * W100 (WQ303): with a button, the whole of it is the button's link: the link's `after` covers the message, which covers
- * the picture. So a press anywhere follows it, pointing anywhere shows the button's hover, and a screen reader and the
- * keyboard still meet one link, named by the button's words, with the focus ring on the button. Nothing between the two
- * may be placed (`relative`), or the `after` would stop there. A video's own buttons stay above it and can be pressed.
+ * W118 (WQ407): the words stick at the middle of the window while their picture scrolls past, on every width of screen,
+ * and stay 24px inside the picture's top and bottom (the `py-24`).
+ *
+ * W100 (WQ303): with a button, the whole of it is the button's link: the link's `after` covers the picture. So a press
+ * anywhere follows it, pointing anywhere shows the button's hover, and a screen reader and the keyboard still meet one
+ * link, named by the button's words, with the focus ring on the button. The `after` is measured from the words, which
+ * stick, so it reaches further than any picture goes, every way (a picture is at most 1.25 times the window's width
+ * tall), and the half cuts it off at its edges (`overflow-clip`). A video's own buttons stay above it and can be pressed.
  */
 function Message({ heading, text, button }: MediaMessage) {
   return (
-    <div data-theme="dark" data-media-message="" className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-object-dark-shade px-16 text-center text-text-primary">
-      <div className="flex w-full max-w-[346px] flex-col items-center gap-24">
+    <div data-theme="dark" data-media-message="" className="absolute inset-0 z-10 flex flex-col items-center bg-object-dark-shade px-16 py-24 text-center text-text-primary">
+      <StickyMiddle className="flex w-full max-w-[346px] flex-col items-center gap-24">
         {heading ? <h2 className="text-h2">{heading}</h2> : null}
         {text ? <p className="text-copy-14">{text}</p> : null}
         {button ? (
-          <FrameLink href={button.href} className="after:absolute after:inset-0">
+          <FrameLink href={button.href} className="after:absolute after:-inset-[200vmax]">
             <FrameButtonLabel>{button.text}</FrameButtonLabel>
           </FrameLink>
         ) : null}
-      </div>
+      </StickyMiddle>
     </div>
   )
 }
@@ -39,8 +44,8 @@ type ArticleImageSplitProps = ArticleImageSplitContent & {
  * other below it, each with or without a message over it.
  * - Padding=no: they meet, edge to edge of the window, with square corners.
  * - Padding=yes: 16px at each side and 8px between them, with 4px corners.
- * - W97 (WQ288): every blog post ends with one, Padding=no, of its previous and next posts. With two posts there is
- *   only the other one: it is the left half and the right is empty (each half is 4 by 5, so one can't fill the row).
+ * - W97 (WQ288), W118 (WQ407): every blog post ends with one, Padding=yes, of its previous and next posts. With two
+ *   posts there is only the other one: it is the left half and the right is empty (each half is 4 by 5, so one can't fill the row).
  */
 export function ArticleImageSplit({ sides, padding, theme, sectionId, reducedMotion }: ArticleImageSplitProps) {
   return (

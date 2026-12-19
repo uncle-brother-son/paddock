@@ -38,6 +38,15 @@ const parts = (canvasElement: HTMLElement) => {
   }
 }
 
+const wordsOf = (side: HTMLElement) => side.querySelector('[data-media-message] > div') as HTMLElement
+
+/** How far a half's words are from where they belong (W118): the window's middle, but never nearer than 24px to their picture's top or bottom. */
+const offItsPlace = (side: HTMLElement): number => {
+  const [picture, words] = [box(side), box(wordsOf(side))]
+  const place = Math.min(Math.max((window.innerHeight - words.height) / 2, picture.top + 24), picture.bottom - 24 - words.height)
+  return Math.abs(words.top - place)
+}
+
 /** One variant: where each picture is (left, top from the section's, width) and its corners; 4 by 5 each. */
 const variant = (globals: typeof DESKTOP, padding: boolean, places: Array<[number, number, number]>): Story => ({
   globals,
@@ -48,7 +57,7 @@ const variant = (globals: typeof DESKTOP, padding: boolean, places: Array<[numbe
     await expect(sides.map((side) => [near(box(side).left), near(box(side).top - box(section).top), near(box(side).width)])).toEqual(places)
     for (const side of sides) await expect([near(box(side).height), getComputedStyle(side).borderRadius]).toEqual([near(box(side).width * 1.25), padding ? '4px' : '0px'])
     await expect([section.dataset.padding, messages.length]).toEqual([padding ? 'yes' : 'no', 2])
-    // The message: over the whole picture in the Dark mode, its parts 24px apart at the middle.
+    // The message: over the whole picture in the Dark mode, its parts 24px apart, at the middle of the window (W118).
     const [message] = messages
     const heading = canvas.getByRole('heading', { level: 2, name: 'Muck In' })
     const words = message!.querySelector('p') as HTMLElement
@@ -58,8 +67,7 @@ const variant = (globals: typeof DESKTOP, padding: boolean, places: Array<[numbe
     await expect([getComputedStyle(heading).color, getComputedStyle(words).fontSize, button.getAttribute('href')]).toEqual([painted(words, 'text-text-primary', 'color'), '14px', '/blog/muck-in'])
     const middle = (element: Element) => box(element).left + box(element).width / 2
     await expect(Math.abs(middle(button) - middle(sides[0]!))).toBeLessThan(1)
-    const block = (box(heading).top + box(button).bottom) / 2
-    await expect(Math.abs(block - (box(sides[0]!).top + box(sides[0]!).height / 2))).toBeLessThan(1)
+    await waitFor(() => expect(Math.max(...sides.map(offItsPlace))).toBeLessThan(1))
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 })
@@ -126,6 +134,70 @@ export const AVideoKeepsItsButtons: Story = {
     await expect(pressed(parts(canvasElement).sides[0]!).slice(0, 4)).toEqual(Array.from({ length: 4 }, () => canvas.getByRole('link')))
   },
 }
+
+/**
+ * W118 (WQ407): as the page scrolls, each half's words come in 24px under their picture's top, stay at the middle of the
+ * window while the picture passes, and go out 24px above its bottom. The browser's own sticking: at every place on the
+ * way they are already there as the page arrives, with nothing to wait for. The two messages are of different heights.
+ */
+const wordsStick = (globals: typeof DESKTOP, padding: boolean): Story => ({
+  globals,
+  args: {
+    padding,
+    sides: [
+      { media: sampleMedia(400, 500, 'The left picture'), message: MUCK_IN },
+      { media: sampleMedia(400, 500, 'The right picture'), message: { heading: 'Seasons Change', text: null, button: SEASONS_CHANGE.button } },
+    ],
+  },
+  render: (args) => (
+    <>
+      <div className="h-[1200px]" />
+      <ArticleImageSplit {...args} />
+      <div className="h-[1200px]" />
+    </>
+  ),
+  play: async ({ canvasElement }) => {
+    const { section, sides, messages } = parts(canvasElement)
+    await fontsIn(...messages)
+    // The observer has said how tall each message is.
+    await waitFor(() => expect(sides.map((side) => near(parseFloat(wordsOf(side).style.getPropertyValue('--own-height'))))).toEqual(sides.map((side) => near(box(wordsOf(side)).height))))
+    const tall = document.documentElement.scrollHeight
+    try {
+      const from = window.scrollY + box(section).top - window.innerHeight
+      for (const side of sides) {
+        let furthest = 0
+        const seen = { under: 0, middle: 0, above: 0 }
+        for (let on = 0; on < box(section).height + window.innerHeight; on += 15) {
+          window.scrollTo(0, from + on)
+          furthest = Math.max(furthest, offItsPlace(side))
+          const [picture, words] = [box(side), box(wordsOf(side))]
+          if (Math.abs(words.top + words.height / 2 - window.innerHeight / 2) < 1) seen.middle += 1
+          else if (Math.abs(words.top - picture.top - 24) < 1) seen.under += 1
+          else if (Math.abs(picture.bottom - words.bottom - 24) < 1) seen.above += 1
+        }
+        await expect(furthest).toBeLessThan(1)
+        await expect([seen.under > 5, seen.middle > 5, seen.above > 5]).toEqual([true, true, true])
+      }
+      // Nothing else moved or grew, and the whole half is still the link wherever its words are.
+      await expect([document.documentElement.scrollHeight, document.documentElement.scrollWidth]).toEqual([tall, document.documentElement.clientWidth])
+      for (const side of sides) {
+        for (const middleAt of [0.3, 0.7]) {
+          window.scrollTo(0, window.scrollY + box(side).top + box(side).height / 2 - window.innerHeight * middleAt)
+          const { left, right, top, bottom } = box(side)
+          const [high, low] = [Math.max(top, 0) + 4, Math.min(bottom, window.innerHeight) - 4]
+          const reached = ([[left + 4, high], [right - 4, high], [left + 4, low], [right - 4, low]] as const).map(([x, y]) => document.elementFromPoint(x, y))
+          await expect(new Set(reached)).toEqual(new Set([side.querySelector('a')]))
+        }
+      }
+    } finally {
+      window.scrollTo(0, 0)
+    }
+  },
+})
+export const WordsStick: Story = { ...wordsStick(DESKTOP, false), name: 'The words stick at the middle of the window' }
+export const WordsStickPadding: Story = { ...wordsStick(DESKTOP, true), name: 'The words stick at the middle of the window (Padding=yes)' }
+export const WordsStickMobile: Story = { ...wordsStick(MOBILE, false), name: 'The words stick at the middle of the window (mobile)' }
+export const WordsStickMobilePadding: Story = { ...wordsStick(MOBILE, true), name: 'The words stick at the middle of the window (mobile, Padding=yes)' }
 
 /** A side with no message is its picture alone. */
 export const OneMessage: Story = {

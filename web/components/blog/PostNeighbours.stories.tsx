@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect } from 'storybook/test'
+import { expect, waitFor } from 'storybook/test'
 
 import { ArticleImageSplit } from '@/components/modules/content/ArticleImageSplit'
 import { POST_TITLE, sampleMedia } from '@/components/modules/content/sample-article'
@@ -8,7 +8,8 @@ import { postNeighbours } from '@/lib/blog/neighbours'
 import type { BlogPostCard } from '@/lib/sanity/schemas'
 
 // W97 (WQ288): the previous and next posts at the foot of every blog post, as Figma draws them on the Blog post mockup
-// (1978:51476, ArticleImageSplit with Padding=no). The site makes them from the blog's posts (lib/blog/neighbours.ts);
+// (1978:51476, ArticleImageSplit), but with the title and "Read more" only and with space round them (Padding=yes), as
+// Wayne asked in W118 (WQ407). The site makes them from the blog's posts (lib/blog/neighbours.ts);
 // only the pictures are stand-ins here, drawn on the spot.
 
 const post = (slug: string, title: string, publishedAt: string, excerpt: string): BlogPostCard => ({
@@ -45,20 +46,22 @@ type Story = StoryObj<typeof meta>
 const sidesIn = (canvasElement: HTMLElement) => [...canvasElement.querySelectorAll<HTMLElement>('[data-module="article-image-split"] > div > [data-split]')]
 const places = (canvasElement: HTMLElement) => sidesIn(canvasElement).map((side) => [near(box(side).left), near(box(side).top), near(box(side).width), near(box(side).height)])
 
-/** Every message lies whole inside its own picture: the longest title and excerpt a post can have are not cut off. */
+/** Every message is a title and a link, with no excerpt, and lies whole inside its own picture, 24px from its edges. */
 async function messagesFit(canvasElement: HTMLElement) {
   await fontsIn(...canvasElement.querySelectorAll('[data-media-message]'))
   for (const side of sidesIn(canvasElement)) {
     const words = side.querySelector('[data-media-message] > div') as HTMLElement
-    await expect([box(words).top >= box(side).top + 16, box(words).bottom <= box(side).bottom - 16]).toEqual([true, true])
+    await expect([...words.children].map((child) => child.tagName)).toEqual(['H2', 'A'])
+    await waitFor(() => expect([box(words).top >= box(side).top + 23.5, box(words).bottom <= box(side).bottom - 23.5]).toEqual([true, true]))
+    await expect(getComputedStyle(side).borderRadius).toBe('4px')
   }
 }
 
-/** Figma 1978:51476: the previous post on the left and the next on the right, 720 by 900 each, edge to edge. */
+/** The previous post on the left and the next on the right, 700 by 875 each: 16px at each side and 8px between, 4px corners. */
 export const Desktop: Story = {
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
-    await expect(places(canvasElement)).toEqual([[0, 0, 720, 900], [720, 0, 720, 900]])
+    await expect(places(canvasElement)).toEqual([[16, 0, 700, 875], [724, 0, 700, 875]])
     await expect(canvas.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Muck In', 'Seasons Change'])
     await expect(canvas.getAllByRole('link', { name: 'Read more' }).map((link) => link.getAttribute('href'))).toEqual(['/blog/muck-in', '/blog/seasons-change'])
     await messagesFit(canvasElement)
@@ -73,12 +76,13 @@ export const Desktop: Story = {
 export const Mobile: Story = {
   globals: MOBILE,
   play: async ({ canvas, canvasElement }) => {
-    await expect(places(canvasElement)).toEqual([[0, 0, 390, 487.5], [0, 487.5, 390, 487.5]])
+    await expect(places(canvasElement)).toEqual([[16, 0, 358, 447.5], [16, 455.5, 358, 447.5]])
     await expect(canvas.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Muck In', 'Seasons Change'])
+    await messagesFit(canvasElement)
   },
 }
 
-/** The newest post has no newer one: its next is the oldest. A long title and the longest excerpt (200 letters) fit. */
+/** The newest post has no newer one: its next is the oldest. A long title fits. */
 export const Newest: Story = {
   name: 'The newest post (round again), a long title',
   globals: MOBILE,
@@ -95,8 +99,19 @@ export const TwoPosts: Story = {
   globals: DESKTOP,
   args: { posts: [WHISKING, MUCK_IN] },
   play: async ({ canvas, canvasElement }) => {
-    await expect(places(canvasElement)).toEqual([[0, 0, 720, 900]])
+    await expect(places(canvasElement)).toEqual([[16, 0, 700, 875]])
     await expect(canvas.getByRole('heading', { level: 2 }).textContent).toBe('Muck In')
+    await messagesFit(canvasElement)
+  },
+}
+
+export const TwoPostsMobile: Story = {
+  name: 'Two posts (mobile)',
+  globals: MOBILE,
+  args: { posts: [WHISKING, MUCK_IN] },
+  play: async ({ canvasElement }) => {
+    await expect(places(canvasElement)).toEqual([[16, 0, 358, 447.5]])
+    await messagesFit(canvasElement)
   },
 }
 

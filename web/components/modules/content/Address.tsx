@@ -28,33 +28,33 @@ const HELD = 'md:motion-safe:sticky md:motion-safe:top-[max(calc(var(--header-ro
 
 /**
  * Address (W116, WQ391, WQ393; Figma "Address", 2296:40715: desktop 2296:40667, mobile 2296:40714): the club's opening
- * hours and address in a card, beside the site's own map with a pin on The Paddock. The hours and the address are Site
- * settings' (lib/contact/address.ts): a line for each day of the week, and the address as the Contact page writes it,
- * which opens directions on Google Maps in a new tab.
+ * hours and address beside the site's own map with a pin on The Paddock. The hours and the address are Site settings'
+ * (lib/contact/address.ts): a line for each day of the week, and the address as the Contact page writes it, which opens
+ * directions on Google Maps in a new tab. W118 (WQ407): they have no ground of their own and no space round them.
  *
- * From 768px the module is 900px tall with 80px above and below: the card on six of the grid's 24 columns and the map
- * on the other eighteen, both the module's whole height. The hours and the address start at the card's top and then
- * stay in the window while the card scrolls past them, as Figma's StikyGroup holds them (275px down a window of 900px;
- * on a shorter window a little above its middle, and always clear of a header that stays), until they reach the card's
- * foot. With reduced motion they stay at the card's top.
+ * From 768px the module is 900px tall with 80px above and below: the hours and the address on six of the grid's 24
+ * columns and the map on the other eighteen, both the module's whole height. The hours and the address start level with the map's top and then
+ * stay in the window while the map scrolls past them, as Figma's StikyGroup holds them (275px down a window of 900px;
+ * on a shorter window a little above its middle, and always clear of a header that stays), until they are 24px above the
+ * map's foot (the StikyGroup's own 24px). With reduced motion they stay level with the map's top.
  *
- * Below 768px the card is the window's width, as tall as its words, with the map under it, 500px tall.
+ * Below 768px they are the window's width, with the map 64px under them, 500px tall.
  *
- * With no hours and no address in Site settings the card is not drawn, and the map has the module's whole width.
+ * With no hours and no address in Site settings the map stands alone, across the module's whole width.
  */
 export function Address({ heading, hours, address, place, directions, theme, sectionId, loader, reducedMotion }: AddressProps) {
   const id = useId()
   const headingId = `${id}-heading`
   const hoursId = `${id}-hours`
-  const card = hours.length > 0 || address !== null
+  const info = hours.length > 0 || address !== null
   return (
-    <ModuleSection module="address" theme={theme} sectionId={sectionId} aria-labelledby={headingId} className="flex flex-col gap-8 px-16 py-40 md:page-grid md:h-[900px] md:py-80">
+    <ModuleSection module="address" theme={theme} sectionId={sectionId} aria-labelledby={headingId} className="flex flex-col gap-64 px-16 py-40 md:page-grid md:h-[900px] md:py-80">
       <h2 id={headingId} className="sr-only">
         {heading ?? ADDRESS_HEADING}
       </h2>
-      {card ? (
-        <div data-address="card" className="rounded-s bg-surface-card p-24 md:col-span-6">
-          <div data-address="details" className={`flex flex-col gap-64 ${reducedMotion === true ? '' : HELD}`}>
+      {info ? (
+        <div data-address="info" className="md:col-span-6">
+          <div data-address="details" className={`flex flex-col gap-64 md:pb-24 ${reducedMotion === true ? '' : HELD}`}>
             {hours.length > 0 ? (
               <div data-address="hours" className="flex flex-col gap-16">
                 <h3 id={hoursId} className="text-label-12 text-text-primary">
@@ -91,7 +91,7 @@ export function Address({ heading, hours, address, place, directions, theme, sec
           </div>
         </div>
       ) : null}
-      <AddressMap place={place} directions={directions} {...(loader ? { loader } : {})} className={`h-[500px] md:h-auto ${card ? 'md:col-span-18' : 'md:col-span-full'}`} />
+      <AddressMap place={place} directions={directions} {...(loader ? { loader } : {})} className={`h-[500px] md:h-auto ${info ? 'md:col-span-18' : 'md:col-span-full'}`} />
     </ModuleSection>
   )
 }

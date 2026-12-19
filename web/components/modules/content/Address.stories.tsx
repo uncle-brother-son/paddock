@@ -28,7 +28,7 @@ const DIRECTIONS = 'https://www.google.com/maps/dir/?api=1&destination=The%20Pad
 const parts = (canvasElement: HTMLElement) => {
   const section = canvasElement.querySelector('[data-module="address"]') as HTMLElement
   const part = (name: string) => section.querySelector(`[data-address="${name}"]`) as HTMLElement
-  return { section, card: part('card'), details: part('details'), hours: part('hours'), address: part('address'), map: part('map'), mapCard: part('map-card'), credit: part('map-credit') }
+  return { section, info: part('info'), details: part('details'), hours: part('hours'), address: part('address'), map: part('map'), mapCard: part('map-card'), credit: part('map-credit') }
 }
 
 /** The map has drawn: the library came, the style and the first tiles were read, and the credit is beside it. */
@@ -47,8 +47,8 @@ const hoursSaid = (canvasElement: HTMLElement) => {
 const FIGMA_HOURS = ['Monday 7:00 - 20:15', 'Tuesday 11:30 - 17:30', 'Wednesday Closed', 'Thursday 7:00 - 20:15', 'Friday 7:00 - 20:15', 'Saturday 7:00 - 20:15', 'Sunday 7:00 - 19:15']
 
 /**
- * Device=desktop (2296:40667): 900px tall with 80px above and below. The card on six columns (16, 346 by 740) on
- * Surface/Card with 24px round its words and 4px corners; the map on the other eighteen (370, 1054 by 740). "Opening
+ * Device=desktop (2296:40667): 900px tall with 80px above and below. The hours and the address on six columns (16, 346 by
+ * 740) with no ground, no corners and no space round them (W118); the map on the other eighteen (370, 1054 by 740). "Opening
  * Hours:" and "Find us at:" in Label 12; the days and their hours in Copy 14, two columns 32px apart; the address in
  * Link 14 on its two lines with the arrow after it, 64px under the hours.
  */
@@ -56,16 +56,16 @@ export const Desktop: Story = {
   name: 'Device=desktop',
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
-    const { section, card, details, hours, address, map } = parts(canvasElement)
+    const { section, info, details, hours, address, map } = parts(canvasElement)
     const hoursHeading = canvas.getByRole('heading', { level: 3, name: 'Opening Hours:' })
     const addressHeading = canvas.getByRole('heading', { level: 3, name: 'Find us at:' })
     await fontsIn(hoursHeading, hours.querySelector('dt')!)
     await expect(canvas.getByRole('heading', { level: 2, name: 'Opening hours and how to find us' })).toBeInTheDocument()
     await expect(near(box(section).height)).toBe(900)
-    await expect([near(box(card).left), near(box(card).top - box(section).top), near(box(card).width), near(box(card).height)]).toEqual([16, 80, 346, 740])
-    await expect([getComputedStyle(card).backgroundColor, getComputedStyle(card).borderRadius, getComputedStyle(card).padding]).toEqual([painted(section, 'bg-surface-card'), '4px', '24px'])
+    await expect([near(box(info).left), near(box(info).top - box(section).top), near(box(info).width), near(box(info).height)]).toEqual([16, 80, 346, 740])
+    await expect([getComputedStyle(info).backgroundColor, getComputedStyle(info).borderRadius, getComputedStyle(info).padding]).toEqual(['rgba(0, 0, 0, 0)', '0px', '0px'])
     await expect([near(box(map).left), near(box(map).top - box(section).top), near(box(map).width), near(box(map).height), getComputedStyle(map).borderRadius]).toEqual([370, 80, 1054, 740, '4px'])
-    await expect([near(box(details).left), near(box(hoursHeading).left)]).toEqual([40, 40])
+    await expect([near(box(details).left), near(box(hoursHeading).left)]).toEqual([16, 16])
     await expect([getComputedStyle(hoursHeading).fontSize, getComputedStyle(addressHeading).fontSize, getComputedStyle(hours.querySelector('dt')!).fontSize]).toEqual(['12px', '12px', '14px'])
     await expect(hoursSaid(canvasElement)).toEqual(FIGMA_HOURS)
     const [monday, tuesday] = [...hours.querySelectorAll('dt')] as [HTMLElement, HTMLElement]
@@ -85,16 +85,17 @@ export const Desktop: Story = {
 }
 export const DesktopDark: Story = { ...inDark(Desktop), name: 'Device=desktop (Dark)' }
 
-/** Device=mobile (2296:40714): 40px above and below; the card the grid's whole width (358), as tall as its words and their 24px; the map 8px under it, 500px tall. */
+/** Device=mobile (2296:40714): 40px above and below; the hours and the address the grid's whole width (358), with no ground and no space round them (W118); the map 64px under them, 500px tall. */
 export const Mobile: Story = {
   name: 'Device=mobile',
   globals: MOBILE,
   play: async ({ canvas, canvasElement }) => {
-    const { section, card, details, hours, map } = parts(canvasElement)
+    const { section, info, details, hours, map } = parts(canvasElement)
     await fontsIn(canvas.getByRole('heading', { level: 3, name: 'Opening Hours:' }), hours.querySelector('dt')!)
-    await expect([near(box(card).left), near(box(card).top - box(section).top), near(box(card).width)]).toEqual([16, 40, 358])
-    await expect([near(box(details).top - box(card).top), near(box(card).bottom - box(details).bottom), getComputedStyle(details).position]).toEqual([24, 24, 'static'])
-    await expect([near(box(map).left), near(box(map).top - box(card).bottom), near(box(map).width), near(box(map).height), near(box(section).bottom - box(map).bottom)]).toEqual([16, 8, 358, 500, 40])
+    await expect([near(box(info).left), near(box(info).top - box(section).top), near(box(info).width), getComputedStyle(info).backgroundColor]).toEqual([16, 40, 358, 'rgba(0, 0, 0, 0)'])
+    await expect([near(box(details).top - box(info).top), near(box(info).bottom - box(details).bottom), getComputedStyle(details).position]).toEqual([0, 0, 'static'])
+    // Figma's 64px, from the foot of the words themselves.
+    await expect([near(box(map).left), near(box(map).top - box(details.lastElementChild!).bottom), near(box(map).width), near(box(map).height), near(box(section).bottom - box(map).bottom)]).toEqual([16, 64, 358, 500, 40])
     await expect(hoursSaid(canvasElement)).toEqual(FIGMA_HOURS)
     await mapDrawn(canvasElement)
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
@@ -150,9 +151,9 @@ const onAPage: Story['render'] = (args) => (
 const noMapYet: MapLoader = () => new Promise(() => {})
 
 /**
- * Figma's StikyGroup: the hours and the address start at the card's top and, once the page has brought them to their
+ * Figma's StikyGroup: the hours and the address start level with the map's top and, once the page has brought them to their
  * place in the window (275px down a window of 900px or more; on a shorter one a little above its middle), stay there
- * while the card passes, until its foot takes them on.
+ * while the map passes, until they are 24px above its foot.
  */
 export const DetailsStay: Story = {
   name: 'The hours and the address stay in the window',
@@ -160,7 +161,7 @@ export const DetailsStay: Story = {
   args: { loader: noMapYet },
   render: onAPage,
   play: async ({ canvasElement }) => {
-    const { section, card, details } = parts(canvasElement)
+    const { section, info, details } = parts(canvasElement)
     const held = Math.min(275, window.innerHeight / 2 - 150)
     const sectionAt = async (top: number) => {
       window.scrollTo(0, window.scrollY + box(section).top - top)
@@ -168,37 +169,37 @@ export const DetailsStay: Story = {
     }
     try {
       await expect(getComputedStyle(details).position).toBe('sticky')
-      // On its way in, they are at the card's top.
+      // On its way in, they are level with the map's top.
       await sectionAt(400)
-      await expect(near(box(details).top - box(card).top)).toBe(24)
+      await expect(near(box(details).top - box(info).top)).toBe(0)
       // With the module at the window's top, as Figma draws it, they are at their place.
       await sectionAt(0)
       await expect(near(box(details).top)).toBe(held)
       await sectionAt(-200)
       await expect(near(box(details).top)).toBe(held)
-      // The card's foot takes them on: 24px above it.
+      // They go out with the map, the words 24px above its foot.
       await sectionAt(-700)
-      await expect(near(box(card).bottom - box(details).bottom)).toBe(24)
+      await expect(near(box(info).bottom - box(details.lastElementChild!).bottom)).toBe(24)
     } finally {
       window.scrollTo(0, 0)
     }
   },
 }
 
-/** Reduced motion: nothing stays in the window. The hours and the address are at the card's top. */
+/** Reduced motion: nothing stays in the window. The hours and the address are level with the map's top. */
 export const ReducedMotion: Story = {
   name: 'With reduced motion',
   globals: DESKTOP,
   args: { loader: noMapYet, reducedMotion: true },
   render: onAPage,
   play: async ({ canvasElement }) => {
-    const { section, card, details, map } = parts(canvasElement)
+    const { section, info, details, map } = parts(canvasElement)
     try {
       await expect(getComputedStyle(details).position).toBe('static')
       window.scrollTo(0, window.scrollY + box(section).top + 200)
       await waitFor(() => expect(Math.abs(box(section).top + 200)).toBeLessThan(1))
-      await expect(near(box(details).top - box(card).top)).toBe(24)
-      await expect([near(box(card).height), near(box(map).height)]).toEqual([740, 740])
+      await expect(near(box(details).top - box(info).top)).toBe(0)
+      await expect([near(box(info).height), near(box(map).height)]).toEqual([740, 740])
     } finally {
       window.scrollTo(0, 0)
     }
@@ -298,7 +299,7 @@ export const MapFailsMobile: Story = {
   args: { loader: () => Promise.reject(new Error('The map library did not load')) },
   play: async ({ canvas, canvasElement }) => {
     const link = await canvas.findByRole('link', { name: 'Get directions on Google Maps (opens in a new tab)' })
-    await expect([near(box(link).left), near(box(link).width), near(box(link).height), near(box(link).top - box(parts(canvasElement).card).bottom)]).toEqual([16, 358, 500, 8])
+    await expect([near(box(link).left), near(box(link).width), near(box(link).height), near(box(link).top - box(parts(canvasElement).info).bottom)]).toEqual([16, 358, 500, 64])
   },
 }
 
@@ -314,14 +315,14 @@ export const NoHours: Story = {
   },
 }
 
-/** Site settings with neither: no card, and the map has the module's whole width. */
+/** Site settings with neither: the map alone, which has the module's whole width. */
 export const MapAlone: Story = {
   name: 'No hours and no address: the map alone',
   globals: DESKTOP,
   args: { hours: [], address: null, loader: noMapYet, theme: 'dark', sectionId: 'find-us' },
   play: async ({ canvasElement }) => {
-    const { section, card, map } = parts(canvasElement)
-    await expect([section.id, section.dataset.theme, card]).toEqual(['find-us', 'dark', null])
+    const { section, info, map } = parts(canvasElement)
+    await expect([section.id, section.dataset.theme, info]).toEqual(['find-us', 'dark', null])
     await expect([near(box(map).left), near(box(map).width), near(box(map).height)]).toEqual([16, 1408, 740])
   },
 }
