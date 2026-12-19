@@ -23,7 +23,7 @@ import { signedInLogin } from '@/lib/sign-in/supabase'
 
 import { BookAddOns } from './BookAddOns'
 import { BookSessions } from './BookSessions'
-import { STEP_ROW } from './columns'
+import { PANEL_BELOW, PANEL_INSET, STEP_ROW } from './columns'
 import { useDaySessions } from './useDaySessions'
 
 /**
@@ -374,7 +374,7 @@ const CLOSING = 'duration-long'
 
 /**
  * The booking panel (W77; WQ64-WQ66; Figma "BookingPanel", 1174:13346, over a page 931:10453 and 1399:30343): a Dark
- * panel 12px inside every edge of the window over Wayne's Overlay, with Close at its top right (Figma's MenuButton:
+ * panel 12px inside every edge of the window (W120, WQ410: 24px where its rows are one line) over Wayne's Overlay, with Close at its top right (Figma's MenuButton:
  * 12px in from 768px, 24px down and 16px in on a phone). It holds two steps: the sessions (a calendar, and a day's
  * sessions to book), then the add-ons with "Your booking". For a visitor who isn't signed in; the member's and booked
  * states wait for the account (see BookSessions and BookingSummary), and moving a booking is the account's own panel,
@@ -438,12 +438,12 @@ export function BookingPanel({
         data-theme="dark"
         data-book="panel"
         data-frame-popup=""
-        // Shut, it waits just below the window: its own height and the 12px it keeps from the edge. Shown at once on
+        // Shut, it waits just below the window: its own height and the room it keeps from the edge. Shown at once on
         // opening, so Close can take focus straight away; hidden only when the slide away has finished.
         onTransitionEnd={(event) => {
           if (!open && event.target === event.currentTarget && event.propertyName === 'translate') onGone?.()
         }}
-        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 ease-smooth md:pt-80 ${open ? `visible translate-y-0 transition-[translate] ${OPENING}` : `invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility] ${CLOSING}`}`}
+        className={`fixed ${PANEL_INSET} z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 ease-smooth md:pt-80 ${open ? `visible translate-y-0 transition-[translate] ${OPENING}` : `invisible ${PANEL_BELOW} transition-[translate,visibility] ${CLOSING}`}`}
       >
         {visit > 0 ? (
           <BookFlow

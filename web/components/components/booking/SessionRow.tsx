@@ -1,46 +1,45 @@
 import { useId, type ReactNode } from 'react'
 
-import { Button, ButtonLabel, SecondaryButton, SMALL_SECONDARY_BUTTON } from '@/components/ui/buttons/Button'
+import { Button, ButtonLabel, LOOKS_DISABLED, SecondaryButton, SMALL_SECONDARY_BUTTON } from '@/components/ui/buttons/Button'
 import { QuantityStepper } from '@/components/ui/form-controls/QuantityStepper'
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
 import { CHOOSE_PEOPLE, FULLY_BOOKED, privateBand, rowPrice, sessionLength, sessionRowWords, sessionTime, spotsLine } from '@/lib/book/book'
 
-// W78b (WQ78): a row is Figma's one line (Device=desktop) where the room it is given holds one, and Figma's stacked
-// row (Device=mobile) where it doesn't: it answers to its own width, not the window's, since how wide the sessions
-// column is depends on the panel's columns (components/modules/booking/columns.ts). One line needs 640px: its fixed columns (the
-// time's 100, the price's 160, the stepper and Book's 211, and the row's 32 of padding) and 137 for the service, which
-// holds "Contrast Therapy" as drawn (129). In the panel that is a window from about 1245px wide; Figma's 1440 frame
-// gives the row 746.
-
-/** What measures the room a row has: its list item, which is as wide as the list. */
-const ROOM = '@container'
+// W120 (WQ410): a row is Figma's one line (Device=desktop) in a window of 1280px or more (`xl`), and Figma's stacked row
+// (Device=mobile) under it. The panel's inset turns at the same breakpoint (PANEL_INSET in
+// components/modules/booking/columns.ts), so the two always change together. The row answered to its own width until
+// then (W78b: one line from 640px), but the inset can't: it is what makes the row narrower. At 1280 the panel's sessions
+// column is 646px, at Figma's 1440 it is 733.
 
 /** The row itself: Surface/Card, 16px inside. Stacked, its details are over its buttons, 16px apart. */
-const ROW = 'flex flex-col gap-16 rounded-s p-16 @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:justify-between @min-[640px]:gap-0'
+const ROW = 'flex flex-col gap-16 rounded-s p-16 xl:flex-row xl:items-center xl:gap-0'
 
 /**
  * One of a row's three pairs of words. On one line they are one over the other, 8px apart; stacked they are one
  * line, the first taking the room and the second at the right.
  */
-const PAIR = 'flex items-start gap-12 @min-[640px]:flex-col @min-[640px]:gap-8'
-const FIRST = 'min-w-0 flex-1 text-label-12 text-text-primary @min-[640px]:flex-none'
+const PAIR = 'flex items-start gap-12 xl:flex-col xl:gap-8'
+const FIRST = 'min-w-0 flex-1 text-label-12 text-text-primary xl:flex-none'
 // On one line the second words may wrap inside their column, so words longer than Figma's never run over the next column.
-const SECOND = 'text-copy-12 whitespace-nowrap text-text-muted-primary @min-[640px]:whitespace-normal'
+const SECOND = 'text-copy-12 whitespace-nowrap text-text-muted-primary xl:whitespace-normal'
 
 /**
- * Figma's column widths on one line: the time's is 100 (no step of the spacing scale), the price's 160.
- * W93a (WQ235): the price's column has 24px inside its left edge (its 160 unchanged), so a name that fills the
- * service's column to its end never touches the price beside it (seen live on a private row, "PRIVATE" against
- * "£170"). Public and private rows and the loading row share the column, so all three have it. The price's words
- * therefore start 24px further right than Figma's row draws them: 136 from the stepper, not 160.
+ * The three columns on one line. W120 (WQ409): they share equally what the stepper and Book leave, each growing from the
+ * same 100px (from 0 the price's padding would make its column the widest). Two have a least width, for the narrowest
+ * windows: the service's 137 ("Contrast Therapy" is 129 wide), the price's 148 (its padding and "£22.50 per person",
+ * 124), or a Peak price ("£17.50 per person") would take two lines. So the three are equal where each has 148: a window
+ * from about 1355px. Under that the time's, whose words are the shortest, is up to 30px narrower. Nothing here follows a
+ * row's own words, so every row's columns start at the same places.
+ * W93a (WQ235): the price's column has 24px inside its left edge, so a name that fills the service's column to its end
+ * never touches the price beside it (seen live on a private row, "PRIVATE" against "£170").
  */
-const TIME = '@min-[640px]:w-[100px] @min-[640px]:shrink-0'
-const SERVICE = '@min-[640px]:min-w-0 @min-[640px]:flex-1'
-const PRICE = '@min-[640px]:w-160 @min-[640px]:shrink-0 @min-[640px]:pl-24'
+const TIME = 'xl:basis-[100px] xl:grow'
+const SERVICE = 'xl:min-w-[137px] xl:basis-[100px] xl:grow'
+const PRICE = 'xl:min-w-[148px] xl:basis-[100px] xl:grow xl:pl-24'
 
 function Details({ children }: { children: ReactNode }) {
   // On one line the three pairs are the row's own columns.
-  return <div className="flex flex-col gap-8 @min-[640px]:contents">{children}</div>
+  return <div className="flex flex-col gap-8 xl:contents">{children}</div>
 }
 
 type WordsProps = {
@@ -89,7 +88,7 @@ function Words({ session, band, price, left, priceChanges = false }: WordsProps)
  */
 function ActionsRoom() {
   return (
-    <div aria-hidden="true" className="invisible hidden items-stretch gap-8 @min-[640px]:flex">
+    <div aria-hidden="true" className="invisible hidden items-stretch gap-8 xl:flex">
       <QuantityStepper value={1} max={1} onChange={() => undefined} />
       <Button tabIndex={-1}>Book</Button>
     </div>
@@ -101,14 +100,14 @@ const MOVE_HERE = 'Move here'
 /** W92m: the same for a row of the Move panel, whose widest button is "Move here". */
 function MoveRoom() {
   return (
-    <div aria-hidden="true" className="invisible hidden @min-[640px]:block">
+    <div aria-hidden="true" className="invisible hidden xl:block">
       <Button tabIndex={-1}>{MOVE_HERE}</Button>
     </div>
   )
 }
 
 /** What stands in the buttons' place, at the right of the room kept for them on one line; stacked, the row's whole width. */
-const IN_THE_ROOM = 'w-full @min-[640px]:absolute @min-[640px]:inset-y-0 @min-[640px]:right-0 @min-[640px]:w-auto'
+const IN_THE_ROOM = 'w-full xl:absolute xl:inset-y-0 xl:right-0 xl:w-auto'
 
 type SessionRowProps = {
   session: PublicSession | PrivateSession
@@ -131,14 +130,14 @@ type SessionRowProps = {
  *   group, 1174:13242, which the row says with nobody chosen: "1-6 People"); its band reads "Private - Off-Peak";
  * - State=Full: the row on Surface/Card Disabled, "Fully booked" under the price, and in the buttons' place a
  *   disabled "Full".
- * Where it has 640px or more it is one line (Device=desktop); with less (a phone, and the panel's sessions column in
- * a window under about 1245px: W78b, WQ78) the three pairs of words are a line each, with the stepper and Book
- * beneath, each the row's whole width (Device=mobile).
+ * In a window of 1280px or more it is one line (Device=desktop); in a narrower one (a phone, a tablet: W78b, W120) the
+ * three pairs of words are a line each, with the stepper and Book beneath, each the row's whole width (Device=mobile).
  *
  * W111 (WQ364): State=pre-selected (2295:36411, on a phone 2295:36433), as every row starts: the stepper on 0, and a
  * public session's price as one person's, "£15 per person" (a full one's reads so too, as drawn). Book stays
  * pressable at 0: pressed there, nothing is booked and the row asks for the number (`prompted`), as a product's sizes
- * are asked for (SizeField): Copy 12 in Text/Error, 8px under the stepper, which is on Surface/Card Error.
+ * are asked for (SizeField): Copy 12 in Text/Error, 8px under the stepper, which is on Surface/Card Error. W120 (WQ409):
+ * at 0 Book looks disabled, as "Full" does, and says so to a screen reader, but is pressed as before.
  *
  * State=Member (credits, a member's price) waits for sign-in (WQ64): the member line belongs beside the price.
  */
@@ -154,11 +153,11 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false, 
   const { price, left } = sessionRowWords(session, chosen, full)
 
   return (
-    <li className={ROOM}>
+    <li>
       <div data-book="session" data-session={session.id} data-session-state={full ? 'full' : 'bookable'} className={`${ROW} ${full ? 'bg-surface-card-disabled' : 'bg-surface-card'}`}>
         <Words session={session} band={isPrivate ? privateBand(session.band) : session.band} price={price} left={left} priceChanges />
         {full ? (
-          <div className="relative flex @min-[640px]:shrink-0 @min-[640px]:justify-end">
+          <div className="relative flex xl:shrink-0 xl:justify-end">
             <ActionsRoom />
             <SecondaryButton disabled className={IN_THE_ROOM}>
               Full
@@ -166,7 +165,7 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false, 
           </div>
         ) : (
           // Stacked: the stepper, its words, then Book. On one line the words are under the stepper and Book, both's width.
-          <div className="grid gap-8 @min-[640px]:shrink-0 @min-[640px]:grid-cols-[auto_auto]">
+          <div className="grid gap-8 xl:shrink-0 xl:grid-cols-[auto_auto]">
             <QuantityStepper
               value={chosen}
               min={0}
@@ -174,14 +173,14 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false, 
               onChange={onPeople}
               label={`Number of people, ${time}`}
               {...(asksForPeople ? { wrong: true, describedBy: promptId } : {})}
-              className="w-full @min-[640px]:w-auto"
+              className="w-full xl:w-auto"
             />
             {asksForPeople ? (
-              <p id={promptId} role="alert" data-book="choose-people" className="text-copy-12 text-text-error @min-[640px]:col-span-2 @min-[640px]:row-start-2">
+              <p id={promptId} role="alert" data-book="choose-people" className="text-copy-12 text-text-error xl:col-span-2 xl:row-start-2">
                 {CHOOSE_PEOPLE}
               </p>
             ) : null}
-            <Button aria-label={`Book ${time}`} aria-disabled={asking} onClick={asking ? undefined : onBook} className="w-full @min-[640px]:col-start-2 @min-[640px]:row-start-1 @min-[640px]:w-auto">
+            <Button aria-label={`Book ${time}`} aria-disabled={asking || chosen === 0} onClick={asking ? undefined : onBook} className={`w-full xl:col-start-2 xl:row-start-1 xl:w-auto ${chosen === 0 ? LOOKS_DISABLED : ''}`}>
               Book
             </Button>
           </div>
@@ -212,10 +211,10 @@ export function MoveSessionRow({ session, current, people, onMove }: MoveSession
   const taken = session.state === 'full' || session.mostPeople < 1
   const full = taken && !current
   return (
-    <li className={ROOM}>
+    <li>
       <div data-book="session" data-session={session.id} data-session-state={current ? 'current' : full ? 'full' : 'bookable'} className={`${ROW} ${full ? 'bg-surface-card-disabled' : 'bg-surface-card'}`}>
         <Words session={session} band={session.band} price={rowPrice(session.price)} left={taken ? FULLY_BOOKED : spotsLine(session.spotsLeft)} />
-        <div className="relative flex @min-[640px]:shrink-0 @min-[640px]:justify-end">
+        <div className="relative flex xl:shrink-0 xl:justify-end">
           <MoveRoom />
           {current ? (
             <p className={`${SMALL_SECONDARY_BUTTON} ${IN_THE_ROOM}`}>
@@ -252,22 +251,22 @@ export function SessionRowLoading({ moving = false }: { moving?: boolean }) {
   const bar = (first: string, second: string, place: string) => (
     <div className={`${PAIR} ${place}`}>
       {/* Stacked, the first bar takes the room up to the second, as the words do. */}
-      <Bar words={first} className="min-w-0 flex-1 text-label-12 @min-[640px]:flex-none" />
+      <Bar words={first} className="min-w-0 flex-1 text-label-12 xl:flex-none" />
       <Bar words={second} className="text-copy-12 whitespace-nowrap" />
     </div>
   )
   return (
-    <li aria-hidden="true" className={ROOM}>
+    <li aria-hidden="true">
       <div data-book="session" data-session-state="loading" className={`${ROW} bg-surface-card-disabled`}>
         <Details>
           {bar('08:00', '60 min', TIME)}
           {bar('Contrast Therapy', 'Off-Peak', SERVICE)}
           {bar('£15', '3 Spots Left', PRICE)}
         </Details>
-        <div className="rounded-[2px] bg-surface-card @min-[640px]:shrink-0">
+        <div className="rounded-[2px] bg-surface-card xl:shrink-0">
           {moving ? <MoveRoom /> : <ActionsRoom />}
           {/* Stacked, the bar is the row's width and a button's height. */}
-          <div className="invisible @min-[640px]:hidden">
+          <div className="invisible xl:hidden">
             <Button tabIndex={-1} className="w-full">
               Book
             </Button>

@@ -3,6 +3,9 @@
 // on a running site (staff app repo, briefs/W78b-logs/tools/book-widths.cjs). It draws nothing and the site never
 // runs it: it reads boxes.
 
+/** W120 (WQ410): how far the panel is inside the window's edges: 24px where its rows are one line (`xl`, from 1280px), else 12. */
+export const panelInset = (): number => (window.innerWidth >= 1280 ? 24 : 12)
+
 /** Half a pixel either way is the browser's own rounding; a whole pixel is something out of its place. */
 const SLACK = 1
 

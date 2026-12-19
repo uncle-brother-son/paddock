@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Icon } from '@/components/brand/Icon'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 import { BookSessions } from '@/components/modules/booking/BookSessions'
-import { STEP_ROW } from '@/components/modules/booking/columns'
+import { PANEL_BELOW, PANEL_INSET, STEP_ROW } from '@/components/modules/booking/columns'
 import { useDaySessions } from '@/components/modules/booking/useDaySessions'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
@@ -81,9 +81,10 @@ function MoveChoice({ view, openOn, reads, today, onMove, onClose }: ChoiceProps
  * (MoveConfirmPopup, through MoveChange.tsx). It opens on the booking's own day, whose "Current" row says where it is now.
  * Public sessions only, without the Public / Private toggle Figma draws (WQ248).
  *
- * It opens and closes as the add-ons panel does (AddOnsPanel: 12px inside every edge of the window, up from below over the
- * long duration with its shade, a layer of its own inside the page), and by the same popup rules (usePopup): focus moves to
- * Close, the page behind is inert and doesn't scroll; Esc, Close and the shade close it; focus goes back to what opened it.
+ * It opens and closes as the add-ons panel does (AddOnsPanel: up from below over the long duration with its shade, a layer
+ * of its own inside the page), and by the same popup rules (usePopup): focus moves to Close, the page behind is inert and
+ * doesn't scroll; Esc, Close and the shade close it; focus goes back to what opened it. It is as far inside the window's
+ * edges as the booking panel is: 12px, or 24px where its rows are one line (W120, WQ410: PANEL_INSET).
  */
 export function MovePanel({ open, today, reads = BOOK_READS, ...choice }: Omit<ChoiceProps, 'reads'> & { open: boolean; reads?: BookReads | undefined; today?: string | undefined }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -116,7 +117,7 @@ export function MovePanel({ open, today, reads = BOOK_READS, ...choice }: Omit<C
           data-theme="dark"
           data-move="panel"
           // Shut, it waits just below the window; shown at once on opening, so Close can take the focus, and hidden once it has slid away.
-          className={`absolute inset-12 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-long ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
+          className={`absolute ${PANEL_INSET} flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-long ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : `invisible ${PANEL_BELOW} transition-[translate,visibility]`}`}
         >
           {/* Its words are its name: "Close". Outside what scrolls, so it stays put. W92z2 (the W92z audit's M-a11y 7): the
               first thing in the panel, as it is the first to have the focus: Tab then goes on into the panel (it was the

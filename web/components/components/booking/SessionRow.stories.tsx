@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
-import { expect, userEvent, within } from 'storybook/test'
+import { expect, fn, userEvent, within } from 'storybook/test'
 
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
 import { CHOOSE_PEOPLE } from '@/lib/book/book'
@@ -16,14 +16,15 @@ type KeptProps = {
   start?: number
   /** Book was pressed with nobody chosen. */
   prompted?: boolean
+  onBook?: () => void
 }
 
 /** A row with its stepper kept, in a list as the panel holds it; `loading` draws the loading row in its place. */
-function Kept({ session, loading = false, start = 1, prompted = false }: KeptProps) {
+function Kept({ session, loading = false, start = 1, prompted = false, onBook = () => undefined }: KeptProps) {
   const [people, setPeople] = useState(start)
   return (
-    // The sessions column on a desktop: 13 of the panel's columns.
-    <ul className="max-w-[746px]">{loading ? <SessionRowLoading /> : <SessionRow session={session} people={people} onPeople={setPeople} onBook={() => undefined} prompted={prompted} />}</ul>
+    // The sessions column in Figma's 1440 window: 13 of the panel's columns (W120: 733, the panel being 24px inside it).
+    <ul className="max-w-[733px]">{loading ? <SessionRowLoading /> : <SessionRow session={session} people={people} onPeople={setPeople} onBook={onBook} prompted={prompted} />}</ul>
   )
 }
 
@@ -46,25 +47,28 @@ const near = (height: number, figma: number, lines: number) => height <= figma +
 
 /**
  * Figma "SessionRow", State=Non Member, Device=desktop (784:5620): Surface/Card, 16px inside, 65px tall: the time
- * over its length (a 100px column), the service over its band, the price over the spots left (a 160px column), then
- * the stepper and Book, 8px apart, each 33px tall. W93a (WQ235): the price's
- * column has 24px inside its left edge, so its words start 136 from the stepper, not Figma's 160.
+ * over its length, the service over its band, the price over the spots left, then the stepper and Book, 8px apart,
+ * each 33px tall. W120 (WQ409): the three columns are the same width, 163, sharing what the stepper and Book leave
+ * (Figma's are 100, what is left, and 160). W93a (WQ235): the price's has 24px inside its left edge.
  */
 export const NonMember: Story = {
   play: async ({ canvas, canvasElement }) => {
     const row = rowIn(canvasElement)
-    await expect(round(box(row).height, box(row).width)).toEqual([65, 746])
+    await expect(round(box(row).height, box(row).width)).toEqual([65, 733])
     await expect([getComputedStyle(row).paddingLeft, getComputedStyle(row).borderRadius]).toEqual(['16px', '4px'])
     const [time, length, service, band, price, spots] = [...row.querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
     await expect([time, length, service, band, price, spots].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15', '3 Spots Left'])
     await expect([getComputedStyle(time).textTransform, getComputedStyle(time).fontWeight, getComputedStyle(length).fontWeight, getComputedStyle(length).fontSize]).toEqual(['uppercase', '500', '400', '12px'])
-    await expect(round(box(length).top - box(time).bottom, box(service).left - box(time).left, box(spots).left - box(price).left)).toEqual([8, 100, 0])
+    await expect(round(box(length).top - box(time).bottom, box(spots).left - box(price).left)).toEqual([8, 0])
+    await expect(box(service).left - box(time).left).toBeCloseTo(163.5, 0)
     const stepper = canvas.getByRole('group', { name: 'Number of people, 08:00' })
     const book = canvas.getByRole('button', { name: 'Book 08:00' })
-    await expect(round(box(book).left - box(stepper).right, box(stepper).height, box(book).height, box(row).right - box(book).right, box(stepper).left - box(price).left)).toEqual([8, 33, 33, 16, 136])
-    // The column itself is still Figma's 160, with the 24px inside its left edge (WQ235).
-    const priceColumn = price.parentElement as HTMLElement
-    await expect([Math.round(box(priceColumn).width), getComputedStyle(priceColumn).paddingLeft, Math.round(box(stepper).left - box(priceColumn).right)]).toEqual([160, '24px', 0])
+    await expect(round(box(book).left - box(stepper).right, box(stepper).height, box(book).height, box(row).right - box(book).right)).toEqual([8, 33, 33, 16])
+    const columns = [time, service, price].map((words) => words.parentElement as HTMLElement) as [HTMLElement, HTMLElement, HTMLElement]
+    for (const column of columns) await expect(box(column).width).toBeCloseTo(163.5, 0)
+    await expect([getComputedStyle(columns[2]).paddingLeft, Math.round(box(stepper).left - box(columns[2]).right)]).toEqual(['24px', 0])
+    // With one person chosen Book is the normal button (W120).
+    await expect([getComputedStyle(book).backgroundColor, getComputedStyle(book).color, book.getAttribute('aria-disabled')]).toEqual([painted(row, 'bg-surface-secondary'), painted(row, 'text-text-secondary', 'color'), 'false'])
     // Up to the most the session allows (3 spots left), where plus is dimmed and does nothing; from 1 the minus goes to 0 (W111).
     const [fewer, more] = [canvas.getByRole('button', { name: 'One fewer' }), canvas.getByRole('button', { name: 'One more' })]
     await expect(fewer).toHaveAttribute('aria-disabled', 'false')
@@ -78,27 +82,42 @@ export const NonMember: Story = {
 
 /**
  * W111 (WQ364): State=pre-selected (2295:36411), as a row starts: the stepper on 0 with its minus dimmed, the price one
- * person's ("£15 per person"), and Book as pressable as ever. At 1 the row is State=Non Member, as drawn.
+ * person's ("£15 per person"). W120 (WQ409): Book has the look of a disabled button and says so, but is not `disabled`:
+ * it can be reached and pressed, and then the row asks for the number. At 1 the row is State=Non Member, as drawn.
  */
 export const PreSelected: Story = {
-  args: { start: 0 },
-  play: async ({ canvas, canvasElement }) => {
+  args: { start: 0, onBook: fn() },
+  play: async ({ args, canvas, canvasElement }) => {
     const row = rowIn(canvasElement)
     await expect([...row.querySelectorAll('p')].map((words) => words.textContent)).toEqual(['08:00', '60 min', 'Contrast Therapy', 'Off-Peak', '£15 per person', '3 Spots Left'])
-    await expect(round(box(row).height, box(row).width)).toEqual([65, 746])
+    await expect(round(box(row).height, box(row).width)).toEqual([65, 733])
     const number = canvas.getByRole('status')
     await expect(number).toHaveTextContent('0')
     const [fewer, more] = [canvas.getByRole('button', { name: 'One fewer' }), canvas.getByRole('button', { name: 'One more' })]
     await expect(fewer).toHaveAttribute('aria-disabled', 'true')
-    await expect(canvas.getByRole('button', { name: 'Book 08:00' })).toHaveAttribute('aria-disabled', 'false')
+    const book = canvas.getByRole('button', { name: 'Book 08:00' })
+    const look = () => [getComputedStyle(book).backgroundColor, getComputedStyle(book).color, book.getAttribute('aria-disabled')]
+    const off = [painted(row, 'bg-surface-card-disabled'), painted(row, 'text-text-muted-primary', 'color'), 'true']
+    const normal = [painted(row, 'bg-surface-secondary'), painted(row, 'text-text-secondary', 'color'), 'false']
+    await expect(look()).toEqual(off)
+    // Pressable all the same, by mouse and by keyboard: never the HTML attribute.
+    await expect(book).toBeEnabled()
     await expect(canvas.queryByRole('alert')).toBeNull()
+    await userEvent.click(book)
+    await expect(args.onBook).toHaveBeenCalledTimes(1)
+    book.focus()
+    await expect(book).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await expect(args.onBook).toHaveBeenCalledTimes(2)
     await userEvent.click(more)
     await expect(number).toHaveTextContent('1')
+    await expect(look()).toEqual(normal)
     await expect([...row.querySelectorAll('p')].map((words) => words.textContent)[4]).toBe('£15')
     // And back down to 0, which is the least.
     await userEvent.click(fewer)
     await expect(number).toHaveTextContent('0')
     await expect(fewer).toHaveAttribute('aria-disabled', 'true')
+    await expect(look()).toEqual(off)
   },
 }
 
@@ -349,7 +368,7 @@ export const LoadingMobile: Story = {
   },
 }
 
-/** A row in a list of the width given, whatever the window's: what the row answers to (W78b, WQ78). */
+/** A row in a list of the width given: what the panel's sessions column is in some window (W120: 646px at 1280, 733 at 1440). */
 function InRoom({ width, session }: { width: number; session: PublicSession | PrivateSession }) {
   const [people, setPeople] = useState(1)
   return (
@@ -359,31 +378,47 @@ function InRoom({ width, session }: { width: number; session: PublicSession | Pr
   )
 }
 
+/** The five kinds of row a list can hold, one under the other as the panel has them. */
+function EveryKind({ width }: { width: number }) {
+  return (
+    <ul style={{ width }} className="flex flex-col gap-12">
+      <SessionRow session={samplePublic(SAMPLE_TODAY, '08:00', { band: 'Peak', price: '17.50' })} people={0} onPeople={() => undefined} onBook={() => undefined} />
+      <SessionRow session={samplePublic(SAMPLE_TODAY, '09:15', { service: 'Contrast Therapy Evening' })} people={3} onPeople={() => undefined} onBook={() => undefined} />
+      <SessionRow session={samplePrivate(SAMPLE_TODAY, '10:30', 120)} people={7} onPeople={() => undefined} onBook={() => undefined} />
+      <SessionRow session={samplePublic(SAMPLE_TODAY, '11:45', { state: 'full', spotsLeft: 0, mostPeople: 0 })} people={0} onPeople={() => undefined} onBook={() => undefined} />
+      <SessionRowLoading />
+    </ul>
+  )
+}
+
 /**
- * W78b (WQ78): the row answers to the room it has, not to the window. In the 1440 window: at 640px it is one line
- * (Device=desktop), every part on it and none over another; one pixel under, it is the stacked row (Device=mobile),
- * the stepper and Book each its whole width.
+ * W120 (WQ409): the time, the service and the price share equally what the stepper and Book leave, and every row's
+ * columns start at the same places, whatever is in it: a Peak price for one person, a long name, a private session, a full
+ * one, one still loading. At 733px (Figma's 1440 window) each is 163. At 646px, the narrowest a one-line row is (a window
+ * of 1280), the service keeps 137 and the price 148, so "Contrast Therapy" and "£17.50 per person" stay on a line each, and
+ * the time has what is left.
  */
-export const ByItsOwnWidth: Story = {
-  render: (args) => (
-    <div className="flex flex-col gap-16">
-      <InRoom width={640} session={args.session} />
-      <InRoom width={639} session={args.session} />
+export const ColumnsLineUp: Story = {
+  name: 'Equal columns, in line across every kind of row (W120)',
+  render: () => (
+    <div className="flex flex-col gap-32">
+      <EveryKind width={733} />
+      <EveryKind width={646} />
     </div>
   ),
   play: async ({ canvasElement }) => {
-    const [line, stacked] = [...canvasElement.querySelectorAll<HTMLElement>('[data-book="session"]')] as [HTMLElement, HTMLElement]
-    await expect(Math.round(box(line).height)).toBe(65)
-    const [, , service, , price] = [...line.querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
-    const book = within(line).getByRole('button', { name: 'Book 08:00' })
-    const stepper = within(line).getByRole('group', { name: 'Number of people, 08:00' })
-    // The service's column is what is left: 137px, and "Contrast Therapy" is on one line in it, clear of the price,
-    // whose words start 24px inside their own column (WQ235): 161 from the service's, 136 from the stepper.
-    await expect(round(box(price).left - box(service).left, box(stepper).left - box(price).left, box(line).right - box(book).right)).toEqual([161, 136, 16])
-    await expect(Math.round(box(service).height)).toBe(9)
-    await expect(near(box(stacked).height, 165, 4)).toBe(true)
-    const wide = within(stacked).getByRole('button', { name: 'Book 08:00' })
-    await expect(Math.round(box(wide).width)).toBe(639 - 32)
+    await document.fonts.ready
+    const read = [...canvasElement.querySelectorAll('ul')].map((list) =>
+      [...list.querySelectorAll<HTMLElement>('[data-book="session"]')].map((row) => {
+        const words = [...row.querySelectorAll<HTMLElement>('p')]
+        const columns = [words[0]!, words[2]!, words[4]!].map((first) => box(first.parentElement as HTMLElement))
+        // Where each starts and how wide it is, then where the stepper (or the room kept for it) starts.
+        return round(...columns.flatMap((column) => [column.left - box(row).left, column.width]), box(row.lastElementChild!).left - box(row).left)
+      }),
+    )
+    await expect(read[0]).toEqual(Array.from({ length: 5 }, () => [16, 163, 179, 163, 343, 163, 506]))
+    await expect(read[1]).toEqual(Array.from({ length: 5 }, () => [16, 118, 134, 137, 271, 148, 419]))
+    for (const peak of [...canvasElement.querySelectorAll('ul')].map((list) => list.querySelectorAll('p')[4]!)) await expect([peak.textContent, linesOf(peak)]).toEqual(['£17.50 per person', 1])
   },
 }
 
@@ -406,7 +441,7 @@ const privateNamed = (time: string, service: string) =>
   samplePrivate(SAMPLE_TODAY, time, 60, { service, prices: [{ from: 1, to: 6, price: '170.00' }, ...[7, 8, 9, 10].map((people) => ({ from: people, to: people, price: `${170 + (people - 6) * 15}.00` }))] })
 
 /**
- * W93a (WQ235): where it touched. At the narrowest a row is one line (640px: a window of about 1245) the service's
+ * W93a (WQ235): where it touched. At the narrowest a row is one line (646px: a window of 1280) the service's
  * column is 137px, and a name that fills it ended against the price ("PRIVATE" against "£170", seen live). The
  * price's column now keeps 24px clear inside its left edge: whatever the name (one that fills its column, one that
  * wraps in it), its letters end 24px or more short of the price's. Public rows share the column.
@@ -415,10 +450,10 @@ export const NameClearOfPrice: Story = {
   name: 'A long name, 24px clear of the price (WQ235)',
   render: () => (
     <div className="flex flex-col gap-16">
-      <InRoom width={640} session={privateNamed('08:00', 'Contrast Private')} />
-      <InRoom width={640} session={privateNamed('09:15', 'Sauna & Ice Private')} />
-      <InRoom width={640} session={privateNamed('10:30', 'Contrast Therapy Private')} />
-      <InRoom width={640} session={samplePublic(SAMPLE_TODAY, '11:45', { service: 'Contrast Therapy Evening' })} />
+      <InRoom width={646} session={privateNamed('08:00', 'Contrast Private')} />
+      <InRoom width={646} session={privateNamed('09:15', 'Sauna & Ice Private')} />
+      <InRoom width={646} session={privateNamed('10:30', 'Contrast Therapy Private')} />
+      <InRoom width={646} session={samplePublic(SAMPLE_TODAY, '11:45', { service: 'Contrast Therapy Evening' })} />
     </div>
   ),
   play: async ({ canvasElement }) => {

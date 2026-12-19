@@ -14,6 +14,7 @@ import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
 
 import { BookingPanel, type BookEdit } from './BookingPanel'
+import { panelInset } from './fits'
 import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleQuote, sampleReads, sampleSessionsWithFull } from './sample-book'
 
 type Day = 'available' | 'full' | 'loading' | 'none'
@@ -134,14 +135,14 @@ const bookForOne = async (row: HTMLElement, time = '08:00') => {
 /** The panel, once it has slid into its place and the day's sessions are in. */
 const opened = async ({ canvasElement }: Parameters<Play>[0], rows = 5) => {
   const dialog = canvasElement.querySelector('[role="dialog"]') as HTMLElement
-  await waitFor(() => expect(Math.round(box(dialog).top)).toBe(12), { timeout: 3000 })
+  await waitFor(() => expect(Math.round(box(dialog).top)).toBe(panelInset()), { timeout: 3000 })
   if (rows > 0) await waitFor(() => expect(dialog.querySelectorAll('[data-session-state]:not([data-session-state="loading"])')).toHaveLength(rows), { timeout: 3000 })
   return { dialog, panel: within(dialog) }
 }
 
 /**
  * Figma "BookingPanel", Step=sessions, View=public, Member=no, Day=available, Device=desktop (1174:13206; over a
- * page 931:10453): a Dark panel 12px inside every edge of the window, 80px down to the calendar (6 of its 24
+ * page 931:10453): a Dark panel 24px inside every edge of the window (W120, WQ410; Figma's 12), 80px down to the calendar (6 of its 24
  * columns, from the 2nd) and the day's heading (13 columns, from the 10th), with Close at its top right. It opens on
  * the first day with a session to book (WQ65): Thursday the 12th, chosen in the calendar.
  */
@@ -149,7 +150,7 @@ export const Public: Story = {
   play: async (context) => {
     const { dialog, panel } = await opened(context)
     await expect([dialog.getAttribute('aria-modal'), dialog.dataset.theme, dialog.getAttribute('aria-label')]).toEqual(['true', 'dark', 'Book'])
-    await expect(round(box(dialog).left, window.innerWidth - box(dialog).right, window.innerHeight - box(dialog).bottom)).toEqual([12, 12, 12])
+    await expect(round(box(dialog).left, window.innerWidth - box(dialog).right, window.innerHeight - box(dialog).bottom)).toEqual([24, 24, 24])
     await expect(getComputedStyle(dialog).borderRadius).toBe('4px')
     const close = panel.getByRole('button', { name: 'Close' })
     await expect(close).toHaveFocus()
@@ -193,8 +194,10 @@ export const Public: Story = {
     // Esc shuts it, and focus goes back to what opened it; the page's own Book opens it again, on a fresh visit.
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
+    // Shut, it waits wholly below the window, its 24px counted (W120), so the next opening starts from out of sight.
+    await expect(Math.round(box(dialog).top)).toBe(window.innerHeight)
     await userEvent.click(within(context.canvasElement).getByRole('button', { name: 'Book' }))
-    await waitFor(() => expect(Math.round(box(dialog).top)).toBe(12), { timeout: 3000 })
+    await waitFor(() => expect(Math.round(box(dialog).top)).toBe(panelInset()), { timeout: 3000 })
     await waitFor(() => expect(rowsIn(dialog)).toHaveLength(5))
   },
 }
@@ -230,7 +233,7 @@ export const SignedInBar: Story = {
     await expect(within(account).getByRole('button', { name: 'Log in' })).toBe(logOut)
     await expect(round(box(account).top - box(calendar).bottom, box(account).height)).toEqual([12, 49])
     // The panel is as it was.
-    await expect(Math.round(box(dialog).top)).toBe(12)
+    await expect(Math.round(box(dialog).top)).toBe(24)
     await expect(panel.getByRole('button', { name: 'Thursday 12 November 2026' })).toHaveAttribute('aria-pressed', 'true')
     await expect(rowsIn(dialog)).toHaveLength(5)
   },

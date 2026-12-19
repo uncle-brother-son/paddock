@@ -3,6 +3,7 @@ import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
+import { panelInset } from '@/components/modules/booking/fits'
 import { SAMPLE_ADD_ONS, sampleDaySessions, sampleReads } from '@/components/modules/booking/sample-book'
 import { fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { DaySessions } from '@/lib/book/api'
@@ -143,7 +144,7 @@ async function opened(canvasElement: HTMLElement): Promise<HTMLElement> {
   await fontIn(press)
   await userEvent.click(press)
   const panel = panelOf(canvasElement)
-  await waitFor(() => expect(Math.round(box(panel).top)).toBe(12), { timeout: 3000 })
+  await waitFor(() => expect(Math.round(box(panel).top)).toBe(panelInset()), { timeout: 3000 })
   await dayRead(panel)
   return panel
 }
@@ -206,7 +207,7 @@ const PEAK_ROWS = [
 // The panel
 
 /**
- * Figma's panel (1174:15819, 1174:13345): 12 inside the window's every edge over the shade, Close at its top right. It
+ * Figma's panel (1174:15819, 1174:13345): 24 inside the window's every edge (W120, WQ410; Figma's 12) over the shade, Close at its top right. It
  * opens on the booking's own day, in the booking panel's two columns: the calendar with the account bar 12 under it, and
  * the day, the line of what a public session is 12 under it, the card that says what is moving 32 under that, and the
  * sessions 32 under that, each a line 65 tall, 12 apart: "Current" on the booking's own, which is nothing to press, and
@@ -223,7 +224,7 @@ export const Panel: Story = {
     await expect(within(canvasElement).getByRole('dialog', { name: 'Choose a new time' })).toBe(panel)
     await expect(document.activeElement).toBe(within(panel).getByRole('button', { name: 'Close' }))
     await expect(cardOf(canvasElement).closest('[inert]')).not.toBeNull()
-    await expect(round(box(panel).left, box(panel).top, window.innerWidth - box(panel).right, window.innerHeight - box(panel).bottom)).toEqual([12, 12, 12, 12])
+    await expect(round(box(panel).left, box(panel).top, window.innerWidth - box(panel).right, window.innerHeight - box(panel).bottom)).toEqual([24, 24, 24, 24])
     await expect(panel).toHaveAttribute('data-theme', 'dark')
 
     await expect(dayOf(panel)).toBe('Thursday 12 November')
@@ -254,6 +255,9 @@ export const Panel: Story = {
     // The rows' columns line up, whichever button a row has.
     const price = (row: HTMLElement): number => Math.round(box(within(row).getByText('£15')).left)
     await expect(price(current)).toBe(price(next))
+    // W120 (WQ409): the time, the service and the price share equally what the button leaves.
+    const widths = [...next.querySelectorAll('p')].filter((_, index) => index % 2 === 0).map((words) => Math.round(box(words.parentElement as HTMLElement).width))
+    await expect(new Set(widths).size).toBe(1)
     await expect(within(next).getByRole('button', { name: 'Move here, 09:15' })).toBeEnabled()
     for (const asked of [story.quotes, story.presses]) await expect(asked).toEqual([])
     await noSideways()
@@ -593,7 +597,7 @@ export const BackToChoose: Story = {
     const panel = await opened(canvasElement)
     const popup = await figmasMove(canvasElement, panel)
     await userEvent.click(within(popup).getByRole('button', { name: 'Back' }))
-    await waitFor(() => expect(Math.round(box(panel).top)).toBe(12), { timeout: 3000 })
+    await waitFor(() => expect(Math.round(box(panel).top)).toBe(panelInset()), { timeout: 3000 })
     await gone(popup)
     await dayRead(panel)
     await expect(dayOf(panel)).toBe('Saturday 14 November')
@@ -919,7 +923,7 @@ export const Refused: Story = {
     await expect([popup.querySelector('[data-move="summary"]'), said(popup, 'note'), buttonWords(popup)]).toEqual([null, null, ['Back']])
     await waitFor(() => expect(story.reads).toBe(2))
     await userEvent.click(within(popup).getByRole('button', { name: 'Back' }))
-    await waitFor(() => expect(Math.round(box(panel).top)).toBe(12), { timeout: 3000 })
+    await waitFor(() => expect(Math.round(box(panel).top)).toBe(panelInset()), { timeout: 3000 })
     await gone(popup)
     await expect(dayOf(panel)).toBe('Saturday 14 November')
     await toFriday(canvasElement, panel)

@@ -7,7 +7,7 @@ import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { BookingQuote } from '@/lib/book/api'
 
 import { BookingPanel } from './BookingPanel'
-import { misfitsIn } from './fits'
+import { misfitsIn, panelInset } from './fits'
 import { SAMPLE_ADD_ONS, SAMPLE_TODAY, sampleDays, sampleLongSessions, sampleNoSessions, sampleQuote, sampleReads } from './sample-book'
 
 /** What a group pays for one of the long day's public sessions (£165 each), as booking-quote answers; a private one is the sample's. */
@@ -56,6 +56,27 @@ const misfits = (dialog: HTMLElement): string[] => {
   return misfitsIn(dialog)
 }
 
+/** Where a row's three columns start, from the row's left, and how wide each is. */
+const columnsOf = (row: HTMLElement) =>
+  [...row.querySelectorAll('p')]
+    .filter((_, index) => index % 2 === 0)
+    .map((words) => box(words.parentElement!))
+    .map((column) => [Math.round(column.left - box(row).left), Math.round(column.width)])
+
+/**
+ * W120 (WQ409, WQ410): the panel's inset on all four sides and its rows, which turn together at 1280: 12px with every row
+ * stacked, 24px with every row one line, whose columns start at the same places whatever the row (a full one, a long name).
+ */
+const insetAndRows = async (dialog: HTMLElement) => {
+  const oneLine = window.innerWidth >= 1280
+  const inset = oneLine ? 24 : 12
+  await expect([box(dialog).left, box(dialog).top, window.innerWidth - box(dialog).right, window.innerHeight - box(dialog).bottom].map(Math.round)).toEqual([inset, inset, inset, inset])
+  const rows = rowsIn(dialog)
+  await expect(rows.map((row) => getComputedStyle(row).flexDirection)).toEqual(rows.map(() => (oneLine ? 'row' : 'column')))
+  if (oneLine) for (const row of rows) await expect(columnsOf(row)).toEqual(columnsOf(rows[0]!))
+  return oneLine ? columnsOf(rows[0]!) : null
+}
+
 /** The walk through the panel at one width; it ends on the add-ons step, where the accessibility check then runs. */
 const fitsAt =
   (width: number): Play =>
@@ -63,7 +84,7 @@ const fitsAt =
     await expect(window.innerWidth).toBe(width)
     const dialog = canvasElement.querySelector('[role="dialog"]') as HTMLElement
     const panel = within(dialog)
-    await waitFor(() => expect(Math.round(box(dialog).top)).toBe(12), { timeout: 3000 })
+    await waitFor(() => expect(Math.round(box(dialog).top)).toBe(panelInset()), { timeout: 3000 })
     await waitFor(() => expect(rowsIn(dialog)).toHaveLength(3), { timeout: 3000 })
     await document.fonts.ready
     await waitFor(() => expect(document.fonts.check(fontOf(rowsIn(dialog)[0]!.querySelector('p')!))).toBe(true))
@@ -75,6 +96,7 @@ const fitsAt =
       if (found.length > 0) wrong[state] = found
     }
 
+    const columns = await insetAndRows(dialog)
     look('public sessions')
     // W111 (WQ364): Book pressed with nobody chosen, its words on the row.
     await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
@@ -88,6 +110,7 @@ const fitsAt =
 
     await userEvent.click(panel.getByRole('radio', { name: 'Private' }))
     await waitFor(() => expect(rowsIn(dialog)).toHaveLength(2))
+    await expect(await insetAndRows(dialog)).toEqual(columns)
     const morePrivate = within(rowsIn(dialog)[0]!).getByRole('button', { name: 'One more' })
     for (let people = 1; people <= 10; people += 1) await userEvent.click(morePrivate)
     await expect(rowsIn(dialog)[0]!).toHaveTextContent('10 People')
@@ -108,6 +131,8 @@ const fitsAt =
     await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
     look('add-ons, none chosen')
+    // The other step keeps the panel where it was.
+    await expect(Math.round(box(dialog).top)).toBe(panelInset())
     await userEvent.click(panel.getByRole('button', { name: 'Add One Towel Hire' }))
     await waitFor(() => expect(within(panel.getByRole('region', { name: 'Add ons' })).getAllByRole('button', { name: 'One more' })).toHaveLength(1))
     await userEvent.click(within(panel.getByRole('region', { name: 'Add ons' })).getByRole('button', { name: 'One more' }))
@@ -144,6 +169,13 @@ export const Width1024: Story = {
   play: fitsAt(1024),
 }
 
+/** W120 (WQ410): the widest window with stacked rows and the panel 12px inside it; one pixel more, and both change. */
+export const Width1279: Story = {
+  globals: { viewport: { value: 'w1279', isRotated: false } },
+  play: fitsAt(1279),
+}
+
+/** W120 (WQ410): the narrowest window with one-line rows and the panel 24px inside it. */
 export const Width1280: Story = {
   globals: { viewport: { value: 'w1280', isRotated: false } },
   play: fitsAt(1280),

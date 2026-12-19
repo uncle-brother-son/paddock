@@ -25,6 +25,12 @@ const SECONDARY_HOVER = 'transition-colors duration-long ease-smooth enabled:hov
 /** State=disabled, the same for both types. */
 const DISABLED = 'disabled:cursor-default disabled:bg-surface-card-disabled disabled:text-text-muted-primary'
 
+/**
+ * W120 (WQ409): State=disabled to look at, on a button that can still be pressed and reached (a session's Book with
+ * nobody chosen, whose press asks for the number). Given with `aria-disabled`, never `disabled`, which would stop the press.
+ */
+export const LOOKS_DISABLED = 'aria-disabled:bg-surface-card-disabled aria-disabled:text-text-muted-primary'
+
 /** State=loading: the fill of its type at rest (a mouse changes nothing), the label muted. */
 const LOADING = {
   primary: 'cursor-default bg-surface-secondary text-text-muted-secondary',

@@ -12,11 +12,21 @@
 //   wraps as it does on a phone when it no longer fits on a line (SessionRow, the add-on cards);
 // - once the wide column is down to 334px too, the free columns give way. At 768px the two columns are side by side,
 //   each about as wide as the phone's one.
-// From 1424px every column is exactly on the panel's grid, as drawn. Below 768px the step is one column (the page
+// From 1440px, Figma's frame, every column is exactly on the panel's grid (W120: with 24px round the panel). Below 768px the step is one column (the page
 // grid's six), and none of this applies.
 //
 // One column of the 24 is (100% - 23 gutters) / 24 of the row's own width, its margins being padding outside that.
 // The classes are written out whole: Tailwind reads them as text.
+
+// W120 (WQ410): the panel is 12px inside every edge of the window while its sessions' rows are stacked, and 24px while
+// they are one line. Both turn at the same breakpoint, `xl` (a window of 1280px): PANEL_INSET here, and every `xl:` class
+// in components/components/booking/SessionRow.tsx. At 1280 the sessions column is then 646px. Change them together.
+
+/** The panel's place: 12px inside every edge of the window, 24px where its rows are one line. The Move panel's too. */
+export const PANEL_INSET = 'inset-12 xl:inset-24'
+
+/** Shut, the panel waits just below the window: its own height and the room it keeps from the edge. */
+export const PANEL_BELOW = 'translate-y-[calc(100%_+_var(--spacing-12))] xl:translate-y-[calc(100%_+_var(--spacing-24))]'
 
 /** The step's row from 768px: the page grid's margins and gutter, as a row whose parts are sized below. */
 export const STEP_ROW = 'md:flex md:overflow-visible md:pb-0'

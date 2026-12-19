@@ -122,6 +122,8 @@ const preview: Preview = {
         // W92i: a phone a little narrower than the Mobile frame, where the card popup's Expiry and Security code stop fitting side by side.
         w375: { name: 'Phone 375', styles: { width: '375px', height: '667px' }, type: 'mobile' },
         w1024: { name: 'Small laptop 1024', styles: { width: '1024px', height: '768px' }, type: 'tablet' },
+        // W120 (WQ410): the two sides of the booking panel's switch to one-line rows and a 24px inset.
+        w1279: { name: 'Just under a laptop 1279', styles: { width: '1279px', height: '800px' }, type: 'desktop' },
         w1280: { name: 'Laptop 1280', styles: { width: '1280px', height: '800px' }, type: 'desktop' },
         w1920: { name: 'Wide desktop 1920', styles: { width: '1920px', height: '1080px' }, type: 'desktop' },
       },
