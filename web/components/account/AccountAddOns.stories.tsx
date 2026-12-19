@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
+import { misfitsIn, panelInset } from '@/components/modules/booking/fits'
 import { SAMPLE_ADD_ONS } from '@/components/modules/booking/sample-book'
 import { fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { CustomerBookingDetail } from '@/contracts/customer-account'
@@ -59,7 +60,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const on = (device: 'desktop' | 'mobile' | 'w320') => ({ globals: { viewport: { value: device, isRotated: false } } })
+const on = (device: 'desktop' | 'mobile' | 'w320' | 'w1279' | 'w1280') => ({ globals: { viewport: { value: device, isRotated: false } } })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What the plays measure and press
@@ -93,7 +94,7 @@ async function opened(canvasElement: HTMLElement): Promise<HTMLElement> {
   await fontIn(press)
   await userEvent.click(press)
   const panel = panelOf(canvasElement)
-  await waitFor(() => expect(Math.round(box(panel).top)).toBe(12), { timeout: 3000 })
+  await waitFor(() => expect(Math.round(box(panel).top)).toBe(panelInset()), { timeout: 3000 })
   return panel
 }
 
@@ -178,7 +179,7 @@ export const PanelCloseFirstMobile: Story = {
 }
 
 /**
- * Figma's panel (1399:34483) with its choice: 12 inside the window's every edge over the shade, "Close" at its top right;
+ * Figma's panel (1399:34483) with its choice: 24 inside the window's every edge (W120, WQ410; Figma's 12) over the shade, "Close" at its top right;
  * "Add ons" over the cards, three to a row and 4 apart; at the right "Your booking" with who is on it ("You Booked", "1
  * Guest Booked"), the add-ons to add, the total, Continue to payment the card's whole width, and the note. Every figure
  * is the Worker's, as WQ123 writes money ("£3", where the frame has "£3.00"). Left open, for the a11y check.
@@ -194,7 +195,7 @@ export const Panel: Story = {
     await expect(canvasElement.querySelector('[data-booking-detail]')?.closest('[inert]')).not.toBeNull()
     await figmasChoice(panel)
 
-    await expect(round(box(panel).left, box(panel).top, window.innerWidth - box(panel).right, window.innerHeight - box(panel).bottom)).toEqual([12, 12, 12, 12])
+    await expect(round(box(panel).left, box(panel).top, window.innerWidth - box(panel).right, window.innerHeight - box(panel).bottom)).toEqual([24, 24, 24, 24])
     await expect(panel).toHaveAttribute('data-theme', 'dark')
     const close = within(panel).getByRole('button', { name: 'Close' })
     await expect(round(box(close).top - box(panel).top, box(panel).right - box(close).right)).toEqual([12, 12])
@@ -274,6 +275,36 @@ export const NothingChosenMobile: Story = {
     await expect(totalOf(panel)).toBe('£0')
     await noSideways()
   },
+}
+
+/**
+ * W120 (WQ410): the panel is as far inside the window's edges as the booking panel, turning at the same width: 12px at
+ * 1279, 24px at 1280, with nothing overlapping or cut off at either; shut, it is wholly below the window.
+ */
+const insetAt =
+  (inset: number): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    const panel = await opened(canvasElement)
+    await figmasChoice(panel)
+    await expect(round(box(panel).left, box(panel).top, window.innerWidth - box(panel).right, window.innerHeight - box(panel).bottom)).toEqual([inset, inset, inset, inset])
+    await expect(misfitsIn(panel)).toEqual([])
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(panel).not.toBeVisible(), { timeout: 3000 })
+    await expect(Math.round(box(panel).top)).toBe(window.innerHeight)
+  }
+
+export const PanelAt1279: Story = {
+  name: 'The panel at 1279, 12px inside the window',
+  ...on('w1279'),
+  beforeEach: changeWorld(),
+  play: insetAt(12),
+}
+
+export const PanelAt1280: Story = {
+  name: 'The panel at 1280, 24px inside the window',
+  ...on('w1280'),
+  beforeEach: changeWorld(),
+  play: insetAt(24),
 }
 
 /** On a phone, the booking panel's own phone layout: the cards, then "Your booking" under them, in one column that scrolls. Left open. */
@@ -560,7 +591,7 @@ export const PayAndBack: Story = {
 
     const before = story.quotes.length
     await userEvent.click(within(popup).getByRole('button', { name: 'Back' }))
-    await waitFor(() => expect(Math.round(box(panel).top)).toBe(12), { timeout: 3000 })
+    await waitFor(() => expect(Math.round(box(panel).top)).toBe(panelInset()), { timeout: 3000 })
     await gone(popup)
     await asked(panel, '£15')
     await expect(linesOf(panel).slice(2, 4)).toEqual([

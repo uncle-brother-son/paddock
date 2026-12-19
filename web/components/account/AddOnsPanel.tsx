@@ -8,7 +8,7 @@ import { SummarySession } from '@/components/components/booking/SummarySession'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 import { useAccount } from '@/components/frame/useAccount'
 import { AddOnCards } from '@/components/modules/booking/AddOnCards'
-import { FREE_ONE, FREE_TWO, SEVEN_COLUMNS, STEP_ROW } from '@/components/modules/booking/columns'
+import { FREE_ONE, FREE_TWO, PANEL_BELOW, PANEL_INSET, SEVEN_COLUMNS, STEP_ROW } from '@/components/modules/booking/columns'
 import { Button } from '@/components/ui/buttons/Button'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { BusyNote } from '@/components/ui/Spinner'
@@ -159,8 +159,8 @@ function AddOnsChoice({ view, addOns, quantities, onQuantities, writes, token, o
  * is on it already, the add-ons to add, the total and Continue to payment, which opens the pay popup
  * (components/account/AddOnsChange.tsx). Drawn at 1440 only; on a phone it is the booking panel's own phone layout.
  *
- * It opens and closes as the booking panel does (components/modules/booking/BookingPanel.tsx: 12px inside every edge of
- * the window, up from below over the long duration, its shade with it), but as a layer of its own inside the page, as the
+ * It opens and closes as the booking panel does (components/modules/booking/BookingPanel.tsx: as far inside the
+ * window's edges, 12px or from 1280px 24 (PANEL_INSET, W120), up from below over the long duration, its shade with it), but as a layer of its own inside the page, as the
  * account's popups are, so its shade covers the header too. By the build standards (usePopup): focus moves to Close, the
  * page behind is inert and doesn't scroll; Esc, Close and the shade close it; focus goes back to what opened it.
  *
@@ -193,7 +193,7 @@ export function AddOnsPanel({ open, ...choice }: ChoiceProps & { open: boolean }
           data-theme="dark"
           data-add-ons="panel"
           // Shut, it waits just below the window; shown at once on opening, so Close can take the focus, and hidden once it has slid away.
-          className={`absolute inset-12 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-long ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
+          className={`absolute ${PANEL_INSET} flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-long ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : `invisible ${PANEL_BELOW} transition-[translate,visibility]`}`}
         >
           {/* Its words are its name: "Close". Outside what scrolls, so it stays put. W92z2 (the W92z audit's M-a11y 7): the
               first thing in the panel, as it is the first to have the focus: Tab then goes on into the panel (it was the

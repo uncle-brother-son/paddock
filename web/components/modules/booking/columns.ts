@@ -22,7 +22,7 @@
 // they are one line. Both turn at the same breakpoint, `xl` (a window of 1280px): PANEL_INSET here, and every `xl:` class
 // in components/components/booking/SessionRow.tsx. At 1280 the sessions column is then 646px. Change them together.
 
-/** The panel's place: 12px inside every edge of the window, 24px where its rows are one line. The Move panel's too. */
+/** The panel's place: 12px inside every edge of the window, 24px where its rows are one line. The account's Move and Add-ons panels' too. */
 export const PANEL_INSET = 'inset-12 xl:inset-24'
 
 /** Shut, the panel waits just below the window: its own height and the room it keeps from the edge. */
