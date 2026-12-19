@@ -18,14 +18,14 @@ describe('the info under the form', () => {
       phone: { text: '07484754422', href: 'tel:07484754422' },
       address: {
         lines: ['The Paddock, Old Town,', 'Hebden Bridge, HX7 8SW'],
-        href: 'https://www.google.com/maps/search/?api=1&query=The%20Paddock%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW',
+        href: 'https://www.google.com/maps/dir/?api=1&destination=The%20Paddock%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW&destination_place_id=ChIJH9aN9bvre0gR3kba6QGx0ew',
       },
     })
   })
 
-  it('a Maps link in Site settings is used in place of the search', () => {
+  it('a Maps link in Site settings is used in place of the directions', () => {
     expect(contactInfo({ ...SETTINGS, mapsLink: ' https://maps.app.goo.gl/abc ' }).address?.href).toBe('https://maps.app.goo.gl/abc')
-    expect(contactInfo({ ...SETTINGS, mapsLink: '  ' }).address?.href).toContain('https://www.google.com/maps/search/')
+    expect(contactInfo({ ...SETTINGS, mapsLink: '  ' }).address?.href).toContain('https://www.google.com/maps/dir/')
   })
 
   it('a phone typed with spaces is shown as typed and dialled without them', () => {
