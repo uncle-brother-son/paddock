@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor } from 'storybook/test'
 
+import { MotionProviders } from '@/components/providers/MotionProviders'
 import { painted } from '@/components/ui/story-kit'
 import { MAP_CREDIT } from '@/lib/map/place'
 
@@ -131,10 +132,176 @@ export const TheMap: Story = {
     await expect([tile.ok, (await tile.arrayBuffer()).byteLength > 1000]).toEqual([true, true])
     await expect(read.filter((address) => address.origin !== window.location.origin)).toEqual([])
     await expect({ cookies: document.cookie, local: localStorage.length, session: sessionStorage.length }).toEqual(before)
-    // The wheel is the page's: the map takes no part in it.
+    // The wheel alone is the page's: the map takes no part in it (W140: ctrl or cmd with it zooms the map).
     const wheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
     map.querySelector('canvas')!.dispatchEvent(wheel)
     await expect(wheel.defaultPrevented).toBe(false)
+  },
+}
+
+/** Where the pin is from the middle of the map, which it opens on: [0, 0] until the map is moved or zoomed round another place. */
+const pinFromMiddle = (map: HTMLElement): [number, number] => {
+  const pin = box(map.querySelector('[role="img"]')!)
+  const whole = box(map)
+  return [Math.round(pin.left + pin.width / 2 - (whole.left + whole.width / 2)), Math.round(pin.top + pin.height / 2 - (whole.top + whole.height / 2))]
+}
+
+/** The message over the map (W140), once it is there. */
+const messageOn = async (map: HTMLElement): Promise<HTMLElement> => {
+  await waitFor(() => expect(map.querySelector('[data-address="map-message"]')).not.toBeNull())
+  return map.querySelector('[data-address="map-message"]') as HTMLElement
+}
+
+/** The module on a page that Lenis scrolls, as the site's are, with room above and below (W140). */
+const onALenisPage: Story['render'] = (args) => (
+  <MotionProviders>
+    <div className="h-[1200px]" />
+    <Address {...args} />
+    <div className="h-[1200px]" />
+  </MotionProviders>
+)
+
+/** Until neither the page nor the pin has moved for four frames: a scroll's or a swipe's momentum is over. */
+const atRest = async (map: HTMLElement) => {
+  let same = 0
+  let before = ''
+  while (same < 4) {
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    const now = `${window.scrollY} ${pinFromMiddle(map).join(' ')}`
+    same = now === before ? same + 1 : 0
+    before = now
+  }
+}
+
+/** The map drawn, in the window, with Lenis running and everything still. */
+const mapInView = async (canvasElement: HTMLElement): Promise<HTMLElement> => {
+  const { section, map } = parts(canvasElement)
+  window.scrollTo(0, window.scrollY + box(section).top)
+  await mapDrawn(canvasElement)
+  await waitFor(() => expect(document.documentElement.classList.contains('lenis')).toBe(true))
+  map.scrollIntoView({ block: 'start', behavior: 'instant' })
+  await atRest(map)
+  await waitFor(() => expect(pinFromMiddle(map)).toEqual([0, 0]))
+  return map
+}
+
+/**
+ * W140: the wheel alone scrolls the page past the map and the map says how to zoom it, in the site's words and type:
+ * MapLibre's own grey message is not on the page. With ctrl (cmd on a Mac, where MapLibre waits for that key) the wheel
+ * zooms the map, round the place under the mouse, and the page is not scrolled as well: the wheel goes no further than the
+ * map, where Lenis would take a cmd wheel.
+ */
+export const WheelOnTheMap: Story = {
+  name: 'The wheel scrolls the page; ctrl or cmd and the wheel zoom the map',
+  globals: DESKTOP,
+  render: onALenisPage,
+  play: async ({ canvasElement }) => {
+    const map = await mapInView(canvasElement)
+    const canvas = map.querySelector('canvas') as HTMLCanvasElement
+    await expect(map.querySelector('.maplibregl-cooperative-gesture-screen')).toBeNull()
+    const reachedThePage: Event[] = []
+    const count = (event: Event) => reachedThePage.push(event)
+    window.addEventListener('wheel', count)
+    try {
+      const turn = (keys: { ctrlKey?: boolean; metaKey?: boolean }) => {
+        // A quarter of the way in from the map's top left corner: a zoom round there moves the pin from the middle.
+        const at = { clientX: box(map).left + box(map).width / 4, clientY: box(map).top + box(map).height / 4 }
+        const wheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true, ...at, ...keys })
+        canvas.dispatchEvent(wheel)
+        return wheel
+      }
+      const pageWas = window.scrollY
+      const alone = turn({})
+      // It reaches the page, and Lenis scrolls the page for it, past the map (Lenis takes it with preventDefault, on the
+      // window: "The map is drawn from the site's own files" shows that the map itself leaves the wheel alone).
+      await expect(reachedThePage.includes(alone)).toBe(true)
+      await waitFor(() => expect(window.scrollY - pageWas).toBeGreaterThan(60))
+      const message = await messageOn(map)
+      const onAMac = navigator.userAgent.includes('Mac')
+      await expect([message.textContent, message.dataset.shown, message.getAttribute('aria-hidden')]).toEqual([`Use ${onAMac ? 'cmd' : 'ctrl'} + scroll to zoom the map`, 'true', 'true'])
+      // Over the whole map, in the popups' shade, the words on a white card in Copy 14, in the middle.
+      const card = message.firstElementChild as HTMLElement
+      await expect([near(box(message).width), near(box(message).height)]).toEqual([near(box(map).width), near(box(map).height)])
+      await expect([getComputedStyle(message).backgroundColor, getComputedStyle(card).backgroundColor, getComputedStyle(card).fontSize]).toEqual([painted(card, 'bg-object-dark-shade'), 'rgb(255, 255, 255)', '14px'])
+      await expect([near(box(card).left + box(card).width / 2 - box(map).left), near(box(card).top + box(card).height / 2 - box(map).top)]).toEqual([near(box(map).width / 2), near(box(map).height / 2)])
+      // It goes again a second after the last turn of the wheel.
+      await waitFor(() => expect(message.dataset.shown).toBe('false'), { timeout: 3000 })
+      // The map did not move for the wheel alone.
+      await expect(pinFromMiddle(map)).toEqual([0, 0])
+      for (const keys of [{ ctrlKey: true }, ...(onAMac ? [{ metaKey: true }] : [])]) {
+        await atRest(map)
+        const was = { pin: pinFromMiddle(map), page: window.scrollY }
+        const zoom = turn(keys)
+        await expect([zoom.defaultPrevented, reachedThePage.includes(zoom)]).toEqual([true, false])
+        // Zoomed out round the place under the mouse: the pin moves towards it, and the page stays where it was.
+        await waitFor(() => expect(pinFromMiddle(map)).not.toEqual(was.pin), { timeout: 3000 })
+        await atRest(map)
+        await expect([window.scrollY, message.dataset.shown]).toEqual([was.page, 'false'])
+      }
+    } finally {
+      window.removeEventListener('wheel', count)
+      window.scrollTo(0, 0)
+    }
+  },
+}
+
+type Cdp = { send: (method: string, params?: Record<string, unknown>) => Promise<unknown> }
+
+/**
+ * W140 (W138's report): on a phone one finger on the map scrolls the page, as anywhere else, and the map says "Use two
+ * fingers to move the map"; two fingers move it and the page stays. The page is scrolled by Lenis as the site's are. The
+ * fingers are the browser's own (its DevTools protocol, as in StripsUnderAFinger.stories.tsx), which only the test run
+ * has: in Storybook itself this is the map on a page, to try by hand.
+ */
+export const FingersOnTheMap: Story = {
+  name: 'One finger scrolls the page; two fingers move the map',
+  globals: MOBILE,
+  render: onALenisPage,
+  play: async ({ canvasElement }) => {
+    const map = await mapInView(canvasElement)
+    if (!('__vitest_browser__' in window)) return
+    const { cdp } = (await import('vitest/browser')) as unknown as { cdp: () => Cdp }
+    const fingers = cdp()
+    /** Fingers put down a little apart across the map, a third of the way down the window, and moved `down` pixels together. */
+    const swipe = async (count: 1 | 2, down: number, went: (page: number, pin: number) => Promise<void>) => {
+      await atRest(map)
+      map.scrollIntoView({ block: 'start', behavior: 'instant' })
+      await atRest(map)
+      const before = { page: window.scrollY, pin: pinFromMiddle(map)[1] }
+      const frame = window.frameElement?.getBoundingClientRect()
+      const scale = frame ? frame.width / window.innerWidth : 1
+      const at = (part: number) =>
+        [box(map).left + box(map).width / 3, box(map).left + (box(map).width * 2) / 3].slice(0, count).map((x) => ({
+          x: (frame?.left ?? 0) + x * scale,
+          y: (frame?.top ?? 0) + (window.innerHeight / 3 + down * part) * scale,
+        }))
+      const start = at(0)
+      await fingers.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: start })
+      try {
+        for (let step = 1; step <= 5; step += 1) await fingers.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(step / 5) })
+        await waitFor(() => went(window.scrollY - before.page, pinFromMiddle(map)[1] - before.pin), { timeout: 3000 })
+      } finally {
+        await fingers.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+    }
+    await fingers.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
+    try {
+      await swipe(1, -200, async (page, pin) => {
+        await expect(page).toBeGreaterThan(120)
+        await expect(pin).toBe(0)
+      })
+      const message = await messageOn(map)
+      await expect([message.textContent, message.dataset.shown]).toEqual(['Use two fingers to move the map', 'true'])
+      await waitFor(() => expect(message.dataset.shown).toBe('false'), { timeout: 3000 })
+      await swipe(2, 150, async (page, pin) => {
+        await expect(pin).toBeGreaterThan(100)
+        await expect(page).toBe(0)
+      })
+      await expect(message.dataset.shown).toBe('false')
+    } finally {
+      await fingers.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      window.scrollTo(0, 0)
+    }
   },
 }
 

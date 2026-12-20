@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { AREA, LAYERS, tileAt, tilesOf, ZOOMS } from '../../scripts/map/extract-tiles.mjs'
 
-import { CLOSEST_ZOOM, directionsLink, FIRST_ZOOM, MAP_AREA, MAP_BOUNDS, MAP_CREDIT, PADDOCK, TILE_ZOOMS, TILES_PATH, WORKER_PATH } from './place'
+import { CLOSEST_ZOOM, directionsLink, FIRST_ZOOM, gestureWords, MAP_AREA, MAP_BOUNDS, MAP_CREDIT, PADDOCK, TILE_ZOOMS, TILES_PATH, WORKER_PATH } from './place'
 import { MAP_FONT, MAP_TOKENS, mapStyle, type MapColours } from './style'
 
 // W116 (WQ393): the Address module's map is the site's own. These hold the pieces to each other: the tiles in
@@ -131,6 +131,11 @@ describe('what the map sends a visitor to', () => {
   it("the credit names the data's owner and goes to its licence", () => {
     expect(MAP_CREDIT).toEqual({ words: '© OpenStreetMap', href: 'https://www.openstreetmap.org/copyright' })
   })
+
+  it('the message on the map names two fingers on a touch screen, and the key the map waits for with the wheel (W140)', () => {
+    expect([gestureWords('touch', false), gestureWords('touch', true)]).toEqual(['Use two fingers to move the map', 'Use two fingers to move the map'])
+    expect([gestureWords('wheel', false), gestureWords('wheel', true)]).toEqual(['Use ctrl + scroll to zoom the map', 'Use cmd + scroll to zoom the map'])
+  })
 })
 
 describe('the map is asked for only where it is drawn', () => {
@@ -143,9 +148,11 @@ describe('the map is asked for only where it is drawn', () => {
     for (const file of ['components/modules/content/Address.tsx', 'components/modules/AddressModule.tsx', 'lib/map/place.ts', 'lib/contact/address.ts']) expect(read(file), file).not.toMatch(/from 'maplibre-gl|import\('maplibre-gl|address-map-start/)
   })
 
-  it('the wheel never zooms it, it never turns or tilts, and it stores nothing', () => {
+  it('one finger and the wheel are the page’s (W140), it never turns or tilts, and it stores nothing', () => {
     const starter = read('components/modules/content/address-map-start.ts')
-    for (const off of ['scrollZoom: false', 'dragRotate: false', 'pitchWithRotate: false', 'touchPitch: false', 'attributionControl: false']) expect(starter, off).toContain(off)
+    for (const off of ['cooperativeGestures: true', 'dragRotate: false', 'pitchWithRotate: false', 'touchPitch: false', 'attributionControl: false']) expect(starter, off).toContain(off)
+    // ctrl or cmd and the wheel zoom it: the wheel's zoom is MapLibre's default, so nothing may switch it off.
+    expect(starter).not.toMatch(/scrollZoom/)
     for (const file of ['components/modules/content/address-map-start.ts', 'components/modules/content/AddressMap.tsx']) expect(read(file), file).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/)
   })
 })

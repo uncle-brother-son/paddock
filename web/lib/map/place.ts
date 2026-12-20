@@ -38,6 +38,14 @@ export const TILES_PATH = '/map/tiles/{z}/{x}/{y}.pbf'
  */
 export const WORKER_PATH = '/map/maplibre-gl-worker.js'
 
+/**
+ * W140 (Wayne): one finger and the wheel are the page's, so the map never holds a page being scrolled past it. Two
+ * fingers move the map; ctrl and the wheel zoom it (cmd on a Mac, as MapLibre takes it there; a trackpad's pinch too).
+ * What the map says when it is given one of the page's: `touch` for one finger, `wheel` for the wheel alone.
+ */
+export type MapGesture = 'touch' | 'wheel'
+export const gestureWords = (gesture: MapGesture, onAMac: boolean): string => (gesture === 'touch' ? 'Use two fingers to move the map' : `Use ${onAMac ? 'cmd' : 'ctrl'} + scroll to zoom the map`)
+
 /** What the map's data asks to be said beside it, and where its licence is. */
 export const MAP_CREDIT = { words: '© OpenStreetMap', href: 'https://www.openstreetmap.org/copyright' } as const
 

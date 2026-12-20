@@ -22,6 +22,12 @@ const PIN = 'size-16 rounded-full border-2 border-white bg-surface-secondary'
 /** What the card that stands in for the map says. */
 export const DIRECTIONS_WORDS = 'Get directions on Google Maps'
 
+/**
+ * How long the message on the map stays after the last finger or wheel turn that called it up, in milliseconds, before
+ * it fades: as long as MapLibre's own stays (W140).
+ */
+const MESSAGE_STAYS = 1000
+
 type AddressMapProps = {
   /** The pin's name for a screen reader: the club's. */
   place: string
@@ -35,7 +41,9 @@ type AddressMapProps = {
 /**
  * The Address module's map (W116, WQ393; Figma 2296:40667): the site's own map of Hebden Bridge and Old Town, with a
  * pin on The Paddock. Nothing is asked of another company and nothing is stored, so it needs no cookie choice and is
- * simply there. It is dragged, pinched and zoomed as any map; the mouse's wheel scrolls the page, never the map.
+ * simply there. One finger and the mouse's wheel scroll the page, past the map as anywhere else (W140): two fingers
+ * move and pinch it, ctrl (cmd on a Mac) and the wheel zoom it, and a message over the map says so when one finger or
+ * the wheel alone is used on it.
  *
  * The map library is a large file, so it is asked for only when the module is within about a window of being seen;
  * until then, and while it draws, the box is the map's own ground at its full size, so nothing moves when it comes.
@@ -48,15 +56,25 @@ type AddressMapProps = {
 export function AddressMap({ place, directions, loader = loadMap, className }: AddressMapProps) {
   const frame = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<'waiting' | 'drawing' | 'ready' | 'failed'>('waiting')
+  // The words stay when the message fades, so they don't go before it has.
+  const [message, setMessage] = useState<{ words: string; shown: boolean } | null>(null)
 
   useEffect(() => {
     const element = frame.current
     if (!element) return
     let gone = false
     let stop: (() => void) | null = null
+    let fade: number | undefined
     const end = () => {
+      window.clearTimeout(fade)
       stop?.()
       stop = null
+    }
+    const pageGesture = (words: string) => {
+      if (gone) return
+      setMessage({ words, shown: true })
+      window.clearTimeout(fade)
+      fade = window.setTimeout(() => setMessage((now) => (now ? { ...now, shown: false } : now)), MESSAGE_STAYS)
     }
     const fail = () => {
       if (gone) return
@@ -68,7 +86,7 @@ export function AddressMap({ place, directions, loader = loadMap, className }: A
       loader()
         .then(({ startMap }) => {
           if (gone) return
-          stop = startMap({ frame: element, pin: { name: place, className: PIN }, onReady: () => (gone ? undefined : setState('ready')), onFail: fail })
+          stop = startMap({ frame: element, pin: { name: place, className: PIN }, onReady: () => (gone ? undefined : setState('ready')), onFail: fail, onPageGesture: pageGesture })
         })
         .catch(fail)
     }
@@ -121,6 +139,22 @@ export function AddressMap({ place, directions, loader = loadMap, className }: A
         >
           {MAP_CREDIT.words}
         </SiteLink>
+      ) : null}
+      {/*
+        W140: what the map says when one finger or the wheel alone is used on it, over the whole map in the popups' own
+        shade, the words on a card as the credit's. It fades in and out over the long duration, as every fade a mouse
+        calls up does (WQ307). A screen reader is told nothing:
+        it moves the map by the keyboard, not by fingers or the wheel (MapLibre's own message is hidden from it too).
+      */}
+      {message ? (
+        <div
+          aria-hidden="true"
+          data-address="map-message"
+          data-shown={message.shown}
+          className={`pointer-events-none absolute inset-0 grid place-items-center p-16 overlay-shade transition-opacity duration-long ease-smooth ${message.shown ? 'opacity-100' : 'opacity-0'}`}
+        >
+          <span className="rounded-s bg-white p-12 text-center text-copy-14 text-text-primary">{message.words}</span>
+        </div>
       ) : null}
     </div>
   )

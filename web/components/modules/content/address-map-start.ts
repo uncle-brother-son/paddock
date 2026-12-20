@@ -3,7 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl'
 
 import { fontFacesOf, fontSourceFor } from '@/lib/checkout/field-look'
-import { CLOSEST_ZOOM, FIRST_ZOOM, MAP_BOUNDS, PADDOCK, TILE_ZOOMS, WORKER_PATH } from '@/lib/map/place'
+import { CLOSEST_ZOOM, FIRST_ZOOM, gestureWords, MAP_BOUNDS, PADDOCK, TILE_ZOOMS, WORKER_PATH } from '@/lib/map/place'
 import { MAP_TOKENS, mapStyle, type MapColours } from '@/lib/map/style'
 
 // W116 (WQ393): the part of the Address module's map that needs the map library. AddressMap.tsx asks for this file
@@ -18,6 +18,8 @@ export type MapStartFacts = {
   onReady: () => void
   /** Something it needs could not be had before it first drew: the style, a tile, the worker. */
   onFail: () => void
+  /** One finger or the wheel alone was used on the map, which leaves them to the page: what to tell the visitor. */
+  onPageGesture: (words: string) => void
 }
 
 /** Draws the map; what it answers takes it away again. Throws where the browser cannot draw one (no WebGL). */
@@ -36,7 +38,7 @@ function coloursOf(frame: HTMLElement): MapColours {
   return Object.fromEntries(Object.entries(MAP_TOKENS).map(([part, token]) => [part, colour(token)])) as MapColours
 }
 
-export const startMap: MapStart = ({ frame, pin, onReady, onFail }) => {
+export const startMap: MapStart = ({ frame, pin, onReady, onFail, onPageGesture }) => {
   const origin = window.location.origin
   const type = getComputedStyle(frame)
   // The site's own font file, by the address the page already has it at (as the checkout hands it to Stripe's fields).
@@ -50,8 +52,9 @@ export const startMap: MapStart = ({ frame, pin, onReady, onFail }) => {
     minZoom: TILE_ZOOMS[0],
     maxZoom: CLOSEST_ZOOM,
     maxBounds: [[...MAP_BOUNDS[0]], [...MAP_BOUNDS[1]]],
-    // WQ393: it is dragged and zoomed as any map is (a pinch, a double press, the keyboard), but the wheel scrolls the page.
-    scrollZoom: false,
+    // WQ393, W140: one finger and the wheel scroll the page, past the map as anywhere else. Two fingers drag and pinch
+    // it, ctrl (cmd on a Mac) and the wheel zoom it; a double press and the keyboard work as on any map.
+    cooperativeGestures: true,
     // North stays up and the map stays flat: nothing here turns or tilts it.
     dragRotate: false,
     pitchWithRotate: false,
@@ -61,6 +64,19 @@ export const startMap: MapStart = ({ frame, pin, onReady, onFail }) => {
   })
   map.touchZoomRotate.disableRotation()
   map.keyboard.disableRotation()
+
+  // MapLibre's own message (grey, in its type, over everything on the page) is taken away: AddressMap draws the site's.
+  // MapLibre still names it as it shows and hides it, which does nothing once it is out of the page.
+  frame.querySelector('.maplibregl-cooperative-gesture-screen')?.remove()
+  // The bypass key is MapLibre's own choice (cmd where the browser says Mac), so the words name the key it waits for.
+  const onAMac = navigator.userAgent.includes('Mac')
+  map.on('cooperativegestureprevented', ({ gestureType }) => onPageGesture(gestureWords(gestureType === 'touch_pan' ? 'touch' : 'wheel', onAMac)))
+  // A wheel the map has taken (it zooms, and says so by preventDefault) goes no further: Lenis, which listens on the
+  // window, lets a ctrl wheel by but not a cmd one, and would scroll the page under the map as it zooms.
+  const keepTaken = (event: WheelEvent) => {
+    if (event.defaultPrevented) event.stopPropagation()
+  }
+  frame.addEventListener('wheel', keepTaken, { passive: true })
 
   const dot = frame.ownerDocument.createElement('div')
   dot.className = pin.className
@@ -77,5 +93,8 @@ export const startMap: MapStart = ({ frame, pin, onReady, onFail }) => {
   map.on('error', () => {
     if (!drawn) onFail()
   })
-  return () => map.remove()
+  return () => {
+    frame.removeEventListener('wheel', keepTaken)
+    map.remove()
+  }
 }
