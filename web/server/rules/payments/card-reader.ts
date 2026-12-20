@@ -1,0 +1,277 @@
+// New in W131 (WQ477): the card reader driven from here, over the internet, with Stripe's API (its "server-driven
+// integration"; docs read 20 Dec 2026). The Terminal SDK in the staff app talked to the reader over the club's own
+// network, which Retool's frame stops the browser from reaching, so no card could be taken. Only how the card is
+// collected changed: the PaymentIntent is still made with its order or booking change, under that record's key
+// (orders/reader-intent.ts, bookings/flow.ts), the SetupIntent by payments/terminal.ts, and what happened is still
+// recorded by the finalise, cancel and saved-card routes, which read Stripe for themselves.
+//
+// What Stripe really does (checked in test mode, 20 Dec 2026), which the rules below rest on:
+// - A PaymentIntent is charged once: sent to a reader again after it was paid, it is refused (`intent_invalid_state`).
+// - Sent again under the same key, Stripe answers the first answer and asks the reader nothing.
+// - `cancel_action` is refused (`terminal_reader_busy`) only while the card is being processed. After a payment has gone
+//   through it answers 200, so its 200 alone never means "nothing was taken": the intent is read again.
+// - A reader takes a new payment in place of one still waiting for its card, and then shows only the new one. So a
+//   cancel first reads what the reader is asking for, and leaves another desk's payment alone.
+import 'server-only'
+import Stripe from 'stripe'
+import type { CancelOnReaderOutput, CardReadersOutput, ReaderActionInput, ReaderProgressOutput, StartOnReaderOutput } from '@/contracts'
+import type { Db } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
+import { stripeIdempotencyKey } from '@/server/http/idempotency'
+import { isWorkerFlow, readFlow } from '@/server/rules/orders/reader-flow'
+import type { StripeClient } from '@/server/stripe/client'
+import { NoTimeLeft, sendOptions, type StripeTiming } from '@/server/stripe/deadline'
+import { readStripeFailure } from '@/server/stripe/outcome'
+import { NO_TERMINAL_LOCATION_MESSAGE } from './terminal'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The Stripe step of a record's one send to a reader: `<orderId>:reader-process`, as every other Stripe key is built. */
+export const READER_PROCESS_STEP = 'reader-process'
+
+/** The card Stripe's simulated reader is given on a test key. */
+export const TEST_CARD = '4242424242424242'
+
+export const READER_WORDS = {
+  unreachable: "The card reader isn't answering: check it's on and connected to Wi-Fi.",
+  busy: 'The card reader is busy with another payment or an update. Wait a moment, then try again.',
+  notHere: "That card reader isn't one of the club's. Press Connect Reader and pick it again.",
+  notWaiting: 'This payment is no longer waiting for a card.',
+  otherCustomer: 'This card save was started for another customer, so the reader was not asked for a card.',
+  alreadySent: 'This payment was already sent to a card reader.',
+  startNoAnswer: "Stripe didn't answer, so the card reader may not have been asked for the card.",
+  tooLate: 'Cannot cancel now — the card is already being processed. Wait for it to finish.',
+  alreadyTaken: 'Too late to cancel: the card has already gone through.',
+  cancelUnreachable: "The card reader isn't answering, so it couldn't be told to stop.",
+  cancelNoAnswer: "Stripe didn't answer, so the card reader may still be asking for the card. Press Cancel again.",
+  cancelRefused: (why: string): string => `The card reader couldn't be told to stop: ${why}`,
+  startRefused: (why: string): string => `The card reader couldn't be asked for the card: ${why}`,
+  declined: (why: string | null): string => `The card was declined${why ? `: ${why}` : '.'}`,
+  failed: (why: string | null): string => `The card reader couldn't take the card${why ? `: ${why}` : '.'}`,
+} as const
+
+type Reader = Stripe.Terminal.Reader
+type Intent = { kind: 'payment'; intent: Stripe.PaymentIntent } | { kind: 'setup'; intent: Stripe.SetupIntent }
+
+/** The intent a press is about, found from its own record: the staff app never names a PaymentIntent. */
+type Target =
+  | { kind: 'payment'; recordId: string; intentId: string; saveCard: boolean; waiting: boolean }
+  | { kind: 'setup'; recordId: string; intentId: string; customerId: string }
+  /** Its order or change is gone (undone), or never had an intent: there is nothing to collect. */
+  | { kind: 'none' }
+
+const ORDER_SQL = "SELECT payment_status, reader_payment FROM orders WHERE id = $1::uuid AND reader_payment->>'method' = 'reader'"
+
+async function findTarget(db: Db, input: ReaderActionInput): Promise<Target> {
+  if (input.setupIntentId) return { kind: 'setup', recordId: input.setupIntentId, intentId: input.setupIntentId, customerId: input.customerId ?? '' }
+  if (input.orderId) {
+    if (!UUID.test(input.orderId)) return { kind: 'none' }
+    const [order] = await db.query<{ payment_status: string; reader_payment: { payment_intent_id?: unknown; save_card?: unknown; compensation?: unknown } }>(ORDER_SQL, [input.orderId])
+    const record = order?.reader_payment
+    if (!record || typeof record.payment_intent_id !== 'string') return { kind: 'none' }
+    return {
+      kind: 'payment',
+      recordId: input.orderId,
+      intentId: record.payment_intent_id,
+      saveCard: record.save_card === true,
+      waiting: order?.payment_status === 'pending' && !record.compensation,
+    }
+  }
+  const pendingId = input.pendingId ?? ''
+  const flow = UUID.test(pendingId) ? await readFlow(db, pendingId) : null
+  if (!flow || !isWorkerFlow(flow.snapshot) || !flow.payment_intent_id) return { kind: 'none' }
+  return { kind: 'payment', recordId: pendingId, intentId: flow.payment_intent_id, saveCard: false, waiting: flow.status === 'pending' }
+}
+
+const locationOf = (settingLocationId: string | undefined): string => {
+  const locationId = settingLocationId?.trim()
+  if (!locationId) throw new ApiError('INTERNAL', NO_TERMINAL_LOCATION_MESSAGE, { logDetail: 'TERMINAL_LOCATION_ID is not set' })
+  return locationId
+}
+
+const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === 'string' ? value : (value?.id ?? null))
+const isReader = (reader: Reader | Stripe.Terminal.DeletedReader): reader is Reader => !('deleted' in reader && reader.deleted)
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** What the reader is doing for this intent, or null when it is doing nothing, or something else. */
+function actionFor(reader: Reader | Stripe.Terminal.DeletedReader, intentId: string): Stripe.Terminal.Reader.Action | null {
+  const action = isReader(reader) ? reader.action : null
+  if (!action) return null
+  const asked = idOf(action.process_payment_intent?.payment_intent) ?? idOf(action.process_setup_intent?.setup_intent)
+  return asked === intentId ? action : null
+}
+
+async function readIntent(stripe: StripeClient, target: Exclude<Target, { kind: 'none' }>, options: Stripe.RequestOptions): Promise<Intent> {
+  return target.kind === 'payment'
+    ? { kind: 'payment', intent: await stripe.paymentIntents.retrieve(target.intentId, undefined, options) }
+    : { kind: 'setup', intent: await stripe.setupIntents.retrieve(target.intentId, undefined, options) }
+}
+
+/** The club's readers, for staff to pick from: those at TERMINAL_LOCATION_ID, whether on or off. */
+export async function listCardReaders(stripe: StripeClient, settingLocationId: string | undefined = process.env.TERMINAL_LOCATION_ID): Promise<CardReadersOutput> {
+  const location = locationOf(settingLocationId)
+  try {
+    const found = await stripe.terminal.readers.list({ location, limit: 100 })
+    return {
+      readers: found.data.map((reader) => ({
+        id: reader.id,
+        label: reader.label || reader.serial_number || reader.id,
+        // A reader Stripe gives no status for is offered: a start says if it isn't answering.
+        status: reader.status === 'offline' ? ('offline' as const) : ('online' as const),
+      })),
+    }
+  } catch (err) {
+    throw new ApiError('INTERNAL', `Failed to find the card readers: ${messageOf(err)}`, { logDetail: messageOf(err) })
+  }
+}
+
+/**
+ * Stripe's test-mode tap. Only ever on a test key and on one of Stripe's simulated readers: a live key, or one that
+ * doesn't say, sends nothing, so a real reader always waits for the customer's own card. True when a card was presented.
+ */
+export async function presentTestCard(stripe: StripeClient, reader: Reader, cardNumber: string): Promise<boolean> {
+  if (stripe.keyLivemode !== false || reader.livemode || !reader.device_type.startsWith('simulated_')) return false
+  await stripe.testHelpers.terminal.readers.presentPaymentMethod(reader.id, { type: 'card_present', card_present: { number: cardNumber } })
+  return true
+}
+
+export interface StartOptions {
+  settingLocationId?: string | undefined
+  timing?: StripeTiming
+  /** The card a simulated reader is given on a test key; null for none (a test that cancels). Nothing on a live key. */
+  testCard?: string | null
+}
+
+/**
+ * Asks the chosen reader for the card. The intent is the one its order or booking change already has, and it must still
+ * be waiting; the reader must be one at the club's location. One send per record, under `<record>:reader-process`,
+ * sent once more with the same key when Stripe gives no clear answer: a press repeated, or two at once, reach the same
+ * intent and the same key, and Stripe charges an intent once. Takes nothing itself: only the customer's card does.
+ * Answers as data, so the screen can undo the order; nothing is undone here.
+ */
+export async function startOnReader(db: Db, stripe: StripeClient, input: ReaderActionInput, options: StartOptions = {}): Promise<StartOnReaderOutput> {
+  const location = locationOf('settingLocationId' in options ? options.settingLocationId : process.env.TERMINAL_LOCATION_ID)
+  const target = await findTarget(db, input)
+  if (target.kind === 'none' || (target.kind === 'payment' && !target.waiting)) return { started: false, reason: 'not_waiting', message: READER_WORDS.notWaiting }
+
+  const send = () => sendOptions(options.timing)
+  let reader: Reader
+  try {
+    const found = await stripe.terminal.readers.retrieve(input.readerId, undefined, send())
+    if (!isReader(found) || idOf(found.location) !== location) return { started: false, reason: 'reader_not_here', message: READER_WORDS.notHere }
+    reader = found
+    if (target.kind === 'setup') {
+      // A card save has no record of its own, so whose it is comes from Stripe (FB17: the save checks it again).
+      const [customer] = UUID.test(target.customerId) ? await db.query<{ stripe_customer_id: string | null }>('SELECT stripe_customer_id FROM customers WHERE id = $1::uuid', [target.customerId]) : []
+      const setupIntent = await stripe.setupIntents.retrieve(target.intentId, undefined, send())
+      if (!customer?.stripe_customer_id || idOf(setupIntent.customer) !== customer.stripe_customer_id) return { started: false, reason: 'other_customer', message: READER_WORDS.otherCustomer }
+    }
+  } catch (err) {
+    // Only reads so far: the reader was asked nothing.
+    if (readStripeFailure(err).code === 'resource_missing') return { started: false, reason: 'reader_not_here', message: READER_WORDS.notHere }
+    return { started: false, reason: 'refused', message: READER_WORDS.startRefused(messageOf(err)) }
+  }
+
+  const key = stripeIdempotencyKey(target.recordId, READER_PROCESS_STEP)
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const request = sendOptions(options.timing, { idempotencyKey: key })
+      if (target.kind === 'payment') {
+        // `allow_redisplay` as the SDK's collect sent it: without it Stripe leaves no card to charge again.
+        const saving = target.saveCard ? { process_config: { allow_redisplay: 'always' as const } } : {}
+        await stripe.terminal.readers.processPaymentIntent(reader.id, { payment_intent: target.intentId, ...saving }, request)
+      } else {
+        await stripe.terminal.readers.processSetupIntent(reader.id, { setup_intent: target.intentId, allow_redisplay: 'always' }, request)
+      }
+      break
+    } catch (err) {
+      if (err instanceof NoTimeLeft && attempt === 1) return { started: false, reason: 'refused', message: READER_WORDS.startRefused("Stripe was too slow to answer, so it wasn't asked.") }
+      const failure = readStripeFailure(err)
+      if (failure.code === 'terminal_reader_offline' || failure.code === 'terminal_reader_timeout') return { started: false, reason: 'reader_unreachable', message: READER_WORDS.unreachable }
+      if (failure.code === 'terminal_reader_busy') return { started: false, reason: 'reader_busy', message: READER_WORDS.busy }
+      if (failure.code === 'intent_invalid_state') return { started: false, reason: 'not_waiting', message: READER_WORDS.notWaiting }
+      if (err instanceof Stripe.errors.StripeIdempotencyError) return { started: false, reason: 'refused', message: READER_WORDS.alreadySent }
+      if (failure.outcome === 'definite') return { started: false, reason: 'refused', message: READER_WORDS.startRefused(failure.message) }
+      if (attempt === 2 || err instanceof NoTimeLeft) return { started: false, reason: 'no_answer', message: READER_WORDS.startNoAnswer }
+    }
+  }
+
+  const testCard = options.testCard === undefined ? TEST_CARD : options.testCard
+  if (testCard !== null) {
+    // Test mode only (the guard is in presentTestCard). A tap that fails leaves the reader waiting, as a real one would.
+    await presentTestCard(stripe, reader, testCard).catch((err: unknown) => console.error('The simulated reader was not given its test card:', messageOf(err)))
+  }
+  return { started: true }
+}
+
+/** Why it failed, in words for staff. A decline's reason is Stripe's own sentence, which is written for the cardholder. */
+function failureWords(action: Stripe.Terminal.Reader.Action, found: Intent): string {
+  const intentError = found.kind === 'payment' ? found.intent.last_payment_error : found.intent.last_setup_error
+  const why = action.api_error?.message ?? action.failure_message ?? intentError?.message ?? null
+  const declined = action.failure_code === 'card_declined' || action.api_error?.type === 'card_error' || intentError?.type === 'card_error'
+  return declined ? READER_WORDS.declined(why) : READER_WORDS.failed(why)
+}
+
+/**
+ * How it is going, for the screen to ask every second or so. Success is the intent's own, never the reader's word for
+ * it; the screen then finalises, which reads Stripe again. An order already settled another way (reconcile, after 15
+ * minutes) is answered from its intent too. A read that fails is thrown: the screen asks again.
+ */
+export async function readerProgress(db: Db, stripe: StripeClient, input: ReaderActionInput): Promise<ReaderProgressOutput> {
+  const target = await findTarget(db, input)
+  if (target.kind === 'none') return { state: 'cancelled' }
+  const [found, reader] = await Promise.all([readIntent(stripe, target, {}), stripe.terminal.readers.retrieve(input.readerId)])
+  const status = found.intent.status
+  if (status === 'succeeded') return { state: 'succeeded' }
+  if (status === 'canceled') return { state: 'cancelled' }
+  if (status === 'processing') return { state: 'waiting' }
+  const action = actionFor(reader, target.intentId)
+  // Nothing, or another payment, on the reader: this one can no longer be tapped for.
+  if (!action) return { state: 'cancelled' }
+  if (action.status === 'failed') return { state: 'failed', message: failureWords(action, found) }
+  return { state: 'waiting' }
+}
+
+/**
+ * Tells the reader to stop asking for this card. `cancelled` is only ever said when it is true: Stripe accepted the
+ * cancel, or the reader had nothing of this payment's to stop, and the intent, read after that, wasn't paid. A refusal
+ * says why (too late while the card is being processed). Another payment on the reader is left alone. The press's own
+ * key, so a refused cancel can be pressed again, unlike a start. Changes no order: the screen's cancel does, after this.
+ */
+export async function cancelOnReader(db: Db, stripe: StripeClient, input: ReaderActionInput, pressKey: string, timing?: StripeTiming): Promise<CancelOnReaderOutput> {
+  const target = await findTarget(db, input)
+  if (target.kind === 'none') return { cancelled: true }
+  const taken: CancelOnReaderOutput = { cancelled: false, reason: 'already_taken', message: READER_WORDS.alreadyTaken }
+  const unclear: CancelOnReaderOutput = { cancelled: false, reason: 'no_answer', message: READER_WORDS.cancelNoAnswer }
+
+  let asking: boolean
+  try {
+    const [found, reader] = await Promise.all([readIntent(stripe, target, sendOptions(timing)), stripe.terminal.readers.retrieve(input.readerId, undefined, sendOptions(timing))])
+    if (found.intent.status === 'succeeded') return taken
+    asking = actionFor(reader, target.intentId)?.status === 'in_progress'
+  } catch {
+    return unclear
+  }
+
+  if (asking) {
+    const press = pressKey.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48)
+    try {
+      await stripe.terminal.readers.cancelAction(input.readerId, undefined, sendOptions(timing, { idempotencyKey: stripeIdempotencyKey(target.recordId, `reader-cancel.${press}`) }))
+    } catch (err) {
+      const failure = readStripeFailure(err)
+      if (failure.code === 'terminal_reader_busy') return { cancelled: false, reason: 'too_late', message: READER_WORDS.tooLate }
+      if (failure.code === 'terminal_reader_offline' || failure.code === 'terminal_reader_timeout') return { cancelled: false, reason: 'reader_unreachable', message: READER_WORDS.cancelUnreachable }
+      return failure.outcome === 'definite' ? { cancelled: false, reason: 'refused', message: READER_WORDS.cancelRefused(failure.message) } : unclear
+    }
+  }
+
+  // Stripe accepts a cancel after the card has gone through too, so the intent has the last word.
+  try {
+    const { intent } = await readIntent(stripe, target, sendOptions(timing))
+    if (intent.status === 'succeeded') return taken
+    if (intent.status === 'processing') return { cancelled: false, reason: 'too_late', message: READER_WORDS.tooLate }
+  } catch {
+    return unclear
+  }
+  return { cancelled: true }
+}

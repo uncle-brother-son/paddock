@@ -130,6 +130,37 @@ interface FakeSetupIntent {
   livemode: boolean
 }
 
+/** W131: a card reader, as Stripe's server-driven integration answers it. `busy`: a card is being processed on it. */
+interface FakeReader {
+  id: string
+  object: 'terminal.reader'
+  label: string
+  serial_number: string
+  status: 'online' | 'offline' | null
+  device_type: string
+  location: string | null
+  livemode: boolean
+  busy: boolean
+  action: FakeReaderAction | null
+}
+interface FakeReaderAction {
+  type: 'process_payment_intent' | 'process_setup_intent'
+  status: 'in_progress' | 'succeeded' | 'failed'
+  failure_code: string | null
+  failure_message: string | null
+  api_error: null
+  process_payment_intent?: { payment_intent: string }
+  process_setup_intent?: { setup_intent: string }
+}
+const readerAction = (type: FakeReaderAction['type'], asked: { payment_intent: string } | { setup_intent: string }): FakeReaderAction => ({
+  type,
+  status: 'in_progress',
+  failure_code: null,
+  failure_message: null,
+  api_error: null,
+  [type]: asked,
+})
+
 /** W92d: a card's expiry as Stripe answers it (both, or neither: `FakeStripe.cardExpiry`). */
 type FakeCardExpiry = { exp_month?: number; exp_year?: number }
 
@@ -1302,6 +1333,120 @@ export class FakeStripe implements StripeClient {
           ...(params?.location ? { location: params.location } : {}),
         })) as unknown as Promise<Stripe.Terminal.ConnectionToken>,
     },
+    readers: {
+      list: (params, options) =>
+        this.run('terminal.readers.list', params ?? {}, options, () =>
+          list([...this.readersById.values()].filter((reader) => reader.livemode === (this.keyLivemode === true) && (!params?.location || reader.location === params.location)))
+        ) as unknown as ReturnType<StripeClient['terminal']['readers']['list']>,
+      retrieve: (id, params, options) => this.run('terminal.readers.retrieve', { id, ...params }, options, () => this.reader(id)) as unknown as Promise<Stripe.Terminal.Reader>,
+      processPaymentIntent: (id, params, options) =>
+        this.run('terminal.readers.processPaymentIntent', { id, ...params }, options, () => {
+          const reader = this.readyReader(id)
+          if (this.intent(params.payment_intent).status !== 'requires_payment_method') throw this.notWaitingForACard('Payment')
+          reader.action = readerAction('process_payment_intent', { payment_intent: params.payment_intent })
+          return reader
+        }) as unknown as Promise<Stripe.Terminal.Reader>,
+      processSetupIntent: (id, params, options) =>
+        this.run('terminal.readers.processSetupIntent', { id, ...params }, options, () => {
+          const reader = this.readyReader(id)
+          if (this.setupIntent(params.setup_intent).status !== 'requires_payment_method') throw this.notWaitingForACard('Setup')
+          reader.action = readerAction('process_setup_intent', { setup_intent: params.setup_intent })
+          return reader
+        }) as unknown as Promise<Stripe.Terminal.Reader>,
+      // As Stripe (tried in test mode, 20 Dec 2026): refused only while a card is being processed; accepted, and the
+      // action cleared, with nothing waiting and even after the payment has gone through.
+      cancelAction: (id, params, options) =>
+        this.run('terminal.readers.cancelAction', { id, ...params }, options, () => {
+          const reader = this.readyReader(id)
+          reader.action = null
+          return reader
+        }) as unknown as Promise<Stripe.Terminal.Reader>,
+    },
+  }
+
+  readonly testHelpers: StripeClient['testHelpers'] = {
+    terminal: {
+      readers: {
+        presentPaymentMethod: (id, params, options) =>
+          this.run('testHelpers.terminal.readers.presentPaymentMethod', { id, ...params }, options, () => {
+            if (this.keyLivemode !== false) throw fakeStripeErrors.invalid('testmode_only', 'This endpoint is only available in test mode.')
+            const reader = this.reader(id)
+            if (reader.action?.status !== 'in_progress') throw fakeStripeErrors.invalid('', 'This simulated reader is not currently processing a transaction.')
+            this.tapReader(id, params?.card_present?.number === '4000000000009995' ? { declined: 'Your card has insufficient funds.' } : {})
+            return reader
+          }) as unknown as Promise<Stripe.Terminal.Reader>,
+      },
+    },
+  }
+
+  // W131: the card readers, as the server-driven integration sees them.
+
+  private readonly readersById = new Map<string, FakeReader>()
+
+  /** W131: a reader registered at a location (a simulated one on a test key unless told otherwise). */
+  addReader(id: string, location: string, reader: Partial<Omit<FakeReader, 'id' | 'object' | 'action' | 'location'>> = {}): void {
+    const livemode = this.keyLivemode === true
+    this.readersById.set(id, {
+      id,
+      object: 'terminal.reader',
+      label: 'Front desk',
+      serial_number: `serial-${id}`,
+      status: 'online',
+      device_type: livemode ? 'stripe_s700' : 'simulated_stripe_s700',
+      location,
+      livemode,
+      busy: false,
+      ...reader,
+      action: null,
+    })
+  }
+
+  /** W131: what the reader is doing now, for tests: the intent it asks for and how that stands; null: nothing. */
+  readerDoing(id: string): { intent: string; status: string } | null {
+    const action = this.reader(id).action
+    if (!action) return null
+    return { intent: action.process_payment_intent?.payment_intent ?? action.process_setup_intent?.setup_intent ?? '', status: action.status }
+  }
+
+  /** W131: a card is on the reader and being processed (or done with): while it is, Stripe refuses a cancel. */
+  setReader(id: string, change: Partial<Pick<FakeReader, 'busy' | 'status'>>): void {
+    Object.assign(this.reader(id), change)
+  }
+
+  /** W131: the customer's card on the reader: whatever it is asking for goes through, or is declined. */
+  tapReader(id: string, options: { declined?: string; generatedCard?: string } = {}): void {
+    const reader = this.reader(id)
+    const action = reader.action
+    if (action?.status !== 'in_progress') throw new Error(`The reader ${id} isn't asking for a card.`)
+    reader.busy = false
+    if (options.declined) {
+      action.status = 'failed'
+      action.failure_code = 'card_declined'
+      action.failure_message = options.declined
+      return
+    }
+    const card = options.generatedCard ? { generatedCard: options.generatedCard } : {}
+    if (action.process_payment_intent) this.completeReaderPayment(action.process_payment_intent.payment_intent, card)
+    if (action.process_setup_intent) this.completeReaderSetup(action.process_setup_intent.setup_intent, card)
+    action.status = 'succeeded'
+  }
+
+  private reader(id: string): FakeReader {
+    const reader = this.readersById.get(id)
+    if (!reader || reader.livemode !== (this.keyLivemode === true)) throw fakeStripeErrors.missing(`terminal_reader: '${id}'`)
+    return reader
+  }
+
+  /** A reader that answers: off, or with a card being processed, Stripe refuses in its own codes. */
+  private readyReader(id: string): FakeReader {
+    const reader = this.reader(id)
+    if (reader.status === 'offline') throw fakeStripeErrors.invalid('terminal_reader_offline', 'Reader is currently offline, please ensure the reader is powered on and connected to the internet before retrying your request.')
+    if (reader.busy) throw fakeStripeErrors.invalid('terminal_reader_busy', 'Reader is currently busy processing another request.')
+    return reader
+  }
+
+  private notWaitingForACard(kind: 'Payment' | 'Setup'): Error {
+    return fakeStripeErrors.invalid('intent_invalid_state', `${kind} intent must be in the requires_payment_method state to be processed by a reader.`)
   }
 
   readonly refunds: StripeClient['refunds'] = {

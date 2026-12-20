@@ -17,6 +17,8 @@ const STAFF_ROUTES: Record<string, () => Promise<unknown>> = {
   '/api/v1/staff/orders': () => import('@/app/api/v1/staff/orders/route'),
   '/api/v1/staff/terminal/connection-token': () => import('@/app/api/v1/staff/terminal/connection-token/route'),
   '/api/v1/staff/terminal/setup-intents': () => import('@/app/api/v1/staff/terminal/setup-intents/route'),
+  // W131: the staff app's thin getCardReaders (startOnReader, getReaderProgress and cancelOnReader are patterns below).
+  '/api/v1/staff/terminal/readers': () => import('@/app/api/v1/staff/terminal/readers/route'),
   // W14b: the Orders page (the manual reconcile run, the stuck list and the manual close).
   '/api/v1/staff/orders/reconcile': () => import('@/app/api/v1/staff/orders/reconcile/route'),
   '/api/v1/staff/orders/stuck': () => import('@/app/api/v1/staff/orders/stuck/route'),
@@ -113,6 +115,10 @@ const STAFF_PATTERNS: Array<{ pattern: RegExp; load: () => Promise<unknown>; par
   { pattern: /^\/api\/v1\/staff\/orders\/([^/]+)\/finalise$/, load: () => import('@/app/api/v1/staff/orders/[orderId]/finalise/route'), params: (m) => ({ orderId: m[1] ?? '' }) },
   { pattern: /^\/api\/v1\/staff\/orders\/([^/]+)\/cancel$/, load: () => import('@/app/api/v1/staff/orders/[orderId]/cancel/route'), params: (m) => ({ orderId: m[1] ?? '' }) },
   { pattern: /^\/api\/v1\/staff\/customers\/([^/]+)\/saved-card$/, load: () => import('@/app/api/v1/staff/customers/[customerId]/saved-card/route'), params: (m) => ({ customerId: m[1] ?? '' }) },
+  // W131: the card reader: start, status and cancel, by the reader's id.
+  { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/start$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/start/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
+  { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/status$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/status/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
+  { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/cancel$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/cancel/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
   // W18: the staff app's thin setBookingSpecialRequests and setBookingStatus.
   { pattern: /^\/api\/v1\/staff\/bookings\/([^/]+)\/special-requests$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/special-requests/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/bookings\/([^/]+)\/status$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/status/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },

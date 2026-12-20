@@ -472,6 +472,20 @@ also carries that `locationId` and `simulated`, true only on a Stripe test key, 
 SetupIntent (`ensureStripeCustomer`, then `card_present` for off-session use under a key from the customer
 and the press), and the saved card, ported as it is (W03-decisions Q19).
 
+**The card reader is driven from here** (W131, `payments/card-reader.ts`; Stripe's server-driven integration): the staff
+app never talks to a reader. `GET /api/v1/staff/terminal/readers` lists those at `TERMINAL_LOCATION_ID`, on or off.
+`POST .../readers/:readerId/start` asks one for a card; it is sent an order (`orderId`), a booking change (`pendingId`)
+or a card save (`setupIntentId` with its `customerId`), never a PaymentIntent: the rule reads that from the record, which
+must still be waiting, and refuses a reader at any other location. One send per record, under `<record>:reader-process`,
+sent once more with the same key when Stripe gives no clear answer; Stripe charges an intent once whatever is sent.
+`GET .../status` (asked every second or so) says `succeeded` only when the intent has, and a decline with its reason.
+`POST .../cancel` says `cancelled` only when it is true: Stripe accepts a cancel after the card has gone through too, so
+the intent is read again after it; while the card is being processed Stripe refuses, and the answer says it is too late.
+It leaves another payment on the reader alone. None of the four changes an order: the finalise, cancel and saved-card
+routes do, reading Stripe for themselves as before. On a test key a simulated reader is given Stripe's test card
+(`presentTestCard`); on a live key never. The connection token is unused by the staff app from W131, and can go once
+that version is published.
+
 ## Reader flows, reconcile and the schedule (W12)
 
 **Reader flows** (`orders/reader-flow.ts`, routes `POST /api/v1/staff/reader-flows/:pendingId/finalise` and `/cancel`):

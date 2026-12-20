@@ -47,6 +47,22 @@ export interface StripeClient {
     connectionTokens: {
       create(params?: Stripe.Terminal.ConnectionTokenCreateParams, options?: Stripe.RequestOptions): Promise<Stripe.Terminal.ConnectionToken>
     }
+    /** W131: the card reader driven from here (payments/card-reader.ts): found, asked for a card, read, and told to stop. */
+    readers: {
+      list(params?: Stripe.Terminal.ReaderListParams, options?: Stripe.RequestOptions): Promise<Stripe.ApiList<Stripe.Terminal.Reader>>
+      retrieve(id: string, params?: Stripe.Terminal.ReaderRetrieveParams, options?: Stripe.RequestOptions): Promise<Stripe.Terminal.Reader | Stripe.Terminal.DeletedReader>
+      processPaymentIntent(id: string, params: Stripe.Terminal.ReaderProcessPaymentIntentParams, options?: Stripe.RequestOptions): Promise<Stripe.Terminal.Reader>
+      processSetupIntent(id: string, params: Stripe.Terminal.ReaderProcessSetupIntentParams, options?: Stripe.RequestOptions): Promise<Stripe.Terminal.Reader>
+      cancelAction(id: string, params?: Stripe.Terminal.ReaderCancelActionParams, options?: Stripe.RequestOptions): Promise<Stripe.Terminal.Reader | Stripe.Terminal.DeletedReader>
+    }
+  }
+  /** W131: Stripe's test-mode tap on a simulated reader. Only card-reader.ts's `presentTestCard` calls it, and only on a test key. */
+  testHelpers: {
+    terminal: {
+      readers: {
+        presentPaymentMethod(id: string, params?: Parameters<Stripe['testHelpers']['terminal']['readers']['presentPaymentMethod']>[1], options?: Stripe.RequestOptions): Promise<Stripe.Terminal.Reader>
+      }
+    }
   }
   refunds: {
     create(params: Stripe.RefundCreateParams, options?: Stripe.RequestOptions): Promise<Stripe.Refund>

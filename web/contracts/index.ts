@@ -64,3 +64,5 @@ export * from './club-emails'
 export * from './newsletter'
 // W96: a member's change of plan, last, for the same reason.
 export * from './plan-change'
+// W131: the card reader driven by the Worker (the list, start, status, cancel), last, for the same reason.
+export * from './card-reader'

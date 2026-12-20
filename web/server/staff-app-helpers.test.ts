@@ -93,14 +93,14 @@ describe('staff app helpers', () => {
 
     // Brief W14a: these three are thin calls to the Worker now, whose defineRoute refuses an inactive account
     // before anything happens. They never touch the database or the legacy routes themselves.
-    it.each(['createTerminalSetupIntent', 'getTerminalConnectionToken', 'saveCustomerCardOnFile'])('%s asks only the Worker, which refuses an inactive account', async (name) => {
+    it.each(['createTerminalSetupIntent', 'getCardReaders', 'startOnReader', 'getReaderProgress', 'cancelOnReader', 'saveCustomerCardOnFile'])('%s asks only the Worker, which refuses an inactive account', async (name) => {
       const query = stubStaffTable([row(false)])
       const legacy = vi.fn()
       vi.stubGlobal('paddockBackendApi2', { rawRequest: legacy })
       rawRequest.mockResolvedValue(refusal('FORBIDDEN', INACTIVE))
       const { default: fn } = await import(/* @vite-ignore */ path.join(appDir, `backend/paddock/${name}`))
 
-      await expect(fn({ params: { customerId: 'c1', setupIntentId: 'seti_1' }, user })).rejects.toThrow(INACTIVE)
+      await expect(fn({ params: { customerId: 'c1', setupIntentId: 'seti_1', readerId: 'r1', idempotencyKey: 'key-1' }, user })).rejects.toThrow(INACTIVE)
 
       expect(rawRequest).toHaveBeenCalledTimes(1)
       expect(legacy).not.toHaveBeenCalled()
@@ -127,7 +127,7 @@ describe('staff app helpers', () => {
       // The screen shows the refusal's words and asks the reader for nothing.
       const screen = readFileSync(path.join(appDir, 'frontend/utils/saveCardViaReader.ts'), 'utf8')
       expect(screen.indexOf('throw new Error(intent.refused.message)')).toBeGreaterThan(screen.indexOf('await deps.createSetupIntent('))
-      expect(screen.indexOf('throw new Error(intent.refused.message)')).toBeLessThan(screen.indexOf('collectSetupIntentPaymentMethod('))
+      expect(screen.indexOf('throw new Error(intent.refused.message)')).toBeLessThan(screen.indexOf('await deps.collectOnReader('))
       expect(readFileSync(path.join(appDir, 'frontend/components/SaveCardOnReaderButton.tsx'), 'utf8')).toContain('setError(err instanceof Error ? err.message')
     })
 
