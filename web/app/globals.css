@@ -1096,6 +1096,25 @@ main:has(> [data-module="hero"]) ~ footer {
 }
 
 /*
+ * A finger going up or down the window from a strip that scrolls sideways (W138, WQ516). Every such strip that Lenis leaves
+ * a sideways gesture over to (`data-lenis-prevent-horizontal`) has these two, so the page scrolls from it as from anything else:
+ *   - Lenis's own stylesheet gives the strip `overscroll-behavior: contain` both ways, and since Chrome 144 that holds for a
+ *     direction a strip doesn't scroll in too: an up-and-down swipe was kept from the page (Safari still lets it go). Only
+ *     sideways is kept now, which is what stops a swipe at a strip's end going Back or Forward. `html.lenis` outranks
+ *     Lenis's own rule, whichever of the two stylesheets comes first.
+ *   - A strip that scrolls sideways scrolls up and down too when what is in it is a few pixels taller than it (the last
+ *     line of a ProductCard hangs below its trimmed text), and those few pixels then took the whole swipe. It is cut off at the
+ *     same edge as before, with nothing to scroll.
+ */
+html.lenis [data-lenis-prevent-horizontal] {
+  overscroll-behavior-y: auto;
+}
+
+[data-lenis-prevent-horizontal] {
+  overflow-y: hidden;
+}
+
+/*
  * The GalleryCarousel (W80, WQ82; Figma "GalleryCarousel", 1627:5520: desktop 1627:5519, mobile 1627:5518).
  * components/modules/content/GalleryCarousel.tsx puts `gallery-strip` on the strip that scrolls sideways,
  * `gallery-row` on the row inside it and `gallery-item` on each picture, with the picture's own shape (width over
