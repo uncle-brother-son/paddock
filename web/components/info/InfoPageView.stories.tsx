@@ -344,6 +344,7 @@ const TERMS_LINKS = {
  * the paragraph in reading order (the words round a link are spans of their own). A letter on another line, or none,
  * can't meet the ring: Infinity.
  */
+const STOPPED = /^[.,]/
 function ringClearanceInText(link: HTMLElement): [number, number] {
   const style = getComputedStyle(link)
   const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth)
@@ -369,16 +370,18 @@ function ringClearanceInText(link: HTMLElement): [number, number] {
   const lastLine = lines[lines.length - 1]!
   const onLine = (rect: DOMRect, line: DOMRect) => (rect.top + rect.bottom) / 2 > line.top && (rect.top + rect.bottom) / 2 < line.bottom
   const before = letters[first - 1]
-  const after = letters[last + 1]
+  // W134: a full stop or comma is inside the ring (measured below), so the next letter is the one after it.
+  const after = letters[STOPPED.test(link.parentElement?.nextElementSibling?.textContent ?? '') ? last + 2 : last + 1]
   return [before && onLine(before.rect, firstLine) ? firstLine.left - reach - before.rect.right : Infinity, after && onLine(after.rect, lastLine) ? after.rect.left - (lastLine.right + reach) : Infinity]
 }
 
 /**
  * W91b (WQ189, as Confirm's presses have it since W90d6): reached with the keyboard, each link in the text has the
- * ring in the site's colour and width 1px out (the site's stands 2px out), with 2px of room before it and 4px after
- * when a full stop or comma follows, 2px otherwise; none before a link that starts its paragraph, and none inside a
+ * ring in the site's colour and width 1px out (the site's stands 2px out), with 2px of room either side; none before a link that starts its paragraph, and none inside a
  * link split by bold. The ring runs over no letter: at least half a pixel clear either side. The site's ring with no
  * room ran 0.56px over the colon of "Email:" and "Website:" (measured live on Terms and Privacy), so this fails on it.
+ * W134 (Wayne, 20 Dec; it had 4px before it): a full stop or comma sits straight after the link's last letter, and the ring
+ * goes round it: its inner edge is past it, and its outer edge short of the next word.
  */
 const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
   await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
@@ -408,13 +411,14 @@ const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
   const room = [
     ['2px', '2px'],
     ['2px', '2px'],
-    ['2px', '4px'],
-    ['0px', '4px'],
+    ['2px', '-2px'],
+    ['0px', '-2px'],
     ['2px', '2px'],
     ['2px', '0px'],
     ['0px', '2px'],
   ]
   const measured: Record<string, [number, number]> = {}
+  const stopped: string[] = []
   // From the section's heading to each link in turn with the keyboard, as a visitor moves.
   ;(open.querySelector('button') as HTMLElement).focus()
   for (const [index, link] of links.entries()) {
@@ -425,6 +429,20 @@ const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
     await waitFor(() => expect(style.outlineColor).toBe(style.color))
     await expect([style.marginLeft, style.marginRight], seen(link)).toEqual(room[index])
     measured[seen(link)] = ringClearanceInText(link)
+    const following = link.parentElement?.nextElementSibling
+    if (!STOPPED.test(following?.textContent ?? '')) continue
+    stopped.push(seen(link))
+    const box = (node: Node, from: number) => {
+      const range = document.createRange()
+      range.setStart(node, from)
+      range.setEnd(node, from + 1)
+      return range.getBoundingClientRect()
+    }
+    const letters = link.firstChild as Text
+    const [lastLetter, stop] = [box(letters, letters.data.length - 1), box(following!.firstChild as Text, 0)]
+    await expect(Math.abs(stop.left - lastLetter.right), `${seen(link)}: from its last letter to the stop`).toBeLessThan(0.1)
+    await expect(Math.abs(stop.bottom - lastLetter.bottom), `${seen(link)}: on the same line`).toBeLessThan(1)
+    await expect(link.getBoundingClientRect().right + Number.parseFloat(style.outlineOffset), `${seen(link)}: the ring goes round the stop`).toBeGreaterThanOrEqual(stop.right - 0.5)
   }
   // The split link's two spans meet each other, not other words: measured as one link elsewhere, so left out here.
   const words = JSON.stringify(measured)
@@ -433,8 +451,9 @@ const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
     await expect(before, `${name} before: ${words}`).toBeGreaterThanOrEqual(0.5)
     await expect(after, `${name} after: ${words}`).toBeGreaterThanOrEqual(0.5)
   }
-  // The ones with a word or a stop straight after them, on the same line, are measured on both sides (none skipped).
-  await expect([measured['Privacy Policy']?.[1], measured['Lost & Found']?.[1]].every(Number.isFinite), words).toBe(true)
+  // The full stop and the comma were both measured, and the comma's next word too (the full stop ends its paragraph).
+  await expect(stopped).toEqual(['Privacy Policy', 'Lost & Found'])
+  await expect(Number.isFinite(measured['Lost & Found']?.[1]), words).toBe(true)
   await expect([measured['info@thepaddockwellnessclub.co.uk']?.[0], measured['@thepaddock']?.[0]].every(Number.isFinite), words).toBe(true)
   await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
 }

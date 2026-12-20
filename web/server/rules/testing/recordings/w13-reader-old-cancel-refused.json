@@ -9,7 +9,6 @@
       "pendingReaderPayment": {
         "orderId": "gone#2",
         "paymentIntentId": "pi_fake_0002",
-        "clientSecret": "pi_fake_0002_secret",
         "amount": 40
       }
     },
@@ -197,7 +196,6 @@
               "pendingReaderPayment": {
                 "amount": 40,
                 "orderId": "gone#2",
-                "clientSecret": "pi_fake_0002_secret",
                 "paymentIntentId": "pi_fake_0002"
               }
             },

@@ -1,15 +1,14 @@
 import path from 'node:path'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import Stripe from 'stripe'
 import type { CancelReaderOrderOutput, FinaliseReaderOrderOutput, PlaceOrderOutput } from '@/contracts'
 import { POST as savedCardRoute } from '@/app/api/v1/staff/customers/[customerId]/saved-card/route'
-import { POST as connectionTokenRoute } from '@/app/api/v1/staff/terminal/connection-token/route'
 import { POST as setupIntentsRoute } from '@/app/api/v1/staff/terminal/setup-intents/route'
 import { createDb, type Db, type DbDriver, type DriverSession } from '@/server/db'
 import { createPostgresDriver } from '@/server/db/postgres-driver'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
 import { MIN_SEND_MS, STRIPE_DEADLINE_MS } from '@/server/stripe/deadline'
-import { ORDER_STRIPE_LIMITS, READ_STRIPE_LIMITS } from '@/server/stripe/client'
+import { ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
 import type { Recording } from '@/server/rules/testing/replay/compare'
 import { replay, REPLAY_USER, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -51,8 +50,6 @@ let db: Db
 
 beforeAll(async () => {
   process.env.STAFF_API_KEY = 'test-staff-api-key'
-  // W130: where the connection token's reader is.
-  process.env.TERMINAL_LOCATION_ID = 'tml_club'
   environment = await startReplay()
   db = environment.database.db
   holder.db = db
@@ -155,7 +152,7 @@ describe('T1 and the intent (createOrder stage 29)', () => {
     await onASeed(async (stripe) => {
       const placed = placedOf(await placeThrough(readerBasket))
       expect(placed).toMatchObject({ status: 'pending_reader', payment: { method: 'reader', collected: 69, cardCharged: false, giftCardApplied: 0, storeCreditApplied: 0 } })
-      expect(placed.pendingReaderPayment).toEqual({ orderId: placed.orderId, paymentIntentId: 'pi_fake_0001', clientSecret: 'pi_fake_0001_secret', amount: 69 })
+      expect(placed.pendingReaderPayment).toEqual({ orderId: placed.orderId, paymentIntentId: 'pi_fake_0001', amount: 69 })
       expect(stripe.calls).toEqual([
         {
           method: 'paymentIntents.create',
@@ -1227,7 +1224,7 @@ describe('the deadline from the request\'s start (W10a), for the reader\'s Strip
     })
   })
 
-  it('the routes ask for the order\'s limits (10 s a call, no SDK retries) for finalise, cancel and the setup intent and the saved card (under the deadline), and read limits for the token', async () => {
+  it('the routes ask for the order\'s limits (10 s a call, no SDK retries) for finalise, cancel and the setup intent and the saved card (under the deadline)', async () => {
     await withCardMoves(() => onASeed(async (stripe) => {
       const placed = placedOf(await placeThrough(readerBasket))
       // W65a: the card is saved from a second reader payment. The cancel below cancels the first at Stripe, and a
@@ -1238,11 +1235,10 @@ describe('the deadline from the request\'s start (W10a), for the reader\'s Strip
       await finalise(placed.orderId)
       await cancel(placed.orderId)
       await staffPost(setupIntentsRoute, '/api/v1/staff/terminal/setup-intents', { customerId: ID.customer })
-      await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})
       stripe.completeReaderPayment(toSave.pendingReaderPayment.paymentIntentId, { generatedCard: 'pm_x' })
       const saved = await staffPost(savedCardRoute, `/api/v1/staff/customers/${ID.member}/saved-card`, { paymentIntentId: toSave.pendingReaderPayment.paymentIntentId }, { customerId: ID.member })
       expect(saved.status).toBe(200)
-      expect(stripeClientsMade.map((made) => made.limits)).toEqual([ORDER_STRIPE_LIMITS, ORDER_STRIPE_LIMITS, ORDER_STRIPE_LIMITS, READ_STRIPE_LIMITS, ORDER_STRIPE_LIMITS])
+      expect(stripeClientsMade.map((made) => made.limits)).toEqual([ORDER_STRIPE_LIMITS, ORDER_STRIPE_LIMITS, ORDER_STRIPE_LIMITS, ORDER_STRIPE_LIMITS])
     }))
   })
 })
@@ -1266,54 +1262,15 @@ async function staffPost(route: (request: Request, context?: { params?: Promise<
   return { status: response.status, body: (await response.json()) as { ok: boolean; data?: Record<string, unknown>; error?: { code: string; message: string } } }
 }
 
-describe('card saving (getTerminalConnectionToken, createTerminalSetupIntent, saveCustomerCardOnFile)', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
-
-  it('the connection token: the Worker\'s Terminal location, or the one sent, and the answer says which; Stripe\'s failure in the legacy route\'s words', async () => {
-    vi.stubEnv('TERMINAL_LOCATION_ID', ' tml_club\n')
-    await onASeed(async (stripe) => {
-      expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body).toMatchObject({
-        ok: true,
-        data: { secret: expect.stringMatching(/^pst_test_/), locationId: 'tml_club', simulated: true },
-      })
-      expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', { locationId: 'tml_second' })).body).toMatchObject({ ok: true, data: { locationId: 'tml_second' } })
-      expect(stripe.calls.map((call) => call.params)).toEqual([{ location: 'tml_club' }, { location: 'tml_second' }])
-      stripe.failNext('terminal.connectionTokens.create', { kind: 'error', error: fakeStripeErrors.server() })
-      expect((await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body).toMatchObject({
-        ok: false,
-        error: { code: 'INTERNAL', message: 'Failed to create connection token: An error occurred with our API.' },
-      })
-    })
-  })
-
-  // W130 (WQ468): the site is on live Stripe, where the old test location doesn't exist and there is no simulated reader.
-  it.each([undefined, '', '  '])('W130: with TERMINAL_LOCATION_ID missing (%j) the token is refused with words that name it, and Stripe is asked nothing', async (value) => {
-    vi.stubEnv('TERMINAL_LOCATION_ID', value)
-    await onASeed(async (stripe) => {
-      const answer = await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})
-      expect([answer.status, answer.body.error]).toEqual([500, { code: 'INTERNAL', message: "The card reader isn't set up: TERMINAL_LOCATION_ID is missing from the Worker's settings." }])
-      expect(stripe.calls).toEqual([])
-    })
-  })
-
-  it('W130: the simulated reader only on a test key: a live key, or one that does not say, means the real reader', async () => {
-    await onASeed(async (stripe) => {
-      const simulated = async (livemode: boolean | null) => {
-        stripe.keyLivemode = livemode
-        return (await staffPost(connectionTokenRoute, '/api/v1/staff/terminal/connection-token', {})).body.data?.['simulated']
-      }
-      expect([await simulated(true), await simulated(null), await simulated(false)]).toEqual([false, false, true])
-    })
-  })
-
+describe('card saving (createTerminalSetupIntent, saveCustomerCardOnFile)', () => {
   it('the setup intent: the Stripe customer found or made (ensureStripeCustomer), then card_present for off-session use, under a key; moves no money and writes nothing else', async () => {
     await withCardMoves(() => onASeed(
       async (stripe) => {
         const before = await everything()
         const answer = await staffPost(setupIntentsRoute, '/api/v1/staff/terminal/setup-intents', { customerId: ID.customer })
-        expect(answer.body).toMatchObject({ ok: true, data: { clientSecret: 'seti_fake_0002_secret', setupIntentId: 'seti_fake_0002', stripeCustomerId: 'cus_fake_0001' } })
+        expect(answer.body).toMatchObject({ ok: true })
+        // W134: no client secret in it.
+        expect(answer.body.data).toEqual({ setupIntentId: 'seti_fake_0002', stripeCustomerId: 'cus_fake_0001' })
         expect(stripe.calls.map((call) => [call.method, call.params, call.idempotencyKey])).toEqual([
           ['customers.search', { query: `metadata['supabase_customer_id']:'${ID.customer}'`, limit: 1 }, null],
           ['customers.create', { email: 'sam@example.com', name: 'Sam Test', metadata: { supabase_customer_id: ID.customer } }, `${ID.customer}:stripe-customer`],
@@ -1559,7 +1516,6 @@ describe('the new routes need an active staff member, as every /api/v1/staff rou
       const routes: Array<[string, (request: Request, context?: { params?: Promise<Record<string, string>> }) => Promise<Response>, Record<string, string> | undefined]> = [
         [`/api/v1/staff/orders/${ID.customer}/finalise`, finaliseRoute, { orderId: ID.customer }],
         [`/api/v1/staff/orders/${ID.customer}/cancel`, cancelRoute, { orderId: ID.customer }],
-        ['/api/v1/staff/terminal/connection-token', connectionTokenRoute, undefined],
         ['/api/v1/staff/terminal/setup-intents', setupIntentsRoute, undefined],
         [`/api/v1/staff/customers/${ID.customer}/saved-card`, savedCardRoute, { customerId: ID.customer }],
       ]

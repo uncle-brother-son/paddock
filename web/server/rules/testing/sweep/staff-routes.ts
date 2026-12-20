@@ -15,7 +15,6 @@ const STAFF_ROUTES: Record<string, () => Promise<unknown>> = {
   // W14: the wrappers ask the Worker first (the terminal and the saved card; createOrder and the reader's finalise
   // and cancel when a test runs the staff app's own thin calls). The quote shadow is gone (W16).
   '/api/v1/staff/orders': () => import('@/app/api/v1/staff/orders/route'),
-  '/api/v1/staff/terminal/connection-token': () => import('@/app/api/v1/staff/terminal/connection-token/route'),
   '/api/v1/staff/terminal/setup-intents': () => import('@/app/api/v1/staff/terminal/setup-intents/route'),
   // W131: the staff app's thin getCardReaders (startOnReader, getReaderProgress and cancelOnReader are patterns below).
   '/api/v1/staff/terminal/readers': () => import('@/app/api/v1/staff/terminal/readers/route'),

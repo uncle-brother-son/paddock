@@ -1111,7 +1111,8 @@ describe('W42b: the last card gaps before card_moves goes on (W42a review S1, S2
       // The switch is a field every run has, and T2's options from a run always carry it.
       expect(code).toContain('const t2By = (run: Run): RunT2 => ({ actor: run.options.actor, requestId: run.options.requestId, orderSwitch: run.orderSwitch })')
       expect(code).toMatch(/interface RunT2 \{[^}]*orderSwitch: string \| null\n\}/)
-      expect(code.match(/process\.env/g)).toHaveLength(1)
+      // W134: and once for the card reader's location, which the scheduled run passes as it does the switch.
+      expect(code.match(/process\.env\.\w+/g)).toEqual(['process.env.ORDER_SWITCH', 'process.env.TERMINAL_LOCATION_ID'])
       expect(code).toContain("const runSwitch = (options: Pick<ReconcileOptions, 'orderSwitch'>): string | null => (options.orderSwitch === undefined ? (process.env.ORDER_SWITCH ?? null) : options.orderSwitch)")
     })
   })

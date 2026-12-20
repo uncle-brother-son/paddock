@@ -718,19 +718,18 @@ async function startOnTheReader(db: Db, stripe: StripeClient, bookingId: string,
   if (answer.outcome === 'unknown') throw held(`The reader's intent got no clear answer: ${answer.detail}`)
 
   const { paymentIntent, stripeCustomerId } = answer
-  const clientSecret = paymentIntent.client_secret
   let recorded: boolean
   try {
-    recorded = Boolean(clientSecret) && (await recordFlowIntent(db, started.pendingId, paymentIntent, stripeCustomerId))
+    recorded = await recordFlowIntent(db, started.pendingId, paymentIntent, stripeCustomerId)
   } catch (err) {
     throw held(`${paymentIntent.id} could not be written onto the record: ${explain(err)}`)
   }
-  if (!recorded || !clientSecret) throw held(`${paymentIntent.id} was not written onto the record (no secret, or the record changed)`)
+  if (!recorded) throw held(`${paymentIntent.id} was not written onto the record (the record changed)`)
   return {
     added: true,
     guest: started.guest,
     addonLineIds: started.addonLineIds,
-    pendingReaderPayment: { flow: 'add_guest', recordId: bookingId, pendingId: started.pendingId, paymentIntentId: paymentIntent.id, clientSecret, amount: started.remainder },
+    pendingReaderPayment: { flow: 'add_guest', recordId: bookingId, pendingId: started.pendingId, paymentIntentId: paymentIntent.id, amount: started.remainder },
   }
 }
 

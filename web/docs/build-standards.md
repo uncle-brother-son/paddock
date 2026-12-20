@@ -122,12 +122,13 @@ Helps Google show prices, stock, dates and opening times. Values must match what
 
 Built by W132 (WQ481) in `lib/seo/structured-data.ts`, written into the page by `components/seo/JsonLd.tsx`, from Sanity and the Worker's prices and stock, never typed. A field Sanity has nothing for is left out. Every `<` is written `\u003c`.
 
-- **Every page:** `HealthClub` (a `LocalBusiness`) with name, address, phone, email, opening hours, image (the default share image) and `sameAs` (Instagram, TikTok, Facebook), from Site settings.
+- **Every page:** `HealthClub` (a `LocalBusiness`) with name, address, phone (with the UK's code, "+44 7484 754422", here only: W134), email, opening hours, image (the default share image) and `sameAs` (Instagram, TikTok, Facebook), from Site settings.
 - **Product (each colour):** `Product` with name ("Herd Hoodie - Moss"), images, description, brand, and one `Offer`: price in GBP (the public price the page shows; sale price when on sale), `availability` InStock or OutOfStock from the database, URL. No offer when only a member can buy it.
 - **Blog post:** `BlogPosting` with headline, description, image, `datePublished`, `dateModified` when it changed after that, and the club as `author` and `publisher`.
+- **Event (W134):** `Event` with name, start and end date (Europe/London; no end when none is set), `location` (a `Place`: the club's name and address), images, description, `eventStatus` (scheduled or cancelled), and an `Offer` with the public price and `availability` InStock or SoldOut. No offer when only a member can book it, once it has started, or when it is cancelled.
+- **Gift card (W134):** `Product` with name, images, description, brand, and an `AggregateOffer` from the lowest to the highest amount on the page's buttons (Other's limits when there are none).
 
 Not built:
-- **Event:** `Event` with name, start and end date (Europe/London), `location` (the Paddock's address), image, description, `eventStatus`, and an `Offer` with the public price and availability.
 - **Every page below the top level:** `BreadcrumbList` (WQ481: not needed).
 
 Checked with Google's Rich Results Test at sign-off.

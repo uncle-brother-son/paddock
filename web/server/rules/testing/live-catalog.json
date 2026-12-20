@@ -7855,7 +7855,7 @@
   {
    "name": "reassign_session_bands",
    "identity": "p_from timestamp with time zone",
-   "definition": "CREATE OR REPLACE FUNCTION public.reassign_session_bands(p_from timestamp with time zone DEFAULT ((now() AT TIME ZONE 'Europe/London'::text) AT TIME ZONE 'UTC'::text))\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n  v_count INTEGER;\nBEGIN\n  UPDATE sessions s\n  SET band_id = band_for_session_start(s.start_time)\n  WHERE s.type = 'public'\n    AND s.band_overridden = false\n    AND s.start_time >= p_from\n    AND s.band_id IS DISTINCT FROM band_for_session_start(s.start_time);\n\n  GET DIAGNOSTICS v_count = ROW_COUNT;\n  RETURN v_count;\nEND;\n$function$\n"
+   "definition": "CREATE OR REPLACE FUNCTION public.reassign_session_bands(p_from timestamp with time zone DEFAULT ((now() AT TIME ZONE 'Europe/London'::text) AT TIME ZONE 'UTC'::text))\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n  v_count INTEGER;\nBEGIN\n  UPDATE sessions s\n  SET band_id = band_for_session_start(s.start_time)\n  WHERE (s.type = 'public'\n         OR (s.type = 'private'\n             AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = s.id AND b.status <> 'cancelled')))\n    AND s.band_overridden = false\n    AND s.start_time >= p_from\n    AND s.band_id IS DISTINCT FROM band_for_session_start(s.start_time);\n\n  GET DIAGNOSTICS v_count = ROW_COUNT;\n  RETURN v_count;\nEND;\n$function$\n"
   },
   {
    "name": "refresh_herd_flags",

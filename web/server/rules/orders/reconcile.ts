@@ -105,6 +105,7 @@ import {
   type Taken,
 } from './membership'
 import { SUBSCRIPTIONS_LEFT_SQL } from './stuck-list'
+import { stopReaderFor } from '@/server/rules/payments/card-reader'
 import { PROCESSING_MINUTES, WORKER_PENDING_METHODS_SQL, type CardSnapshot, type PendingSnapshot, type ReaderSnapshot, type WebsiteSnapshot } from './pending-order'
 import { finaliseWebsitePayment, settleWebsiteOrder, type WebsiteSettleOutcome } from './website-settle'
 import {
@@ -312,6 +313,12 @@ export interface ReconcileOptions {
    * W42b: read once when the run starts (`runSwitch`) and given to every T2 the run reaches (`t2By`).
    */
   orderSwitch?: string | null
+  /**
+   * W134 (WQ484): TERMINAL_LOCATION_ID, where the club's card reader is looked for, to be told to stop asking for a payment
+   * this run is about to cancel. Absent: the Worker's environment; the scheduled run passes its own, as `orderSwitch`.
+   * Null or empty: no reader is looked for.
+   */
+  readerLocationId?: string | null
   /**
    * W67 (L-new): whether the run makes the day's interval reads (memberships/frequency-check.ts). The scheduled run
    * does (server/scheduled.ts), every five minutes, so each live membership is read once a day; staff's Resolve now
@@ -570,6 +577,10 @@ interface PendingOrder {
  */
 const runSwitch = (options: Pick<ReconcileOptions, 'orderSwitch'>): string | null => (options.orderSwitch === undefined ? (process.env.ORDER_SWITCH ?? null) : options.orderSwitch)
 
+/** W134: a payment left waiting past the window is about to be cancelled: the reader asking for its card, if one is, stops first. */
+const stopTheReader = (run: Run, recordId: string, paymentIntentId: string): Promise<boolean> =>
+  stopReaderFor(run.stripe, recordId, paymentIntentId, (run.options.readerLocationId === undefined ? process.env.TERMINAL_LOCATION_ID : run.options.readerLocationId) ?? undefined, run.timing)
+
 /** Who a run's T2 is by, and the run's switch: always given, so T2 never falls back to the environment (W42b). */
 interface RunT2 {
   actor: ReconcileOptions['actor']
@@ -662,6 +673,7 @@ async function reconcileReaderOrder(run: Run, order: PendingOrder, snapshot: Rea
   }
   // W42b (W42a review S1): with the run's switch, as every T2 of a run. This is the usual way a held reader order is
   // finished, and without the switch its T2 read an environment a scheduled run doesn't have.
+  await stopTheReader(run, order.id, snapshot.payment_intent_id)
   const answer = await runReaderCancel(run, order.id, subscriptionFound !== undefined ? { subscriptionFound } : {})
   if (answer.cancelled) return answer.alreadyGone ? { kind: 'order', id: order.id, outcome: 'settled_elsewhere', detail: 'gone' } : { kind: 'order', id: order.id, outcome: 'undone', detail: 'the reader payment was cancelled' }
   if (answer.finalisedInstead) return readerFinaliseItem(order.id, answer.finaliseResult, snapshot.payment_intent_id)
@@ -1041,6 +1053,7 @@ async function reconcileFlow(run: Run, row: FlowRow): Promise<ReconcileItem> {
   // reader's cancel below (its row names a payment too). With none written down, the listing further down settles it.
   if (isWorkerWebsiteFlow(row.snapshot) && typeof row.payment_intent_id === 'string') return websiteFlowItem(row.id, await finishWebsiteFlow(run.db, run.stripe, row.id, { ...routeOptions, caller: 'reconcile' }))
   if (typeof row.payment_intent_id === 'string') {
+    await stopTheReader(run, row.id, row.payment_intent_id)
     const answer = await cancelReaderFlow(run.db, run.stripe, row.id, routeOptions)
     if (answer.cancelled) return answer.alreadyDone ? { kind: 'flow', id: row.id, outcome: 'settled_elsewhere', detail: 'cancelled' } : { kind: 'flow', id: row.id, outcome: 'undone', ...(answer.warning ? { warning: answer.warning } : {}) }
     if (answer.finaliseResult) {

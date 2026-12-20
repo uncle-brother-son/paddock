@@ -106,7 +106,7 @@ describe('the scheduled handler', () => {
     await runScheduledReconcile(env, Date.parse('2026-11-10T12:10:00Z'), { ...seen.deps, reconcile: (db, stripe, options) => (asked.push(options), reconcile(db, stripe, options)) })
     // W42a: the switch is passed from the handler's env (a scheduled run's isn't copied into process.env). Unset here: null, every kind off.
     // W67 (L-new): and the day's interval reads, which only the scheduled run makes.
-    expect(asked).toEqual([{ actor: { type: 'system', id: null }, requestId: 'reconcile-2026-11-10T12:10:00.000Z', maxItems: 50, budgetMs: 120_000, orderSwitch: null, readIntervals: true }])
+    expect(asked).toEqual([{ actor: { type: 'system', id: null }, requestId: 'reconcile-2026-11-10T12:10:00.000Z', maxItems: 50, budgetMs: 120_000, orderSwitch: null, readerLocationId: null, readIntervals: true }])
   })
 
   it("W42a: the run is given the Worker's ORDER_SWITCH secret from the handler's env, for `card_moves` on an order it finalises", async () => {
@@ -114,6 +114,13 @@ describe('the scheduled handler', () => {
     const asked: ReconcileOptions[] = []
     await runScheduledReconcile({ ...env, ORDER_SWITCH: 'no_stripe,membership,card_moves' }, Date.parse('2026-11-10T12:15:00Z'), { ...seen.deps, reconcile: (db, stripe, options) => (asked.push(options), reconcile(db, stripe, options)) })
     expect(asked.map((options) => options.orderSwitch)).toEqual(['no_stripe,membership,card_moves'])
+  })
+
+  it("W134: and TERMINAL_LOCATION_ID, the same way, so it can tell the club's reader to stop", async () => {
+    const seen = depsFor(new FakeStripe())
+    const asked: ReconcileOptions[] = []
+    await runScheduledReconcile({ ...env, TERMINAL_LOCATION_ID: 'tml_club' }, Date.parse('2026-11-10T12:15:00Z'), { ...seen.deps, reconcile: (db, stripe, options) => (asked.push(options), reconcile(db, stripe, options)) })
+    expect(asked.map((options) => options.readerLocationId)).toEqual(['tml_club'])
   })
 
   // --- W43 (brief items 1 and 2): the lapse sweep runs before reconcile, handed the switch from the handler's env.

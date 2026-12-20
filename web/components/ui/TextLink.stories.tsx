@@ -3,6 +3,9 @@ import { expect, userEvent, waitFor } from 'storybook/test'
 
 import { DURATION_LONG } from '@/lib/motion/tokens'
 
+import { LeadText } from '../modules/content/ModuleParts'
+import { RichText } from './RichText'
+import { seenWords } from './story-kit'
 import { TextLink } from './TextLink'
 
 const meta = {
@@ -44,6 +47,84 @@ export const Link12: Story = {
   args: { size: 12 },
   play: async ({ canvas }) => {
     await expect(getComputedStyle(canvas.getByRole('link')).fontSize).toBe('12px')
+  },
+}
+
+/**
+ * W134 (Wayne, 20 Dec; W132 for checkout's ticks): before a full stop or a comma (`room`, `after: 'stop'`) no gap is made: the
+ * mark sits straight after the link's last letter, where it sits after plain words. The keyboard's ring, 1px out, goes
+ * round it.
+ */
+export const BeforeAFullStop: Story = {
+  name: 'Before a full stop or a comma',
+  render: () => (
+    <p className="max-w-320 text-copy-14">
+      See our{' '}
+      <TextLink href="/info/terms" room={{ before: 2, after: 'stop' }}>
+        terms
+      </TextLink>
+      , and our{' '}
+      <TextLink href="/info/privacy" room={{ before: 2, after: 'stop' }}>
+        privacy policy
+      </TextLink>
+      .
+    </p>
+  ),
+  play: async ({ canvas }) => {
+    const box = (text: Text, at: number) => {
+      const range = document.createRange()
+      range.setStart(text, at)
+      range.setEnd(text, at + 1)
+      return range.getBoundingClientRect()
+    }
+    for (const [name, mark] of [
+      ['terms', ','],
+      ['privacy policy', '.'],
+    ] as const) {
+      await userEvent.tab()
+      const link = canvas.getByRole('link', { name })
+      await expect(link).toHaveFocus()
+      const [words, after] = [link.firstChild as Text, link.nextSibling as Text]
+      await expect(after.data.startsWith(mark)).toBe(true)
+      const [last, stop] = [box(words, words.data.length - 1), box(after, 0)]
+      await expect(Math.abs(stop.left - last.right), name).toBeLessThan(0.1)
+      const style = getComputedStyle(link)
+      await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
+      await expect(link.getBoundingClientRect().right + 1, name).toBeGreaterThanOrEqual(stop.right - 0.5)
+    }
+  },
+}
+
+/**
+ * W134: a link whose words say nothing on their own says what it is about (`about`) to a screen reader; nothing more is seen.
+ * RichText and a module's large text work it out (`linkAbout`): "click here" has the page it goes to, also when part of the
+ * link is bold (said once, at its end); words that say where they go have nothing added.
+ */
+export const WordsThatSayNothing: Story = {
+  name: 'Words that say nothing on their own',
+  render: () => {
+    const link = (key: string, url: string) => ({ _key: key, _type: 'link' as const, link: { destination: 'external' as const, document: null, url, sectionId: null } })
+    const span = (key: string, text: string, marks: string[] = []) => ({ _type: 'span' as const, _key: key, text, marks })
+    const block = {
+      _type: 'block' as const,
+      _key: 'b',
+      style: 'normal' as const,
+      listItem: null,
+      level: null,
+      children: [span('1', 'To join, '), span('2', 'click here', ['m1']), span('3', '. For the rules, '), span('4', 'click ', ['m2']), span('5', 'here', ['strong', 'm2']), span('6', ', or see our '), span('7', 'events', ['m3']), span('8', '.')],
+      markDefs: [link('m1', '/memberships'), link('m2', '/info/terms-and-conditions'), link('m3', '/events')],
+    }
+    return (
+      <div className="flex max-w-320 flex-col gap-16">
+        <RichText blocks={[block]} />
+        <LeadText paragraphs={[{ key: 'p', text: 'To visit, read more.', parts: [{ key: 'a', text: 'To visit, ', href: null }, { key: 'b', text: 'read more', href: '/the-experience' }, { key: 'c', text: '.', href: null }] }]} size="copy-14" />
+      </div>
+    )
+  },
+  play: async ({ canvas }) => {
+    const links = canvas.getAllByRole('link')
+    await expect(links.map((link) => link.textContent)).toEqual(['click here about memberships', 'click ', 'here about terms and conditions', 'events', 'read more about the experience'])
+    await expect(links.map(seenWords)).toEqual(['click here', 'click ', 'here', 'events', 'read more'])
   },
 }
 

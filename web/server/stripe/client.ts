@@ -42,11 +42,7 @@ export interface StripeClient {
     list(params: Stripe.PaymentMethodListParams, options?: Stripe.RequestOptions): Promise<Stripe.ApiList<Stripe.PaymentMethod>>
     detach(id: string, params?: Stripe.PaymentMethodDetachParams, options?: Stripe.RequestOptions): Promise<Stripe.PaymentMethod>
   }
-  /** W11: the reader's connection token (getTerminalConnectionToken). */
   terminal: {
-    connectionTokens: {
-      create(params?: Stripe.Terminal.ConnectionTokenCreateParams, options?: Stripe.RequestOptions): Promise<Stripe.Terminal.ConnectionToken>
-    }
     /** W131: the card reader driven from here (payments/card-reader.ts): found, asked for a card, read, and told to stop. */
     readers: {
       list(params?: Stripe.Terminal.ReaderListParams, options?: Stripe.RequestOptions): Promise<Stripe.ApiList<Stripe.Terminal.Reader>>

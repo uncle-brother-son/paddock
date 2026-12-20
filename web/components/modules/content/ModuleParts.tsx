@@ -8,12 +8,15 @@ import { linkAbout } from '@/lib/routes/link-name'
 
 // W80: what the content modules share: their large text and their button.
 
-/** One paragraph's words: plain, or with its links, each a TextLink in the paragraph's own type. */
+/**
+ * One paragraph's words: plain, or with its links, each a TextLink in the paragraph's own type. W134: a link whose words say
+ * nothing on their own ("click here") tells a screen reader the page it goes to.
+ */
 export function ParagraphWords({ paragraph }: { paragraph: Paragraph }) {
   if (!paragraph.parts) return paragraph.text
   return paragraph.parts.map((part) =>
     part.href ? (
-      <TextLink key={part.key} href={part.href} size="text">
+      <TextLink key={part.key} href={part.href} size="text" about={linkAbout(part.text, null, part.href)}>
         {part.text}
       </TextLink>
     ) : (

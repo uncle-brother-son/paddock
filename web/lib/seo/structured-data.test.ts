@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { JsonLd } from '@/components/seo/JsonLd'
 import answers from '@/lib/sanity/sample-answers.json'
-import { blogPostSchema, productSchema, siteSettingsSchema, type SiteSettings } from '@/lib/sanity/schemas'
+import { blogPostSchema, eventSchema, giftCardSchema, productSchema, siteSettingsSchema, type SiteSettings } from '@/lib/sanity/schemas'
+import type { ShopEvent } from '@/lib/shop/read'
 
-import { blogPostingData, healthClub, productData, type JsonLdObject } from './structured-data'
+import { blogPostingData, eventData, giftCardData, healthClub, productData, type JsonLdObject } from './structured-data'
 
 // Brief W132, item 1 (WQ481): the data each page gives search engines, from Sanity's own answers: it parses, has its
 // fields, and drops a field Sanity has nothing for.
@@ -15,6 +16,9 @@ import { blogPostingData, healthClub, productData, type JsonLdObject } from './s
 const settings = siteSettingsSchema.parse(answers.siteSettings)
 const product = productSchema.parse(answers.product)
 const post = blogPostSchema.parse(answers.blogPost)
+const event = eventSchema.parse(answers.event)
+// The sample gift card has no description of its own: the event's words stand for one.
+const giftCard = { ...giftCardSchema.parse(answers.giftCard), description: event.description }
 
 /** Nothing set but the site's name: what a new Site settings document holds. */
 const bare: SiteSettings = { ...settings, defaultSeo: null, address: null, email: null, phone: null, openingHours: [], socialLinks: null }
@@ -40,7 +44,7 @@ describe('the club, on every page', () => {
       '@type': 'HealthClub',
       name: 'The Paddock Wellness Club',
       url: 'https://thepaddockwellnessclub.co.uk',
-      telephone: '01422 000000',
+      telephone: '+44 1422 000000',
       email: 'info@example.com',
       address: { '@type': 'PostalAddress', streetAddress: 'The Paddock, Old Town', addressLocality: 'Hebden Bridge', postalCode: 'HX7 1AA', addressCountry: 'GB' },
       openingHoursSpecification: [{ '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday'], opens: '07:00', closes: '21:00' }],
@@ -56,6 +60,12 @@ describe('the club, on every page', () => {
     expect(healthClub({ ...bare, address: { line1: null, line2: 'Old Town', town: 'Hebden Bridge', county: null, postcode: null } })).toMatchObject({
       address: { '@type': 'PostalAddress', streetAddress: 'Old Town', addressLocality: 'Hebden Bridge', addressCountry: 'GB' },
     })
+  })
+
+  it('W134: the phone number has the UK\'s code in place of its 0; one typed with a code is left as it is', () => {
+    const said = (phone: string) => healthClub({ ...bare, phone })!.telephone
+    expect([said('07484 754422'), said(' 07484754422 '), said('(01422) 000000')]).toEqual(['+44 7484 754422', '+44 7484754422', '+44 1422 000000'])
+    expect([said('+44 7484 754422'), said('0044 7484 754422'), said('+44 (0)1422 000000')]).toEqual(['+44 7484 754422', '0044 7484 754422', '+44 (0)1422 000000'])
   })
 
   it('a row of hours with no day, or a day with no hours, is left out', () => {
@@ -96,6 +106,87 @@ describe('a product', () => {
   })
 })
 
+describe('an event (W134)', () => {
+  const onSale: ShopEvent = {
+    sanityId: 'event-1',
+    startsAt: '2027-06-21T19:30:00+01:00',
+    endsAt: '2027-06-21T22:00:00+01:00',
+    spacesLeft: 6,
+    access: 'public',
+    publicReleaseAt: null,
+    state: 'open',
+    price: '25.00',
+    memberPrice: '20.00',
+  }
+  const offer = (more: Partial<ShopEvent>) => eventData({ event, onSale: { ...onSale, ...more }, settings }).offers
+
+  it('has its name, words, pictures, its times in the UK, the club as its place, and the public price', () => {
+    expect(read(eventData({ event, onSale, settings }))).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Event',
+      name: 'Solstice',
+      description: expect.stringMatching(/\S/),
+      image: event.gallery.map(() => expect.stringMatching(/^https:\/\/cdn\.sanity\.io\/.*w=1200/)),
+      startDate: '2027-06-21T19:30:00+01:00',
+      endDate: '2027-06-21T22:00:00+01:00',
+      eventStatus: 'https://schema.org/EventScheduled',
+      location: { '@type': 'Place', name: 'The Paddock Wellness Club', address: healthClub(settings)!.address },
+      offers: { '@type': 'Offer', price: '25.00', priceCurrency: 'GBP', availability: 'https://schema.org/InStock', url: 'https://thepaddockwellnessclub.co.uk/events/solstice-2026' },
+    })
+    expect(event.gallery.length).toBeGreaterThan(0)
+  })
+
+  it('with no place left it is sold out', () => {
+    expect(offer({ state: 'sold_out', spacesLeft: 0 })).toMatchObject({ price: '25.00', availability: 'https://schema.org/SoldOut' })
+  })
+
+  it('has no offer when only a member can book it, or nobody can', () => {
+    expect(offer({ state: 'members_only', price: null, access: 'members_only' })).toBeUndefined()
+    expect(offer({ state: 'sold_out', price: null, access: 'members_only' })).toBeUndefined()
+    // Members first, not yet open to everyone: the page shows the member price alone, though a public one is set.
+    expect(offer({ state: 'not_released_yet', access: 'members_first', publicReleaseAt: '2027-06-01T09:00:00+01:00' })).toBeUndefined()
+    expect(offer({ state: 'started' })).toBeUndefined()
+    expect(offer({ state: 'cancelled' })).toBeUndefined()
+  })
+
+  it('says it is cancelled, and leaves out what it has none of', () => {
+    expect(read(eventData({ event: { ...event, description: [], gallery: [] }, onSale: { ...onSale, endsAt: null, state: 'cancelled' }, settings: null }))).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Event',
+      name: 'Solstice',
+      startDate: '2027-06-21T19:30:00+01:00',
+      eventStatus: 'https://schema.org/EventCancelled',
+    })
+    expect(eventData({ event, onSale, settings: bare }).location).toEqual({ '@type': 'Place', name: 'The Paddock Wellness Club' })
+  })
+})
+
+describe('the gift card (W134)', () => {
+  const amounts = ['15.00', '30.00', '150.00'].map((amount) => ({ amount, label: amount }))
+  const other = { lowest: '1.00', highest: '1000.00' }
+
+  it('is a product from its lowest amount to its highest, as on its page\'s buttons', () => {
+    expect(read(giftCardData({ giftCard, view: { amounts, other }, settings }))).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: 'Gift Card',
+      description: expect.stringMatching(/\S/),
+      image: giftCard.digitalGallery.map(() => expect.stringMatching(/^https:\/\/cdn\.sanity\.io\/.*w=1200/)),
+      brand: { '@type': 'Brand', name: 'The Paddock Wellness Club' },
+      offers: { '@type': 'AggregateOffer', lowPrice: '15.00', highPrice: '150.00', priceCurrency: 'GBP', availability: 'https://schema.org/InStock', url: 'https://thepaddockwellnessclub.co.uk/shop/gift-card' },
+    })
+    expect(giftCard.digitalGallery.length).toBeGreaterThan(0)
+  })
+
+  it('one amount is both; with none, Other\'s limits; with neither, no offer; no Digital pictures, the Physical ones', () => {
+    const offers = (view: { amounts: typeof amounts; other: typeof other | null }) => giftCardData({ giftCard, view, settings }).offers
+    expect(offers({ amounts: amounts.slice(0, 1), other })).toMatchObject({ lowPrice: '15.00', highPrice: '15.00' })
+    expect(offers({ amounts: [], other })).toMatchObject({ lowPrice: '1.00', highPrice: '1000.00' })
+    expect(offers({ amounts: [], other: null })).toBeUndefined()
+    expect(giftCardData({ giftCard: { ...giftCard, digitalGallery: [] }, view: { amounts, other }, settings }).image).toHaveLength(giftCard.physicalGallery.length)
+  })
+})
+
 describe('a blog post', () => {
   const club = { '@type': 'Organization', name: 'The Paddock Wellness Club', url: 'https://thepaddockwellnessclub.co.uk' }
 
@@ -132,13 +223,15 @@ describe('in the page', () => {
     expect(read(blogPostingData({ post: { ...post, title }, settings }))).toMatchObject({ headline: title })
   })
 
-  it('the layout draws the club on every page, and the product and post pages their own, after what they draw', () => {
+  it('the layout draws the club on every page, and the product, gift card, event and post pages their own, after what they draw', () => {
     const source = (file: string) => readFileSync(path.resolve(__dirname, '../..', file), 'utf8')
     const layout = source('app/layout.tsx')
     expect(layout.match(/<ClubJsonLd \/>/g)).toHaveLength(1)
     expect(layout.indexOf('<ClubJsonLd />')).toBeGreaterThan(layout.indexOf('</MotionProviders>'))
     // Main's first child gives the header its colours (app/globals.css), so the data is never first.
     expect(source('app/shop/[slug]/page.tsx')).toMatch(/<ProductPageView [^\n]+\/>\n\s+<JsonLd data=\{productData\(\{ product: page\.product, price: page\.price, soldOut: page\.view\.soldOut, settings \}\)\} \/>/)
+    expect(source('app/shop/gift-card/page.tsx')).toMatch(/<GiftCardPageView [^\n]+\/>\n\s+<JsonLd data=\{giftCardData\(\{ giftCard: page\.giftCard, view: page\.view, settings \}\)\} \/>/)
+    expect(source('app/events/[slug]/page.tsx')).toMatch(/<EventPageView [^\n]+\/>\n\s+<JsonLd data=\{eventData\(\{ event: page\.event, onSale: page\.onSale, settings \}\)\} \/>/)
     expect(source('app/blog/[slug]/page.tsx')).toMatch(/<PageModules [^\n]+\/>\n\s+<JsonLd data=\{blogPostingData\(\{ post: page, settings \}\)\} \/>/)
   })
 })

@@ -42,7 +42,6 @@
         "recordId": "bookings#1",
         "pendingId": "pending_reader_payments#2",
         "paymentIntentId": "pi_fake_0005",
-        "clientSecret": "pi_fake_0005_secret",
         "amount": 16.5
       }
     },
@@ -300,7 +299,6 @@
                 "amount": 16.5,
                 "recordId": "bookings#1",
                 "pendingId": "pending_reader_payments#2",
-                "clientSecret": "pi_fake_0005_secret",
                 "paymentIntentId": "pi_fake_0005"
               }
             },

@@ -5,7 +5,6 @@ import { POST as partRoute } from '@/app/api/v1/staff/bookings/[bookingId]/refun
 import { POST as cancelFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/cancel/route'
 import { POST as finaliseFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/finalise/route'
 import type { Db } from '@/server/db'
-import { CLIENT_SECRET_WINDOW_MINUTES, pruneClientSecrets } from '@/server/http/idempotency'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { FAILURE_MESSAGES as ORDER_WORDS } from '@/server/rules/orders/failure-messages'
 import { replay, REPLAY_USER, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
@@ -455,26 +454,13 @@ describe('dearer on the reader (pending first, W12-7)', () => {
     })
   })
 
-  // W92lmn (W92k review item 5): Settle and Add Guest had this (W19a, W20), and Move didn't. Through the route, so the
-  // endpoint is the one it really stores.
-  it("the stored answer's client secret is taken out after 15 minutes, the rest kept", async () => {
+  it('W134: neither the answer nor the stored one holds the client secret', async () => {
     await withBooking(publicOnCard, async ({ bookingId }) => {
       const key = crypto.randomUUID()
       const answer = await move(bookingId, ID.peakSession, { payment: { method: 'reader' } }, { key })
       const pending = answer.body.data?.pendingReaderPayment as Record<string, unknown>
-      expect(pending['clientSecret']).toEqual(expect.any(String))
-      const stored = () =>
-        db.query<{ endpoint: string; secret: string | null; kept: Record<string, unknown> }>(
-          `SELECT endpoint, response #>> '{data,pendingReaderPayment,clientSecret}' AS secret, response #> '{data,pendingReaderPayment}' AS kept
-           FROM api_idempotency WHERE key = $1`,
-          [key]
-        )
-      const endpoint = `POST /api/v1/staff/bookings/${bookingId}/move`
-      expect(await pruneClientSecrets(db)).toBe(0)
-      expect(await stored()).toEqual([{ endpoint, secret: pending['clientSecret'], kept: pending }])
-      await db.query(`UPDATE api_idempotency SET created_at = now() - make_interval(mins => $2::int) WHERE key = $1`, [key, CLIENT_SECRET_WINDOW_MINUTES + 1])
-      expect(await pruneClientSecrets(db)).toBe(1)
-      expect(await stored()).toEqual([{ endpoint, secret: null, kept: Object.fromEntries(Object.entries(pending).filter(([field]) => field !== 'clientSecret')) }])
+      expect(Object.keys(pending).sort()).toEqual(['amount', 'flow', 'paymentIntentId', 'pendingId', 'recordId'])
+      expect(await db.query(`SELECT response #> '{data,pendingReaderPayment}' AS kept FROM api_idempotency WHERE key = $1`, [key])).toEqual([{ kept: pending }])
     })
   })
 

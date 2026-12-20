@@ -142,11 +142,17 @@ RETURNING id, band_id, from_time::text AS from_time, to_time::text AS to_time, $
  * summer the real now() is an hour behind the wall, and a save at 10:30 on the wall would re-band a session that
  * started at 10:00. The database function's own default is the same moment since migration 032, and the Worker
  * passes it as well (REBAND_SQL), so the two agree whichever the database has.
+ *
+ * W134 (WQ484): private sessions too, but only one nobody has booked: a booked one's price was agreed at its band. Booked
+ * is any booking on it that isn't cancelled, as sessions/admin.ts counts them. Migration 060's function has the same
+ * conditions; keep the two in step (migration-060.test.ts compares them).
  */
 export const SESSIONS_TO_REBAND_SQL = `
-SELECT s.id
+SELECT s.id, s.type
   FROM sessions s
- WHERE s.type = 'public'
+ WHERE (s.type = 'public'
+        OR (s.type = 'private'
+            AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = s.id AND b.status <> 'cancelled')))
    AND s.band_overridden = false
    AND s.start_time >= ${LONDON_WALL_CLOCK_NOW_SQL}
    AND s.band_id IS DISTINCT FROM band_for_session_start(s.start_time)
@@ -169,10 +175,12 @@ export const REBAND_SQL = `SELECT reassign_session_bands(${LONDON_WALL_CLOCK_NOW
  *     reader sees the old windows until this commits, then the new ones. The old function did this as separate
  *     statements with a best-effort put-back, which could leave a day with no windows at all;
  *  4. the sessions the new windows re-band are locked first, in id order (W48 review L1), then re-banded by the
- *     database's own reassign_session_bands, as before: every future public session whose band was not set by hand.
+ *     database's own reassign_session_bands, as before: every future public session whose band was not set by hand,
+ *     and (W134) every such private session with no booking on it.
  *     A bare multi-row update locks rows in the order its scan meets them; Block Day (or another save) locking the
  *     same sessions in id order could otherwise deadlock with it and fail a press;
- *  5. a `pricing.band_rules_set` audit row: who, the day, its windows before and after, how many sessions were re-banded.
+ *  5. a `pricing.band_rules_set` audit row: who, the day, its windows before and after, how many sessions were re-banded
+ *     (W134: in all, public and private).
  * A failure anywhere rolls all of it back: there is nothing to put back.
  */
 export async function setBandRules(db: Db, dayOfWeek: unknown, rules: unknown, stamp: unknown, options: AdminWriteOptions): Promise<BandRulesRouteOutput> {
@@ -204,8 +212,8 @@ export async function setBandRules(db: Db, dayOfWeek: unknown, rules: unknown, s
           stamped.push({ id: written.id, stamp: rowStamp })
         }
 
-        const rebandedSessions = await rebandSessions(tx)
-        return { after: inserted, answer: { saved: true, rebandedSessions, rules: inserted, stamp: rowsStamp(stamped) }, details: { dayOfWeek: day, rebandedSessions } }
+        const rebanded = await rebandSessions(tx)
+        return { after: inserted, answer: { saved: true, ...rebanded, rules: inserted, stamp: rowsStamp(stamped) }, details: { dayOfWeek: day, ...rebanded } }
       },
     },
     options
@@ -216,12 +224,19 @@ export async function setBandRules(db: Db, dayOfWeek: unknown, rules: unknown, s
  * Step 4 above: lock the sessions about to change band, in id order, then let the database's own function change
  * them. The function is the rule (the nightly job and a session's own trigger read the same windows), so it is
  * called, not copied; the lock before it is what keeps its multi-row update from deadlocking.
+ *
+ * W134: the locks also settle a private session being booked at the same moment. A booking takes its session's row before
+ * it is written, so one that was first has committed by the time the function looks (it keeps its band), and one that
+ * comes after waits for this save. The public sessions are counted under the locks and the rest are the private ones, so
+ * the figures are what the function really changed, whichever migration the database has.
  */
-async function rebandSessions(tx: Tx): Promise<number> {
-  const toChange = await tx.query<{ id: string }>(SESSIONS_TO_REBAND_SQL)
-  await lockAdminRows(tx, [{ table: 'sessions', ids: toChange.map((row) => row.id) }])
+async function rebandSessions(tx: Tx): Promise<{ rebandedSessions: number; rebandedPublicSessions: number; rebandedPrivateSessions: number }> {
+  const toChange = () => tx.query<{ id: string; type: string }>(SESSIONS_TO_REBAND_SQL)
+  await lockAdminRows(tx, [{ table: 'sessions', ids: (await toChange()).map((row) => row.id) }])
+  const rebandedPublicSessions = (await toChange()).filter((row) => row.type === 'public').length
   const [row] = await tx.query<{ n: number | string | null }>(REBAND_SQL)
-  return Number(row?.n ?? 0)
+  const rebandedSessions = Number(row?.n ?? 0)
+  return { rebandedSessions, rebandedPublicSessions, rebandedPrivateSessions: rebandedSessions - rebandedPublicSessions }
 }
 
 // --- A membership level's terms in a band

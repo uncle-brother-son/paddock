@@ -5,7 +5,7 @@ import type { Found } from '@/lib/pages/read'
 import { readSanity } from '@/lib/sanity/read'
 import { movedAddress } from '@/lib/sanity/redirects'
 import type { Event, EventsSettings } from '@/lib/sanity/schemas'
-import { readShopEventKept, readShopEventsKept } from '@/lib/shop/read'
+import { readShopEventKept, readShopEventsKept, type ShopEvent } from '@/lib/shop/read'
 
 import { eventView, otherEvents, upcomingCards, type EventCardView, type EventView } from './event'
 import { eventItems, type EventItem } from './listing'
@@ -42,6 +42,8 @@ export const readEventsCatalogue = cache(async (): Promise<EventsCatalogue> => {
 export type EventPage = {
   /** Sanity's event: its address, and its SEO section. */
   event: Event
+  /** W134: the Worker's event as the view was made from it, for search engines (its times with their offset, its price as it is). */
+  onSale: ShopEvent
   view: EventView
   /** The Other events row; empty hides it. */
   others: EventCardView[]
@@ -61,5 +63,5 @@ export const findEventPage = cache(async (slug: string): Promise<Found<EventPage
   }
   const [onSale, settings, cards] = await Promise.all([readShopEventKept(event.id), readEventsSettings(), readUpcomingEventCards()])
   if (!onSale) return { page: null, movedTo: null }
-  return { page: { event, view: eventView({ event, onSale, settings }), others: otherEvents(cards, event.id) }, movedTo: null }
+  return { page: { event, onSale, view: eventView({ event, onSale, settings }), others: otherEvents(cards, event.id) }, movedTo: null }
 })

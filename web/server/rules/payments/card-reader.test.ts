@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CancelOnReaderOutput, CancelReaderOrderOutput, FinaliseReaderOrderOutput, PlaceOrderOutput, ReaderProgressOutput, StartOnReaderOutput } from '@/contracts'
 import { POST as settleRoute } from '@/app/api/v1/staff/bookings/[bookingId]/settle/route'
+import { POST as cancelFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/cancel/route'
 import { POST as finaliseFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/finalise/route'
 import { GET as readersRoute } from '@/app/api/v1/staff/terminal/readers/route'
 import { POST as startRoute } from '@/app/api/v1/staff/terminal/readers/[readerId]/start/route'
@@ -15,6 +16,7 @@ import { BOOKING_KINDS_ON } from '@/server/rules/testing/sweep/booking-presses'
 import { orderInput, postOrder, postReaderStep, withCardMoves, withQuotedCardFigure } from '@/server/rules/testing/sweep/order-presses'
 import { ID, lapsedSeat, seed } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
+import { reconcile, SCHEDULED_LIMITS } from '@/server/rules/orders/reconcile'
 import { cancelOnReader, presentTestCard, READER_WORDS, startOnReader } from './card-reader'
 
 // Brief W131: the card reader driven from the Worker, through the real routes, on PGlite with the live schema and the
@@ -36,6 +38,7 @@ const DESK = 'tmr_desk'
 const START = 'terminal.readers.processPaymentIntent'
 const CANCEL = 'terminal.readers.cancelAction'
 const TAP = 'testHelpers.terminal.readers.presentPaymentMethod'
+const SAVE_CANCEL = 'setupIntents.cancel'
 
 let environment: ReplayEnvironment
 let db: Db
@@ -106,6 +109,29 @@ async function waitingOrder(saveCard = false, customerId: string = ID.customer):
   const pending = (answer.body.data as PlaceOrderOutput).pendingReaderPayment
   if (!pending) throw new Error('no pending reader payment')
   return { orderId: pending.orderId, intentId: pending.paymentIntentId }
+}
+/** A card save for the replay's customer, its setup intent made, as Save card on the reader leaves it. */
+async function waitingSave(): Promise<{ setupIntentId: string; customerId: string }> {
+  const made = await withCardMoves(() => call<{ setupIntentId: string }>(setupIntentsRoute, 'POST', 'terminal/setup-intents', { customerId: ID.customer }))
+  const setupIntentId = made.body.data?.setupIntentId
+  if (!setupIntentId) throw new Error(JSON.stringify(made.body))
+  return { setupIntentId, customerId: ID.customer }
+}
+/** A lapsed seat being settled on the reader, £20: a booking change waiting for a card. */
+async function waitingSettle(context: ScenarioContext): Promise<{ pendingId: string; intentId: string }> {
+  vi.stubEnv('ORDER_SWITCH', BOOKING_KINDS_ON)
+  const bookingId = await lapsedSeat(context.call, context.db)
+  const settled = await settleRoute(
+    new Request(`https://worker.test/api/v1/staff/bookings/${bookingId}/settle`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-staff-api-key', 'x-staff-email': REPLAY_USER.email, 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
+      body: JSON.stringify({ payment: { method: 'reader' }, figures: { amountDue: 20, toCollect: 20 } }),
+    }),
+    { params: Promise.resolve({ bookingId }) }
+  )
+  const pending = ((await settled.json()) as Body<{ pendingReaderPayment: { pendingId: string; paymentIntentId: string } }>).data?.pendingReaderPayment
+  if (!pending) throw new Error('no pending reader payment')
+  return { pendingId: pending.pendingId, intentId: pending.paymentIntentId }
 }
 const finalise = async (orderId: string) => ((await postReaderStep('finalise', orderId)).body as unknown as { data: FinaliseReaderOrderOutput }).data
 const cancelOrder = async (orderId: string) => ((await postReaderStep('cancel', orderId)).body as unknown as { data: CancelReaderOrderOutput }).data
@@ -178,21 +204,9 @@ describe('a payment, from start to finish', () => {
 
   it("a booking change (Settle): found by its pending record, keyed by it, and finalised by the flow's own route", async () => {
     await atTheDesk(async (stripe, context) => {
-      vi.stubEnv('ORDER_SWITCH', BOOKING_KINDS_ON)
-      const bookingId = await lapsedSeat(context.call, context.db)
-      const settled = await settleRoute(
-        new Request(`https://worker.test/api/v1/staff/bookings/${bookingId}/settle`, {
-          method: 'POST',
-          headers: { authorization: 'Bearer test-staff-api-key', 'x-staff-email': REPLAY_USER.email, 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
-          body: JSON.stringify({ payment: { method: 'reader' }, figures: { amountDue: 20, toCollect: 20 } }),
-        }),
-        { params: Promise.resolve({ bookingId }) }
-      )
-      const pending = ((await settled.json()) as Body<{ pendingReaderPayment: { pendingId: string; paymentIntentId: string } }>).data?.pendingReaderPayment
-      if (!pending) throw new Error('no pending reader payment')
-      const { pendingId } = pending
+      const { pendingId, intentId } = await waitingSettle(context)
       expect(await start({ pendingId })).toEqual({ started: true })
-      expect(sent(stripe, START)).toEqual([{ method: START, params: { id: DESK, payment_intent: pending.paymentIntentId }, idempotencyKey: `${pendingId}:reader-process` }])
+      expect(sent(stripe, START)).toEqual([{ method: START, params: { id: DESK, payment_intent: intentId }, idempotencyKey: `${pendingId}:reader-process` }])
       stripe.tapReader(DESK)
       expect(await status({ pendingId })).toEqual({ state: 'succeeded' })
       expect((await call<{ finalised: boolean }>(finaliseFlowRoute, 'POST', `reader-flows/${pendingId}/finalise`, {}, { pendingId })).body.data).toMatchObject({ finalised: true })
@@ -308,16 +322,175 @@ describe('the right reader', () => {
     })
   })
 
-  it("the reader goes on to another payment: this one is cancelled for its screen, and cancelling it leaves the other alone", async () => {
+  it("the reader is on another payment (two starts in the same instant): this one is cancelled for its screen, and cancelling it leaves the other alone", async () => {
     await atTheDesk(async (stripe) => {
       const first = await waitingOrder()
       const second = await waitingOrder(false, ID.member)
       await start({ orderId: first.orderId })
-      await start({ orderId: second.orderId })
+      // Stripe itself lets the second take the reader: what is left when neither start saw the other.
+      await stripe.terminal.readers.processPaymentIntent(DESK, { payment_intent: second.intentId })
       expect(await status({ orderId: first.orderId })).toEqual({ state: 'cancelled' })
       expect(await stop({ orderId: first.orderId })).toEqual({ cancelled: true })
       expect(sent(stripe, CANCEL)).toEqual([])
       expect([stripe.readerDoing(DESK), await status({ orderId: second.orderId })]).toEqual([{ intent: second.intentId, status: 'in_progress' }, { state: 'waiting' }])
+    })
+  })
+})
+
+// W134 (WQ484): read from the reader's own state at Stripe, so it holds between two computers.
+describe('one reader, two desks', () => {
+  const refused = { started: false, reason: 'reader_busy', message: 'The card reader is busy with another payment.' }
+
+  it('a start while the reader asks for another payment is refused, and the first goes on to be paid', async () => {
+    await atTheDesk(async (stripe) => {
+      const first = await waitingOrder()
+      const second = await waitingOrder(false, ID.member)
+      await start({ orderId: first.orderId })
+      expect(await start({ orderId: second.orderId })).toEqual(refused)
+      expect([sent(stripe, START).length, stripe.readerDoing(DESK)]).toEqual([1, { intent: first.intentId, status: 'in_progress' }])
+      stripe.tapReader(DESK)
+      expect(await finalise(first.orderId)).toMatchObject({ finalised: true })
+      // The first is paid: the second can have the reader now.
+      expect(await start({ orderId: second.orderId })).toEqual({ started: true })
+    })
+  })
+
+  it('a card save and a payment refuse each other; the same one pressed again is not "another"', async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      const { orderId } = await waitingOrder(false, ID.member)
+      expect(await start(save)).toEqual({ started: true })
+      expect(await start(save)).toEqual({ started: true })
+      expect(await start({ orderId })).toEqual(refused)
+      expect(await stop(save)).toEqual({ cancelled: true })
+      expect(await start({ orderId })).toEqual({ started: true })
+      expect(await start(await waitingSave())).toEqual(refused)
+      expect(stripe.readerDoing(DESK)?.status).toBe('in_progress')
+    })
+  })
+
+  it('declined, or asking for a payment that has ended: the reader is free', async () => {
+    await atTheDesk(async (stripe) => {
+      const declined = await waitingOrder()
+      await start({ orderId: declined.orderId })
+      stripe.tapReader(DESK, { declined: 'No.' })
+      const ended = await waitingOrder(false, ID.member)
+      expect(await start({ orderId: ended.orderId })).toEqual({ started: true })
+      // Its order cancelled while the reader could not be told: the reader still says it is asking for it.
+      await cancelOrder(ended.orderId)
+      expect(stripe.readerDoing(DESK)).toEqual({ intent: ended.intentId, status: 'in_progress' })
+      expect(await start(await waitingSave())).toEqual({ started: true })
+    })
+  })
+
+  it("the other payment can't be read: still refused, and nothing is sent", async () => {
+    await atTheDesk(async (stripe) => {
+      const first = await waitingOrder()
+      const second = await waitingOrder(false, ID.member)
+      await start({ orderId: first.orderId })
+      stripe.failNext('paymentIntents.retrieve', { kind: 'unreachable' })
+      expect(await start({ orderId: second.orderId })).toEqual(refused)
+      expect(sent(stripe, START)).toHaveLength(1)
+    })
+  })
+
+  it('a card save left waiting (its tab closed) keeps the reader for 15 minutes, and no longer; a payment is never passed over', async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      const first = await waitingOrder()
+      const second = await waitingOrder(false, ID.member)
+      await start(save)
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now')
+      clock.mockReturnValue(now + 14 * 60_000)
+      expect(await startOnReader(db, stripe, { readerId: DESK, orderId: first.orderId }, { settingLocationId: CLUB })).toEqual(refused)
+      clock.mockReturnValue(now + 16 * 60_000)
+      expect(await startOnReader(db, stripe, { readerId: DESK, orderId: first.orderId }, { settingLocationId: CLUB })).toEqual({ started: true })
+      clock.mockReturnValue(now + 24 * 60 * 60_000)
+      expect(await startOnReader(db, stripe, { readerId: DESK, orderId: second.orderId }, { settingLocationId: CLUB })).toEqual(refused)
+    })
+  })
+})
+
+// W134 (WQ484): an order left waiting (the tab closed). reconcile's own tests are in orders/reconcile.test.ts.
+describe('the 15-minute check stops the reader', () => {
+  /** `location`: as the scheduled run passes its own; none: the Worker's environment, as staff's Resolve now. */
+  const check = async (stripe: FakeStripe, location?: string | null) =>
+    (await reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId: 'w134-check', orderSwitch: null, ...(location === undefined ? {} : { readerLocationId: location }), ...SCHEDULED_LIMITS })).items.filter((item) => item.kind === 'order' || item.kind === 'flow')
+  const leftFor16Minutes = async (table: 'orders' | 'pending_reader_payments', id: string) => {
+    await (table === 'orders'
+      ? db.query("UPDATE orders SET reader_payment = jsonb_set(reader_payment, '{created_at}', to_jsonb(now() - interval '16 minutes')) WHERE id = $1", [id])
+      : db.query("UPDATE pending_reader_payments SET created_at = now() - interval '16 minutes' WHERE id = $1", [id]))
+  }
+
+  it('the reader asking for the order it cancels stops; the payment is cancelled at Stripe and the order undone', async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      expect(await check(stripe)).toEqual([])
+      expect(stripe.readerDoing(DESK)).toEqual({ intent: intentId, status: 'in_progress' })
+      await leftFor16Minutes('orders', orderId)
+      vi.stubEnv('TERMINAL_LOCATION_ID', '')
+      expect(await check(stripe, CLUB)).toEqual([{ kind: 'order', id: orderId, outcome: 'undone', detail: 'the reader payment was cancelled' }])
+      expect([stripe.readerDoing(DESK), (await stripe.paymentIntents.retrieve(intentId)).status, await paymentStatus(orderId)]).toEqual([null, 'canceled', undefined])
+      // Only the club's own readers are looked at.
+      expect(JSON.stringify(sent(stripe, 'terminal.readers.list'))).toContain(`"location":"${CLUB}"`)
+    })
+  })
+
+  it('a reader asking for another payment is left alone', async () => {
+    await atTheDesk(async (stripe) => {
+      const left = await waitingOrder()
+      const other = await waitingOrder(false, ID.member)
+      await start({ orderId: other.orderId })
+      await leftFor16Minutes('orders', left.orderId)
+      expect(await check(stripe)).toMatchObject([{ id: left.orderId, outcome: 'undone' }])
+      expect([sent(stripe, CANCEL), stripe.readerDoing(DESK)]).toEqual([[], { intent: other.intentId, status: 'in_progress' }])
+    })
+  })
+
+  it('the card went through before the tab closed: finalised, and the reader is not told anything', async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId } = await waitingOrder()
+      await start({ orderId })
+      stripe.tapReader(DESK)
+      await leftFor16Minutes('orders', orderId)
+      expect(await check(stripe)).toMatchObject([{ id: orderId, outcome: 'finalised' }])
+      expect([sent(stripe, CANCEL), await paymentStatus(orderId)]).toEqual([[], 'paid'])
+    })
+  })
+
+  it.each([
+    ['the reader is off', 'terminal.readers.cancelAction' as const],
+    ["the readers can't be listed", 'terminal.readers.list' as const],
+  ])('%s: the order is cancelled all the same', async (_, method) => {
+    await atTheDesk(async (stripe) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      await leftFor16Minutes('orders', orderId)
+      stripe.failNext(method, { kind: 'error', error: fakeStripeErrors.invalid('terminal_reader_offline', 'Off.') })
+      expect(await check(stripe)).toMatchObject([{ id: orderId, outcome: 'undone' }])
+      expect([(await stripe.paymentIntents.retrieve(intentId)).status, await paymentStatus(orderId)]).toEqual(['canceled', undefined])
+    })
+  })
+
+  it('no location set: no reader is looked for, and the order is cancelled as before', async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId } = await waitingOrder()
+      await leftFor16Minutes('orders', orderId)
+      expect(await check(stripe, null)).toMatchObject([{ id: orderId, outcome: 'undone' }])
+      expect(sent(stripe, 'terminal.readers.list')).toEqual([])
+    })
+  })
+
+  it('a booking change left waiting (Settle): the reader stops, the payment is cancelled and the change undone', async () => {
+    await atTheDesk(async (stripe, context) => {
+      const { pendingId, intentId } = await waitingSettle(context)
+      await start({ pendingId })
+      await leftFor16Minutes('pending_reader_payments', pendingId)
+      expect(await check(stripe)).toMatchObject([{ kind: 'flow', id: pendingId, outcome: 'undone' }])
+      expect([stripe.readerDoing(DESK), (await stripe.paymentIntents.retrieve(intentId)).status]).toEqual([null, 'canceled'])
     })
   })
 })
@@ -342,6 +515,24 @@ describe('cancel says what really happened', () => {
       expect(await status({ orderId })).toEqual({ state: 'waiting' })
       stripe.setReader(DESK, { busy: false })
       expect(await stop({ orderId })).toEqual({ cancelled: true })
+    })
+  })
+
+  // W134 (WQ484): what a card save's cancel does here, an order's own cancel does for its payment.
+  it("the order's cancel, after it, cancels the payment at Stripe, so a reader that missed the cancel can't take the card", async () => {
+    await atTheDesk(async (stripe, context) => {
+      const atStripe = async (intentId: string) => (await stripe.paymentIntents.retrieve(intentId)).status
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      await stop({ orderId })
+      expect(await atStripe(intentId)).toBe('requires_payment_method')
+      expect(await cancelOrder(orderId)).toMatchObject({ cancelled: true })
+      expect(await atStripe(intentId)).toBe('canceled')
+      const settling = await waitingSettle(context)
+      await start({ pendingId: settling.pendingId })
+      await stop({ pendingId: settling.pendingId })
+      const cancelled = await call<{ cancelled: boolean }>(cancelFlowRoute, 'POST', `reader-flows/${settling.pendingId}/cancel`, {}, { pendingId: settling.pendingId })
+      expect([cancelled.body.data?.cancelled, await atStripe(settling.intentId)]).toEqual([true, 'canceled'])
     })
   })
 
@@ -410,13 +601,6 @@ describe('cancel says what really happened', () => {
 })
 
 describe('a card save', () => {
-  async function waitingSave(): Promise<{ setupIntentId: string; customerId: string }> {
-    const made = await withCardMoves(() => call<{ setupIntentId: string }>(setupIntentsRoute, 'POST', 'terminal/setup-intents', { customerId: ID.customer }))
-    const setupIntentId = made.body.data?.setupIntentId
-    if (!setupIntentId) throw new Error(JSON.stringify(made.body))
-    return { setupIntentId, customerId: ID.customer }
-  }
-
   it('the setup intent on the reader, kept for charging again; succeeded once the card is on it', async () => {
     await atTheDesk(async (stripe) => {
       const save = await waitingSave()
@@ -441,12 +625,79 @@ describe('a card save', () => {
     })
   })
 
-  it('cancelled before the card', async () => {
-    await atTheDesk(async () => {
+  it('cancelled before the card: the reader stops, and the card save is cancelled at Stripe too (W134)', async () => {
+    await atTheDesk(async (stripe) => {
       const save = await waitingSave()
       await start(save)
       expect(await stop(save)).toEqual({ cancelled: true })
+      expect(stripe.setupIntentState(save.setupIntentId)?.status).toBe('canceled')
       expect(await status(save)).toEqual({ state: 'cancelled' })
+      // Pressed again: still cancelled, and nothing more is sent.
+      expect(await stop(save)).toEqual({ cancelled: true })
+      expect([sent(stripe, CANCEL).length, sent(stripe, SAVE_CANCEL).length]).toEqual([1, 1])
+    })
+  })
+
+  it("the reader is off: it couldn't be told to stop, as before, but the card save is cancelled, so a tap later saves nothing", async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      await start(save)
+      stripe.setReader(DESK, { status: 'offline' })
+      expect(await stop(save)).toEqual({ cancelled: false, reason: 'reader_unreachable', message: READER_WORDS.cancelUnreachable })
+      expect([stripe.setupIntentState(save.setupIntentId)?.status, stripe.readerDoing(DESK)?.status]).toEqual(['canceled', 'in_progress'])
+      expect(await status(save)).toEqual({ state: 'cancelled' })
+    })
+  })
+
+  it('already saved: too late, and Stripe is asked to cancel nothing', async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      await start(save)
+      stripe.tapReader(DESK, { generatedCard: 'pm_generated' })
+      expect(await stop(save)).toEqual({ cancelled: false, reason: 'already_taken', message: READER_WORDS.alreadyTaken })
+      expect([sent(stripe, CANCEL), sent(stripe, SAVE_CANCEL), stripe.setupIntentState(save.setupIntentId)?.status]).toEqual([[], [], 'succeeded'])
+    })
+  })
+
+  it('the card is being read, or goes through as the reader stops: too late, and the card save is left as it is', async () => {
+    await atTheDesk(async (stripe) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const save = await waitingSave()
+      await start(save)
+      stripe.setReader(DESK, { busy: true })
+      expect(await stop(save)).toEqual({ cancelled: false, reason: 'too_late', message: READER_WORDS.tooLate })
+      expect(sent(stripe, SAVE_CANCEL)).toEqual([])
+      stripe.setReader(DESK, { busy: false })
+      const real = stripe.terminal.readers.cancelAction.bind(stripe.terminal.readers)
+      vi.spyOn(stripe.terminal.readers, 'cancelAction').mockImplementation(async (...args) => {
+        stripe.completeReaderSetup(save.setupIntentId, { generatedCard: 'pm_generated' })
+        return real(...args)
+      })
+      expect(await stop(save)).toEqual({ cancelled: false, reason: 'already_taken', message: READER_WORDS.alreadyTaken })
+      expect(stripe.setupIntentState(save.setupIntentId)?.status).toBe('succeeded')
+    })
+  })
+
+  it.each([
+    ['refused', { kind: 'error' as const, error: fakeStripeErrors.invalid('terminal_reader_invalid_location_for_activation', 'No.') }],
+    ['no_answer', { kind: 'unreachable' as const }],
+  ])("the reader's cancel gets no clear yes (%s): the card save isn't cancelled behind it", async (reason, fault) => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      await start(save)
+      stripe.failNext(CANCEL, fault)
+      expect(await stop(save)).toMatchObject({ cancelled: false, reason })
+      expect(stripe.setupIntentState(save.setupIntentId)?.status).toBe('requires_payment_method')
+    })
+  })
+
+  it("only a reader's card save, and only its own customer's, is ever cancelled", async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      for (const customerId of [ID.member, 'not-an-id']) await stop({ ...save, customerId })
+      const online = await stripe.setupIntents.create({ customer: (await stripe.setupIntents.retrieve(save.setupIntentId)).customer as string, payment_method_types: ['card'] })
+      await stop({ setupIntentId: online.id, customerId: ID.customer })
+      expect(sent(stripe, SAVE_CANCEL)).toEqual([])
     })
   })
 })

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Db } from '@/server/db'
 import { insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
-import { asOwner, FUNCTIONS_BEFORE_032_SQL, rebandAfter032 } from '@/server/rules/testing/migration-032'
+import { asOwner, FUNCTIONS_BEFORE_032_SQL } from '@/server/rules/testing/migration-032'
+import { REBAND_060 } from '@/server/rules/testing/migration-060'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { REBAND_SQL, SESSIONS_TO_REBAND_SQL, setBandRules } from './admin'
 import { getPricingConfig } from './pricing-config'
@@ -38,10 +39,10 @@ afterAll(async () => {
   await database.stop()
 })
 
-/** Core all day, every day; the function as migration 032 leaves it. */
+/** Core all day, every day; the function as migration 060 leaves it (its default is 032's). */
 beforeEach(async () => {
   vi.setSystemTime(new Date(SUMMER_NOW))
-  await asOwner(database.pg, `${rebandAfter032().trimEnd()};`)
+  await asOwner(database.pg, REBAND_060)
   await database.pg.exec('RESET ROLE; TRUNCATE audit_log, sessions, service_types, band_rules, session_bands, staff CASCADE; SET ROLE paddock_worker;')
   jo = await insert(db, 'staff', { role: 'admin', first_name: 'Jo', last_name: 'Staff', email: 'jo@example.com', can_issue_refunds: true, can_manage_pricing: true })
   core = await insert(db, 'session_bands', { code: 'core', name: 'Core', price: '20.00' })

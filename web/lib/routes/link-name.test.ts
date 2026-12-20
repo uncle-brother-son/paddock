@@ -61,6 +61,15 @@ describe('where it is drawn', () => {
     expect(link.match(/\{children\}\n\s+\{heard\}/g)).toHaveLength(4)
   })
 
+  it('W134: and so is every link in an editor\'s text: an info page\'s, and a module\'s large text', () => {
+    const drawn = { 'components/ui/RichText.tsx': 'about={aboutAt(block.children, index, mark, href)}', 'components/modules/content/ModuleParts.tsx': 'about={linkAbout(part.text, null, part.href)}' }
+    for (const [file, about] of Object.entries(drawn)) {
+      const links = readFileSync(path.join(web, file), 'utf8').match(/<TextLink\b[^\n]*/g) ?? []
+      expect(links.length, file).toBeGreaterThan(0)
+      for (const link of links) expect(link, file).toContain(about)
+    }
+  })
+
   it('every button an editor gives its words is asked whether they say anything', async () => {
     const unasked: string[] = []
     for await (const file of glob('components/**/*.tsx', { cwd: web })) {

@@ -1244,7 +1244,7 @@ export class FakeStripe implements StripeClient {
       }) as unknown as Promise<Stripe.ApiList<Stripe.PaymentIntent>>,
   }
 
-  // W11: the reader's card-save with no charge, a generated card's details, and the reader's connection token.
+  // W11: the reader's card-save with no charge, and a generated card's details.
 
   readonly setupIntents: StripeClient['setupIntents'] = {
     create: (params, options) =>
@@ -1325,14 +1325,6 @@ export class FakeStripe implements StripeClient {
   }
 
   readonly terminal: StripeClient['terminal'] = {
-    connectionTokens: {
-      create: (params, options) =>
-        this.run('terminal.connectionTokens.create', params ?? {}, options, () => ({
-          object: 'terminal.connection_token',
-          secret: `pst_test_${this.nextId('token')}`,
-          ...(params?.location ? { location: params.location } : {}),
-        })) as unknown as Promise<Stripe.Terminal.ConnectionToken>,
-    },
     readers: {
       list: (params, options) =>
         this.run('terminal.readers.list', params ?? {}, options, () =>

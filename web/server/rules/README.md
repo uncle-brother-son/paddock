@@ -466,9 +466,7 @@ request started, each with what is left (at most 10 s) and none with under 2 s l
 their own transactions with the lock and statement limits cut to what is left, so they end by it too. Finalise and cancel are
 safe twice and against each other: T2 and the undo lock the order and re-check it, and Stripe's own state
 decides which can go. Memberships on the reader
-stay NOT_BUILT (W13). Card saving with no order (`payments/terminal.ts`): the connection token (W130: for the
-location in the Worker's `TERMINAL_LOCATION_ID` secret, refused with words that name it when it is missing; the answer
-also carries that `locationId` and `simulated`, true only on a Stripe test key, and the staff app finds its reader by them), the
+stay NOT_BUILT (W13). Card saving with no order (`payments/terminal.ts`): the
 SetupIntent (`ensureStripeCustomer`, then `card_present` for off-session use under a key from the customer
 and the press), and the saved card, ported as it is (W03-decisions Q19).
 
@@ -483,8 +481,17 @@ sent once more with the same key when Stripe gives no clear answer; Stripe charg
 the intent is read again after it; while the card is being processed Stripe refuses, and the answer says it is too late.
 It leaves another payment on the reader alone. None of the four changes an order: the finalise, cancel and saved-card
 routes do, reading Stripe for themselves as before. On a test key a simulated reader is given Stripe's test card
-(`presentTestCard`); on a live key never. The connection token is unused by the staff app from W131, and can go once
-that version is published.
+(`presentTestCard`); on a live key never. The Terminal SDK's connection token and the reader answers' client secret went
+in W134.
+
+W134 (WQ484). **One reader, two desks:** a start is refused (`reader_busy`, "The card reader is busy with another
+payment.") while the reader, as Stripe says, asks for another payment's or card save's card. One asking for an intent that
+has ended is free, and so is one whose card save has been left over 15 minutes (its tab closed; a card save has no record
+for the 15-minute check to find). **A card save that is cancelled** has its SetupIntent cancelled at Stripe too, once the
+reader has stopped or when it isn't answering, so a reader that missed the cancel can't save the card later; an order's or
+booking change's own cancel does the same for its payment. **The 15-minute check** (`reconcile`) tells the reader to stop
+(`stopReaderFor`) before it cancels an order or change left waiting, only if that reader is asking for that payment. A
+scheduled run has no `process.env`, so `server/scheduled.ts` hands it `TERMINAL_LOCATION_ID`.
 
 ## Reader flows, reconcile and the schedule (W12)
 
@@ -2137,7 +2144,9 @@ old words) and to switching the last active holder off (the same words; the old 
 `session_bands` row: a day's windows may name any band, and the day's own rows are deleted and made again, so they
 are nothing two saves can queue on), the bands checked, the day's windows deleted and inserted, the sessions that
 will change band read and locked in id order (`lockAdminRows`), then re-banded by the database's own
-`reassign_session_bands(now())`, and the audit row. A reader sees the day's old windows until the commit, then the
+`reassign_session_bands` from London's wall clock now, and the audit row. W134 (migration 060): a private session nobody
+has booked is re-banded too; one with a booking that isn't cancelled keeps its band, as its price was agreed at it. The
+answer and the audit row say how many of each (`rebandedSessions` is both). A reader sees the day's old windows until the commit, then the
 new ones: never none, never half. A failure anywhere rolls all of it back. **Any step G write that changes many
 sessions (or memberships) must lock those rows through `lockAdminRows` first**: a bare multi-row update takes its row
 locks in the order its scan meets them and can deadlock with another press that locks in id order

@@ -6,7 +6,7 @@ import { GET as configRoute } from '@/app/api/v1/staff/pricing/config/route'
 import { POST as memberTermRoute } from '@/app/api/v1/staff/pricing/member-band-terms/route'
 import type { Db, SqlParam, Tx } from '@/server/db'
 import { ADMIN_TEST_KEY, auditRowsOf, pressRoute, type AdminAnswer } from '@/server/rules/testing/admin-routes'
-import { insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
+import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { STAFF_ADMIN_WORDS } from '@/server/rules/staff/failure-messages'
 import { setBandRules } from './admin'
 import { PRICING_ADMIN_NEW_WORDS, PRICING_ADMIN_WORDS } from './admin-failure-messages'
@@ -56,7 +56,7 @@ afterAll(() => database.stop())
 /**
  * Jo with Manage pricing and Tia without; Core £20 until 17:00 and Peak £25.50 after, every day; a public Sauna on a
  * Saturday at 14:00 (Core) and 18:00 (Peak), one at 14:00 the next Saturday whose band was set by hand, one in the
- * past, and a private hire; Core's term in Peak (no credit, 15% off); postage £4.95, £9.95, free from £50.
+ * past, and a private hire at 15:00 that nobody has booked; Core's term in Peak (no credit, 15% off); postage £4.95, £9.95, free from £50.
  */
 beforeEach(async () => {
   await database.pg.exec('RESET ROLE; TRUNCATE audit_log, api_idempotency, sessions, service_types, membership_band_terms, band_rules, session_bands, postage_settings, staff CASCADE; SET ROLE paddock_worker;')
@@ -119,7 +119,7 @@ const termStamp = async (level: unknown, bandId: unknown) => {
   return config.membershipTerms.find((one) => one.membership_level === (typeof level === 'string' ? level.trim() : level) && one.band_id === bandId)?.stamp ?? 'none'
 }
 
-type RulesSaved = { saved: boolean; rebandedSessions: number; rules: WindowRow[]; stamp: string }
+type RulesSaved = { saved: boolean; rebandedSessions: number; rebandedPublicSessions: number; rebandedPrivateSessions: number; rules: WindowRow[]; stamp: string }
 type TermSaved = { saved: boolean; term: Record<string, unknown>; stamp: string }
 type PostageSaved = { standardPrice: number; expressPrice: number; freeShippingThreshold: number; stamp: string }
 /** Each save exactly as sent: no stamp unless one is given. */
@@ -195,28 +195,28 @@ describe('POST pricing/bands/:bandId/price (setBandPrice)', () => {
 })
 
 describe('POST pricing/band-rules/:dayOfWeek (setBandRules, GB8)', () => {
-  it("replaces the day's windows (sent in any order), re-bands the future public sessions not set by hand, and records it", async () => {
+  it("replaces the day's windows (sent in any order), re-bands the future sessions not set by hand, and records it", async () => {
     const before = await windowsOf(SATURDAY)
     const answer = await setRules(SATURDAY, recut())
     expect(answer.status).toBe(200)
     expect(answer.data?.saved).toBe(true)
     expect(answer.data?.rules.map((row) => [row.band_id, row.from_time, row.to_time])).toEqual([[core, '00:00:00', '12:00:00'], [peak, '12:00:00', '24:00:00']])
     expect((await windowsOf(SATURDAY)).map((row) => [row.band_id, row.from_time, row.to_time])).toEqual([[core, '00:00:00', '12:00:00'], [peak, '12:00:00', '24:00:00']])
-    // Saturday 14:00 moves from Core to Peak: one session. 18:00 was Peak already; the one set by hand, the one in the
-    // past and the private hire are left alone.
-    expect(answer.data?.rebandedSessions).toBe(1)
+    // Saturday 14:00 moves from Core to Peak, and (W134) so does the private hire at 15:00, which nobody has booked. 18:00
+    // was Peak already; the one set by hand and the one in the past are left alone.
+    expect(answer.data).toMatchObject({ rebandedSessions: 2, rebandedPublicSessions: 1, rebandedPrivateSessions: 1 })
     expect(await bandOf(afternoon)).toBe(peak)
     expect(await bandOf(evening)).toBe(peak)
     expect(await bandOf(byHand)).toBe(core)
     expect(await bandOf(past)).toBe(core)
-    expect(await bandOf(privateHire)).toBe(core)
+    expect(await bandOf(privateHire)).toBe(peak)
     // Every other day is untouched.
     expect((await windowsOf(5)).map((row) => row.to_time)).toEqual(['17:00:00', '24:00:00'])
 
     const [row] = await auditRowsOf(db)
     expect(row).toMatchObject({ action: 'pricing.band_rules_set', actor_id: jo, entity_type: 'band_rules_day', entity_id: '6' })
     expect(row?.details['dayOfWeek']).toBe(6)
-    expect(row?.details['rebandedSessions']).toBe(1)
+    expect(row?.details).toMatchObject({ rebandedSessions: 2, rebandedPublicSessions: 1, rebandedPrivateSessions: 1 })
     expect(row?.details.before).toEqual(before)
     expect(row?.details.after).toEqual(answer.data?.rules)
   })
@@ -308,7 +308,7 @@ describe('POST pricing/band-rules/:dayOfWeek (setBandRules, GB8)', () => {
     const second = await insert(db, 'sessions', { service_type_id: sauna, start_time: `${SAT} 13:00:00+00`, end_time: `${SAT} 13:59:00+00`, type: 'public', capacity: 10, band_id: core })
     const by = { actor: { type: 'staff' as const, id: jo, role: 'admin' as const, canManagePricing: true, canIssueRefunds: true }, requestId: crypto.randomUUID(), pressKey: crypto.randomUUID() }
     const answer = await setBandRules(watching(db), SATURDAY, recut(), await dayStamp(SATURDAY), by)
-    expect(answer.rebandedSessions).toBe(2)
+    expect(answer).toMatchObject({ rebandedSessions: 3, rebandedPublicSessions: 2, rebandedPrivateSessions: 1 })
 
     const at = (starts: string) => seen.findIndex((one) => one.sql.startsWith(starts))
     expect(seen[0]?.sql).toBe('SELECT id FROM session_bands ORDER BY id FOR NO KEY UPDATE')
@@ -323,15 +323,40 @@ describe('POST pricing/band-rules/:dayOfWeek (setBandRules, GB8)', () => {
     expect(deleted).toBeGreaterThan(0)
     expect(locked).toBeGreaterThan(deleted)
     expect(rebanded).toBeGreaterThan(locked)
-    // Exactly the two sessions about to change band, in id order; never the one set by hand, the past one or the private hire.
-    expect(seen[locked]?.params[0]).toEqual([afternoon, second].sort())
+    // Exactly the sessions about to change band, public and private together, in id order; never the one set by hand or the past one.
+    expect(seen[locked]?.params[0]).toEqual([afternoon, second, privateHire].sort())
   })
 
   it('a save that changes no session locks none, and says 0', async () => {
-    // Saturday re-cut at 15:00: the 14:00 session stays Core, the 18:00 one stays Peak.
-    const answer = await setRules(SATURDAY, [{ bandId: core, fromTime: '00:00', toTime: '15:00' }, { bandId: peak, fromTime: '15:00', toTime: '24:00' }])
-    expect(answer.data?.rebandedSessions).toBe(0)
+    // Saturday re-cut at 16:00: the 14:00 and 15:00 sessions stay Core, the 18:00 one stays Peak.
+    const answer = await setRules(SATURDAY, [{ bandId: core, fromTime: '00:00', toTime: '16:00' }, { bandId: peak, fromTime: '16:00', toTime: '24:00' }])
+    expect(answer.data).toMatchObject({ rebandedSessions: 0, rebandedPublicSessions: 0, rebandedPrivateSessions: 0 })
     expect(await bandOf(afternoon)).toBe(core)
+  })
+
+  // W134 (WQ484).
+  it('a private session with any booking that is not cancelled keeps its band; one whose bookings are all cancelled is re-banded; nor is one set by hand or past', async () => {
+    const hire = (await db.query<{ service_type_id: string }>('SELECT service_type_id FROM sessions WHERE id = $1', [privateHire]))[0]?.service_type_id as string
+    const customer = await fixtures.customer(db)
+    const at = (start: string, more: Record<string, unknown> = {}) => insert(db, 'sessions', { service_type_id: hire, start_time: `${start}:00+00`, end_time: `${start.slice(0, 13)}:59:00+00`, type: 'private', capacity: 10, band_id: core, ...more })
+    const book = (session: string, day: string, status: string) =>
+      insert(db, 'bookings', { customer_id: customer, session_id: session, start_time: `${day} 14:00:00+00`, end_time: `${day} 14:59:00+00`, redemption_source: 'paid', party_size: 4, price_paid: '105.00', status })
+    const kept: string[] = []
+    // Each on a Saturday of its own: one customer has one booking a day.
+    for (const [status, day] of [['pending', '2031-03-15'], ['confirmed', '2031-03-22'], ['payment_needed', '2031-03-29'], ['completed', '2031-04-05'], ['no-show', '2031-04-12']] as const) {
+      const booked = await at(`${day} 14:00`)
+      await book(booked, day, status)
+      kept.push(booked)
+    }
+    const cancelled = await at('2031-05-03 14:00')
+    await book(cancelled, '2031-05-03', 'cancelled')
+    const setByHand = await at('2031-05-10 14:00', { band_overridden: true })
+    const gone = await at('2020-02-29 15:00')
+    const answer = await setRules(SATURDAY, recut())
+    // The public 14:00, the unbooked private hire, and the one whose only booking was cancelled.
+    expect(answer.data).toMatchObject({ rebandedSessions: 3, rebandedPublicSessions: 1, rebandedPrivateSessions: 2 })
+    expect([await bandOf(privateHire), await bandOf(cancelled)]).toEqual([peak, peak])
+    for (const session of [...kept, setByHand, gone]) expect(await bandOf(session)).toBe(core)
   })
 })
 

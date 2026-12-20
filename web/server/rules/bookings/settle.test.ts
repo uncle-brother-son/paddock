@@ -4,7 +4,6 @@ import { POST as finaliseFlowRoute } from '@/app/api/v1/staff/reader-flows/[pend
 import { POST as settleRoute } from '@/app/api/v1/staff/bookings/[bookingId]/settle/route'
 import type { Db } from '@/server/db'
 import { DbTimeoutError } from '@/server/db'
-import { CLIENT_SECRET_WINDOW_MINUTES, pruneClientSecrets } from '@/server/http/idempotency'
 import { readFlow, undoFlowInTransaction, finaliseFlowInTransaction, FLOW_INTENT_UNCONFIRMED_MESSAGE, flowCustomerMismatchMessage } from '@/server/rules/orders/reader-flow'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { stuckList, CARD_FLOW_WAITING_WORDS } from '@/server/rules/orders/stuck-list'
@@ -676,7 +675,7 @@ describe('the reader, pending first (W12-7), finished or cancelled by the flow r
   it('the record first, then the intent under `<pendingId>:reader-intent` naming the record; finalise records the payment; the switch never gates finishing', async () => {
     await onALapsedSeat(async ({ bookingId, stripe }) => {
       const answer = await post(bookingId, { payment: { method: 'reader', storeCredit: { amount: 5 } }, ...figures(20, 15) })
-      const pending = answer.body.data?.['pendingReaderPayment'] as { pendingId: string; paymentIntentId: string; clientSecret: string; amount: number; flow: string; recordId: string }
+      const pending = answer.body.data?.['pendingReaderPayment'] as { pendingId: string; paymentIntentId: string; amount: number; flow: string; recordId: string }
       expect(answer.body.data).toMatchObject({ settled: false, pendingReaderPayment: { flow: 'settle', recordId: bookingId, amount: 15 } })
       const [flow] = await flows(bookingId)
       expect(flow).toMatchObject({ id: pending.pendingId, status: 'pending', payment_intent_id: pending.paymentIntentId, expected_amount: '15.00' })
@@ -693,27 +692,13 @@ describe('the reader, pending first (W12-7), finished or cancelled by the flow r
     })
   })
 
-  // W19a (W19 review later 2): the stored answer keeps the intent's client secret so a lost answer gets it back; after
-  // the pending window pruneClientSecrets takes it out. Through the route, so the endpoint is the one it really stores.
-  it("the stored answer's client secret is taken out after 15 minutes, the rest kept", async () => {
+  it('W134: neither the answer nor the stored one holds the client secret', async () => {
     await onALapsedSeat(async ({ bookingId }) => {
       const key = crypto.randomUUID()
       const answer = await post(bookingId, { payment: { method: 'reader' }, ...figures(20, 20) }, { key })
       const pending = answer.body.data?.['pendingReaderPayment'] as Record<string, unknown>
-      expect(pending['clientSecret']).toEqual(expect.any(String))
-      const stored = () =>
-        db.query<{ endpoint: string; secret: string | null; kept: Record<string, unknown> }>(
-          `SELECT endpoint, response #>> '{data,pendingReaderPayment,clientSecret}' AS secret, response #> '{data,pendingReaderPayment}' AS kept
-           FROM api_idempotency WHERE key = $1`,
-          [key]
-        )
-      // Inside the window: kept.
-      expect(await pruneClientSecrets(db)).toBe(0)
-      expect(await stored()).toEqual([{ endpoint: `POST /api/v1/staff/bookings/${bookingId}/settle`, secret: pending['clientSecret'], kept: pending }])
-      await db.query(`UPDATE api_idempotency SET created_at = now() - make_interval(mins => $2::int) WHERE key = $1`, [key, CLIENT_SECRET_WINDOW_MINUTES + 1])
-      expect(await pruneClientSecrets(db)).toBe(1)
-      const rest = Object.fromEntries(Object.entries(pending).filter(([field]) => field !== 'clientSecret'))
-      expect(await stored()).toEqual([{ endpoint: `POST /api/v1/staff/bookings/${bookingId}/settle`, secret: null, kept: rest }])
+      expect(Object.keys(pending).sort()).toEqual(['amount', 'flow', 'paymentIntentId', 'pendingId', 'recordId'])
+      expect(await db.query(`SELECT response #> '{data,pendingReaderPayment}' AS kept FROM api_idempotency WHERE key = $1`, [key])).toEqual([{ kept: pending }])
     })
   })
 

@@ -103,7 +103,7 @@ describe('the saved card with `card_moves` off (W68, H5): refused, never saved t
             body: JSON.stringify(body),
           })
         )
-        return { status: response.status, ...((await response.json()) as { data?: { clientSecret?: string }; error?: { code: string; message: string; details?: unknown } }) }
+        return { status: response.status, ...((await response.json()) as { data?: { setupIntentId?: string }; error?: { code: string; message: string; details?: unknown } }) }
       }
       const customers = await db.query('SELECT * FROM customers ORDER BY id')
       // One with a Stripe customer, one whose Stripe customer would be made, one that isn't there.
@@ -121,7 +121,7 @@ describe('the saved card with `card_moves` off (W68, H5): refused, never saved t
       expect(await db.query('SELECT * FROM customers ORDER BY id')).toEqual(before)
       vi.stubEnv('ORDER_SWITCH', `${MOVES_OFF},card_moves`)
       const made = await setupIntent({ customerId: ID.customer })
-      expect([made.status, typeof made.data?.clientSecret]).toEqual([200, 'string'])
+      expect([made.status, typeof made.data?.setupIntentId]).toEqual([200, 'string'])
     })
   })
 
@@ -150,6 +150,6 @@ describe('the saved card with `card_moves` off (W68, H5): refused, never saved t
   })
 
   it('the old save is gone from payments/terminal.ts', () => {
-    expect(Object.keys(terminal).sort()).toEqual(['NO_TERMINAL_LOCATION_MESSAGE', 'SETUP_NOT_SENT_REASON', 'terminalConnectionToken', 'terminalSetupIntent'])
+    expect(Object.keys(terminal).sort()).toEqual(['NO_TERMINAL_LOCATION_MESSAGE', 'SETUP_NOT_SENT_REASON', 'terminalSetupIntent'])
   })
 })

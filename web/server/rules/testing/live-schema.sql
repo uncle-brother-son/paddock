@@ -1611,7 +1611,9 @@ DECLARE
 BEGIN
   UPDATE sessions s
   SET band_id = band_for_session_start(s.start_time)
-  WHERE s.type = 'public'
+  WHERE (s.type = 'public'
+         OR (s.type = 'private'
+             AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.session_id = s.id AND b.status <> 'cancelled')))
     AND s.band_overridden = false
     AND s.start_time >= p_from
     AND s.band_id IS DISTINCT FROM band_for_session_start(s.start_time);

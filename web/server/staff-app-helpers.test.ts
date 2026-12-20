@@ -115,12 +115,12 @@ describe('staff app helpers', () => {
       const WORDS = 'Card changes are switched off.'
       const failed = (error: Record<string, unknown>) => ({ data: { ok: false, requestId: 'req-9', error } })
       rawRequest.mockResolvedValue(failed({ code: 'MEMBERSHIP_PATH_OFF', message: WORDS, details: { reason: 'membership_path_off', message: WORDS, kinds: ['card_moves'] } }))
-      expect(await press()).toEqual({ clientSecret: null, setupIntentId: null, stripeCustomerId: null, refused: { reason: 'membership_path_off', message: WORDS } })
+      expect(await press()).toEqual({ setupIntentId: null, stripeCustomerId: null, refused: { reason: 'membership_path_off', message: WORDS } })
       rawRequest.mockResolvedValue(failed({ code: 'NOT_FOUND', message: 'No such customer.' }))
       await expect(press()).rejects.toThrow('No such customer. (NOT_FOUND, request req-9)')
       rawRequest.mockRejectedValue(new Error('socket closed'))
       await expect(press()).rejects.toThrow('Could not reach the Worker: socket closed')
-      const made = { clientSecret: 'seti_secret', setupIntentId: 'seti_1', stripeCustomerId: 'cus_1' }
+      const made = { setupIntentId: 'seti_1', stripeCustomerId: 'cus_1' }
       rawRequest.mockResolvedValue({ data: { ok: true, requestId: 'req-9', data: made } })
       expect(await press()).toEqual(made)
       expect(rawRequest.mock.calls.at(-1)?.[0]).toMatchObject({ path: '/api/v1/staff/terminal/setup-intents', method: 'POST', body: { customerId: 'c1' }, headers: { 'Idempotency-Key': 'key-1' } })
@@ -128,7 +128,7 @@ describe('staff app helpers', () => {
       const screen = readFileSync(path.join(appDir, 'frontend/utils/saveCardViaReader.ts'), 'utf8')
       expect(screen.indexOf('throw new Error(intent.refused.message)')).toBeGreaterThan(screen.indexOf('await deps.createSetupIntent('))
       expect(screen.indexOf('throw new Error(intent.refused.message)')).toBeLessThan(screen.indexOf('await deps.collectOnReader('))
-      expect(readFileSync(path.join(appDir, 'frontend/components/SaveCardOnReaderButton.tsx'), 'utf8')).toContain('setError(err instanceof Error ? err.message')
+      expect(readFileSync(path.join(appDir, 'frontend/components/SaveCardOnReaderButton.tsx'), 'utf8')).toMatch(/const message = err instanceof Error \? err\.message : [^\n]+\n\s+setError\(message\)/)
     })
 
     // Brief W39: createCustomer is a thin call to the Worker now (it was one of W01c's guarded functions), whose
@@ -3245,7 +3245,7 @@ describe('staff app helpers', () => {
       it('the guest limit, and the reader: the old shapes', async () => {
         rawRequest.mockResolvedValue(success({ added: false, limitReached: true, guest: null }))
         expect(await (await add(guest)).result()).toEqual({ added: false, limitReached: true, guest: null })
-        const pending = { flow: 'add_guest', recordId: BOOKING, pendingId: '22222222-2222-4222-8222-222222222222', paymentIntentId: 'pi_1', clientSecret: 'pi_1_secret', amount: 25 }
+        const pending = { flow: 'add_guest', recordId: BOOKING, pendingId: '22222222-2222-4222-8222-222222222222', paymentIntentId: 'pi_1', amount: 25 }
         rawRequest.mockResolvedValue(success({ added: true, guest: null, addonLineIds: [], pendingReaderPayment: pending }))
         expect(await (await add({ ...guest, payment: { method: 'reader' } })).result()).toEqual({ added: true, guest: null, addonLineIds: [], pendingReaderPayment: pending })
       })
@@ -4492,7 +4492,7 @@ describe('staff app helpers', () => {
       })
 
       it('the reader: moved, pending the tap; a held refund: moved, with its words as the warning', async () => {
-        const pending = { flow: 'move', recordId: BOOKING, pendingId: 'p', paymentIntentId: 'pi', clientSecret: 'pi_secret', amount: 11 }
+        const pending = { flow: 'move', recordId: BOOKING, pendingId: 'p', paymentIntentId: 'pi', amount: 11 }
         rawRequest.mockResolvedValue(success({ moved: true, booking: { id: BOOKING, price_paid: 51 }, pendingReaderPayment: pending }))
         expect((await run({ confirmed: true, payment: { method: 'reader' }, figures: { amountDue: 11, toCollect: 11 } })).result).toEqual({ moved: true, booking: { id: BOOKING, price_paid: 51 }, pendingReaderPayment: pending })
         rawRequest.mockResolvedValue(success({ moved: true, booking: { id: BOOKING, price_paid: 29 }, held: { claimId: 'c', reason: 'refund_unconfirmed', message: 'held words' } }))
@@ -4782,7 +4782,7 @@ describe('staff app helpers', () => {
       })
 
       it('the reader: the payment the screen collects, as the old answer named it', async () => {
-        const pending = { flow: 'settle', recordId: BOOKING, pendingId: '22222222-2222-4222-8222-222222222222', paymentIntentId: 'pi_1', clientSecret: 'pi_1_secret', amount: 15 }
+        const pending = { flow: 'settle', recordId: BOOKING, pendingId: '22222222-2222-4222-8222-222222222222', paymentIntentId: 'pi_1', amount: 15 }
         rawRequest.mockResolvedValue(success({ settled: false, pendingReaderPayment: pending }))
         const { result } = await settle({ payment: { method: 'reader' }, figures: { amountDue: 15, toCollect: 15 } })
         expect(await result()).toEqual({ settled: false, pendingReaderPayment: pending })
@@ -5402,8 +5402,8 @@ describe('staff app helpers', () => {
       expect(body).toContain('setDeliveryAddress(emptyDeliveryAddress())')
       expect(body).toContain('addressPrefilledForRef.current = null')
       expect(body).toContain('setReaderSaveCard(false)')
-      // Saving a card on the reader updates the same customer, and must keep the payment.
-      expect(source).toContain('onCustomerUpdated={(updated) => setCustomer(updated)}')
+      // Saving a card on the reader updates the same customer, and must keep the payment. W134: only while it is still that customer.
+      expect(source).toContain('onCustomerUpdated={(updated) => setCustomer((now) => (now?.id === updated.id ? updated : now))}')
     })
   })
 

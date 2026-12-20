@@ -428,13 +428,13 @@ export const placeOrderInputSchema = basketSchema.extend({
 export type PlaceOrderInput = z.infer<typeof placeOrderInputSchema>
 
 /**
- * W11: what the screen collects on the reader, as createOrder's pendingReaderPayment: the intent, its
- * secret for the Terminal SDK, and the single tap's amount in pounds (the server's figure).
+ * W11: what the screen collects on the reader, as createOrder's pendingReaderPayment: the intent, and the
+ * single tap's amount in pounds (the server's figure). W134: without the intent's secret, which only the
+ * Terminal SDK needed.
  */
 export const pendingReaderPaymentSchema = z.object({
   orderId: z.string(),
   paymentIntentId: z.string(),
-  clientSecret: z.string(),
   amount: z.number(),
 })
 export type PendingReaderPayment = z.infer<typeof pendingReaderPaymentSchema>

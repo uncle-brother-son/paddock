@@ -1,28 +1,11 @@
 import { z } from 'zod'
 
 /**
- * W11: the card reader's set-up and saving a card, ported from the staff app's
- * getTerminalConnectionToken, createTerminalSetupIntent and saveCustomerCardOnFile with their
- * answers' shapes, so the staff app's functions stay thin. Input is loose where the old function
- * answered for itself, so its own words come back instead of zod's.
+ * W11: saving a card on the card reader, ported from the staff app's createTerminalSetupIntent and
+ * saveCustomerCardOnFile with their answers' shapes, so the staff app's functions stay thin. Input is loose
+ * where the old function answered for itself, so its own words come back instead of zod's. W134: the Terminal
+ * SDK's connection token and the client secret it needed are gone (the reader is driven by card-reader.ts's routes).
  */
-
-// --- POST /api/v1/staff/terminal/connection-token
-
-export const terminalConnectionTokenInputSchema = z.object({
-  /** Only for a second location one day; the Worker's TERMINAL_LOCATION_ID otherwise. */
-  locationId: z.string().optional(),
-})
-export type TerminalConnectionTokenInput = z.infer<typeof terminalConnectionTokenInputSchema>
-
-export const terminalConnectionTokenOutputSchema = z.object({
-  secret: z.string(),
-  /** W130: the Terminal location the token is for, where the staff app looks for the reader. */
-  locationId: z.string(),
-  /** W130: look for Stripe's simulated reader, not a real one. Only ever true on a Stripe test key. */
-  simulated: z.boolean(),
-})
-export type TerminalConnectionTokenOutput = z.infer<typeof terminalConnectionTokenOutputSchema>
 
 // --- POST /api/v1/staff/terminal/setup-intents
 
@@ -31,7 +14,6 @@ export type TerminalSetupIntentInput = z.infer<typeof terminalSetupIntentInputSc
 
 /** What the reader collects a card against, with no charge. */
 export const terminalSetupIntentOutputSchema = z.object({
-  clientSecret: z.string(),
   setupIntentId: z.string(),
   stripeCustomerId: z.string(),
 })

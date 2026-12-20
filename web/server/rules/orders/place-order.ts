@@ -1787,19 +1787,18 @@ async function startReaderPayment(
   }
 
   const { paymentIntent, stripeCustomerId } = answer
-  const clientSecret = paymentIntent.client_secret
   let recorded: boolean
   try {
-    recorded = Boolean(clientSecret) && (await recordReaderIntent(db, orderId, paymentIntent, stripeCustomerId))
+    recorded = await recordReaderIntent(db, orderId, paymentIntent, stripeCustomerId)
   } catch (err) {
     throw paymentUnconfirmed('payment_unconfirmed', READER_INTENT_UNCONFIRMED_MESSAGE, orderId, `${paymentIntent.id} could not be written onto the order: ${explain(err)}`)
   }
-  if (!recorded || !clientSecret) {
-    throw paymentUnconfirmed('payment_unconfirmed', READER_INTENT_UNCONFIRMED_MESSAGE, orderId, `${paymentIntent.id} was not written onto the order (no secret, or the order changed)`)
+  if (!recorded) {
+    throw paymentUnconfirmed('payment_unconfirmed', READER_INTENT_UNCONFIRMED_MESSAGE, orderId, `${paymentIntent.id} was not written onto the order (the order changed)`)
   }
   return {
     ...placed.output,
-    pendingReaderPayment: { orderId, paymentIntentId: paymentIntent.id, clientSecret, amount: reader.snapshot.expected_amount },
+    pendingReaderPayment: { orderId, paymentIntentId: paymentIntent.id, amount: reader.snapshot.expected_amount },
   }
 }
 

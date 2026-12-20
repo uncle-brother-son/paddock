@@ -384,10 +384,6 @@ describe('W11: the reader and card saving', () => {
     await expect(stripe.paymentMethods.retrieve('pm_none')).rejects.toMatchObject({ code: 'resource_missing' })
   })
 
-  it('a connection token for a location', async () => {
-    expect(await stripe.terminal.connectionTokens.create({ location: 'tml_1' })).toMatchObject({ object: 'terminal.connection_token', secret: expect.stringMatching(/^pst_test_/), location: 'tml_1' })
-  })
-
   it('the client interface the routes use is what the SDK offers: the same method names, so the real client fits', () => {
     const sdk = new Stripe('sk_test_shape_only', { httpClient: Stripe.createFetchHttpClient() })
     for (const [group, method] of [
@@ -398,7 +394,7 @@ describe('W11: the reader and card saving', () => {
     ] as const) {
       expect(typeof (sdk[group] as unknown as Record<string, unknown>)[method], `${group}.${method}`).toBe('function')
     }
-    expect(typeof sdk.terminal.connectionTokens.create).toBe('function')
+    expect(typeof sdk.terminal.readers.processPaymentIntent).toBe('function')
   })
 })
 

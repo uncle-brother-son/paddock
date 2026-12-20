@@ -144,6 +144,8 @@ const DELETED_WORKER_FILES = [
   'app/api/v1/staff/catalog/service-types/[serviceTypeId]/price/route.ts',
   // W91b (Wayne's yes, 4 Dec): getOrderLineItems' route; its read (listOrderLines) stays, for the order detail read.
   'app/api/v1/staff/orders/[orderId]/lines/route.ts',
+  // W134 (WQ484): the Terminal SDK's token; the staff app has asked the reader through the Worker since W131.
+  'app/api/v1/staff/terminal/connection-token/route.ts',
 ]
 
 /** Every route deleted, as a caller writes the path (W68a: `*` stands for one part of it, an id). */
@@ -185,6 +187,8 @@ const DELETED_ROUTES = [
   '/api/v1/staff/catalog/service-types/*/price',
   // W91b
   '/api/v1/staff/orders/*/lines',
+  // W134
+  '/api/v1/staff/terminal/connection-token',
 ]
 
 /** Names removed from both repos (W16, W25: each guard scanned both). */
@@ -408,7 +412,8 @@ describe('removed code stays removed (H-plan 3.1; W64a item 7: the five removal 
     expect(DELETED_STAFF_APP_FILES.filter((file) => existsSync(path.join(appDir, file)))).toEqual([])
     expect(DELETED_WORKER_FILES.filter((file) => existsSync(path.join(workerDir, file)))).toEqual([])
     // W91b: one more in each (getOrderLineItems and its route).
-    expect([DELETED_STAFF_APP_FILES.length, DELETED_WORKER_FILES.length]).toEqual([50, 63])
+    // W134: one more of the Worker's (the card reader's connection token route).
+    expect([DELETED_STAFF_APP_FILES.length, DELETED_WORKER_FILES.length]).toEqual([50, 64])
   })
 
   it('no code or test in the Worker imports a deleted Worker file (W65b)', () => {

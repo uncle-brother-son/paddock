@@ -1,10 +1,12 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
+import { JsonLd } from '@/components/seo/JsonLd'
 import { GiftCardPageView } from '@/components/shop/GiftCardPageView'
 import { readSiteSettings } from '@/lib/frame/read'
 import { GIFT_CARD_ADDRESS } from '@/lib/sanity/links'
 import { pageMetadata } from '@/lib/seo/metadata'
+import { giftCardData } from '@/lib/seo/structured-data'
 import { giftCardFormat } from '@/lib/shop/gift-card'
 import { findGiftCardPage } from '@/lib/shop/pages'
 import { firstPicture, metaDescription, plainText } from '@/lib/shop/product'
@@ -14,7 +16,7 @@ import { firstPicture, metaDescription, plainText } from '@/lib/shop/product'
 // (?format=physical; anything else is Digital, never an error), so either can be shared; its canonical address is
 // /shop/gift-card whichever is shown (docs/build-standards.md, section 2). Its title is "{Name} | The Paddock", its
 // description and link preview its own SEO section's, then its first words and first picture, then Shop settings'
-// SEO, then Site settings' defaults.
+// SEO, then Site settings' defaults. W134: and its facts for search engines, from its lowest amount to its highest.
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> }
 
@@ -36,7 +38,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function GiftCardPage({ searchParams }: Props) {
-  const [params, page] = await Promise.all([searchParams, findGiftCardPage()])
+  const [params, page, settings] = await Promise.all([searchParams, findGiftCardPage(), readSiteSettings()])
   if (!page) notFound()
-  return <GiftCardPageView view={page.view} format={giftCardFormat(params.format)} />
+  return (
+    <>
+      <GiftCardPageView view={page.view} format={giftCardFormat(params.format)} />
+      <JsonLd data={giftCardData({ giftCard: page.giftCard, view: page.view, settings })} />
+    </>
+  )
 }

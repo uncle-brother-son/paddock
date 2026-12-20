@@ -1,14 +1,10 @@
-// Ported from backend/paddock/getTerminalConnectionToken.ts and createTerminalSetupIntent.ts, with the legacy
-// app/api/terminal/connection-token and create-setup-intent routes (new in W11). W68 (H5): saveCustomerCardOnFile's port
-// (`saveCustomerCard`, what the route did with `card_moves` off) is gone; the card is saved by customers/saved-card.ts.
+// Ported from backend/paddock/createTerminalSetupIntent.ts, with the legacy app/api/terminal/create-setup-intent route
+// (new in W11). W68 (H5): saveCustomerCardOnFile's port (`saveCustomerCard`, what the route did with `card_moves` off) is
+// gone; the card is saved by customers/saved-card.ts. W134: so is the Terminal SDK's connection token, and the intent's
+// client secret in the answer: the reader is asked by id (card-reader.ts).
 import 'server-only'
 import Stripe from 'stripe'
-import type {
-  TerminalConnectionTokenInput,
-  TerminalConnectionTokenOutput,
-  TerminalSetupIntentInput,
-  TerminalSetupIntentOutput,
-} from '@/contracts'
+import type { TerminalSetupIntentInput, TerminalSetupIntentOutput } from '@/contracts'
 import type { Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { stripeIdempotencyKey } from '@/server/http/idempotency'
@@ -24,30 +20,6 @@ export const SETUP_NOT_SENT_REASON = "Stripe was too slow to answer, so it wasn'
 
 /** W130: the club's Stripe Terminal location isn't set on this Worker. There is no fallback: a location belongs to one mode. */
 export const NO_TERMINAL_LOCATION_MESSAGE = "The card reader isn't set up: TERMINAL_LOCATION_ID is missing from the Worker's settings."
-
-/**
- * A connection token for the Terminal SDK, which asks for one whenever it needs one. Creating one
- * moves no money. Stripe's failure is answered with the legacy route's words.
- *
- * W130 (WQ468): the location is the Worker's setting TERMINAL_LOCATION_ID, and the answer says which location to look for
- * the reader at and whether to look for Stripe's simulated one: only when the key in use is a test key, so a live key (or
- * one that doesn't say) always means the real reader.
- */
-export async function terminalConnectionToken(
-  stripe: StripeClient,
-  input: TerminalConnectionTokenInput,
-  settingLocationId: string | undefined = process.env.TERMINAL_LOCATION_ID
-): Promise<TerminalConnectionTokenOutput> {
-  const locationId = input.locationId || settingLocationId?.trim()
-  if (!locationId) throw new ApiError('INTERNAL', NO_TERMINAL_LOCATION_MESSAGE, { logDetail: 'TERMINAL_LOCATION_ID is not set' })
-  try {
-    const token = await stripe.terminal.connectionTokens.create({ location: locationId })
-    if (!token.secret) throw new Error('no secret')
-    return { secret: token.secret, locationId, simulated: stripe.keyLivemode === false }
-  } catch (err) {
-    throw new ApiError('INTERNAL', `Failed to create connection token: ${stripeErrorMessage(err)}`, { logDetail: err instanceof Error ? err.message : String(err) })
-  }
-}
 
 /** The customer's row, or the old words when there isn't one. */
 async function customerOf(db: Db, customerId: string | undefined): Promise<{ id: string; stripe_customer_id: string | null }> {
@@ -96,6 +68,5 @@ export async function terminalSetupIntent(
     const reason = err instanceof NoTimeLeft ? SETUP_NOT_SENT_REASON : stripeErrorMessage(err)
     throw new ApiError('INTERNAL', `Failed to create SetupIntent: ${reason}`, { logDetail: err instanceof Error ? err.message : String(err) })
   }
-  if (!setupIntent.client_secret) throw new ApiError('INTERNAL', 'The setup-intent endpoint did not return the expected fields.')
-  return { clientSecret: setupIntent.client_secret, setupIntentId: setupIntent.id, stripeCustomerId }
+  return { setupIntentId: setupIntent.id, stripeCustomerId }
 }

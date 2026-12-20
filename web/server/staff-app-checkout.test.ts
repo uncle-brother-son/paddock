@@ -98,7 +98,7 @@ describe('the createOrder wrapper: what it sends and what the screen gets', () =
     expect(
       resultFromWorker({ orderId: 'o3', status: 'paid', bookingId: null, sessionPassId: 'p1', giftCardId: null, giftCardCode: null, eventBookingId: null, bookingIds: [], eventBookingIds: ['e1'], giftCards: [{ id: 'g1', code: 'PADD-1234' }], payment: cash })
     ).toEqual({ success: true, orderId: 'o3', eventBookingId: 'e1', giftCardId: 'g1', giftCardCode: 'PADD-1234', sessionPassId: 'p1', cardCharged: false, cardAmount: 60, paymentMethodUsed: 'cash' })
-    const pendingReaderPayment = { orderId: 'o2', paymentIntentId: 'pi_1', clientSecret: 'secret', amount: 15 }
+    const pendingReaderPayment = { orderId: 'o2', paymentIntentId: 'pi_1', amount: 15 }
     expect(
       resultFromWorker({ orderId: 'o2', status: 'pending_reader', bookingId: null, sessionPassId: null, giftCardId: null, giftCardCode: null, eventBookingId: null, payment: { ...payment, method: 'reader' }, pendingReaderPayment })
     ).toEqual({ success: true, orderId: 'o2', cardCharged: false, paymentMethodUsed: 'reader', pendingReaderPayment })

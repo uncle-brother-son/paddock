@@ -4,7 +4,6 @@ import { POST as cancelFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendin
 import { POST as finaliseFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/finalise/route'
 import { POST as guestsRoute } from '@/app/api/v1/staff/bookings/[bookingId]/guests/route'
 import type { Db } from '@/server/db'
-import { CLIENT_SECRET_WINDOW_MINUTES, pruneClientSecrets } from '@/server/http/idempotency'
 import { ADDON_MEMBER_PRICE_ONLY_MESSAGE, ADDON_PRICE_NOT_SET_MESSAGE, FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
 import { GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE } from '@/server/rules/orders/guest-validation'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, flowCustomerMismatchMessage, readFlow } from '@/server/rules/orders/reader-flow'
@@ -978,18 +977,13 @@ describe('the reader, pending first (W12-7), finished or cancelled by the flow r
     })
   })
 
-  it("the stored answer's client secret is taken out after 15 minutes, the rest kept", async () => {
+  it('W134: neither the answer nor the stored one holds the client secret', async () => {
     await onABooking(publicBooking, async ({ bookingId }) => {
       const key = crypto.randomUUID()
       const answer = await post(bookingId, { ...bea, payment: { method: 'reader' }, ...figures(20, 20) }, { key })
       const pending = answer.body.data?.['pendingReaderPayment'] as Record<string, unknown>
-      const stored = () =>
-        db.query<{ endpoint: string; secret: string | null }>(`SELECT endpoint, response #>> '{data,pendingReaderPayment,clientSecret}' AS secret FROM api_idempotency WHERE key = $1`, [key])
-      expect(await pruneClientSecrets(db)).toBe(0)
-      expect(await stored()).toEqual([{ endpoint: `POST /api/v1/staff/bookings/${bookingId}/guests`, secret: pending['clientSecret'] }])
-      await db.query('UPDATE api_idempotency SET created_at = now() - make_interval(mins => $2::int) WHERE key = $1', [key, CLIENT_SECRET_WINDOW_MINUTES + 1])
-      expect(await pruneClientSecrets(db)).toBe(1)
-      expect(await stored()).toEqual([{ endpoint: `POST /api/v1/staff/bookings/${bookingId}/guests`, secret: null }])
+      expect(Object.keys(pending).sort()).toEqual(['amount', 'flow', 'paymentIntentId', 'pendingId', 'recordId'])
+      expect(await db.query(`SELECT response #> '{data,pendingReaderPayment}' AS kept FROM api_idempotency WHERE key = $1`, [key])).toEqual([{ kept: pending }])
     })
   })
 })

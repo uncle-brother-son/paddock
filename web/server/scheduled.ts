@@ -35,6 +35,8 @@ export interface ScheduledEnv extends EmailEnv {
    * W92d: and for `card_expiry_fill`, which turns the run's card-expiry fill on (rules/customers/card-expiry-fill.ts).
    */
   ORDER_SWITCH?: string
+  /** W134 (WQ484): the club's Stripe Terminal location, so reconcile can tell the reader to stop asking for a payment it cancels. */
+  TERMINAL_LOCATION_ID?: string
   /** W106: Klaviyo's private key (rules/klaviyo/run.ts). Unset: nothing is sent to Klaviyo or read from it. */
   KLAVIYO_PRIVATE_KEY?: string
 }
@@ -152,7 +154,7 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
       deps.log({ event: 'lapse_sweep.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     }
     const stripe = deps.stripe(secretKey)
-    const result = await deps.reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId, orderSwitch: env.ORDER_SWITCH ?? null, readIntervals: true, ...SCHEDULED_LIMITS })
+    const result = await deps.reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId, orderSwitch: env.ORDER_SWITCH ?? null, readerLocationId: env.TERMINAL_LOCATION_ID ?? null, readIntervals: true, ...SCHEDULED_LIMITS })
     const { items, ...counts } = result
     // W59 (W35 audit row 33, W32a "Noticed" 3): every item the run handled is named by its outcome, not only those
     // left for a person (a refund that failed later is on the stuck list, and now in the log too); `leftCount` keeps

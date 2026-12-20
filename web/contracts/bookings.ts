@@ -134,7 +134,6 @@ export const pendingFlowPaymentSchema = z.object({
   recordId: id,
   pendingId: id,
   paymentIntentId: z.string(),
-  clientSecret: z.string(),
   amount: z.number(),
 })
 export type PendingFlowPayment = z.infer<typeof pendingFlowPaymentSchema>

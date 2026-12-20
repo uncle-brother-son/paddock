@@ -18,7 +18,7 @@ import { saveCalendarFile } from '@/lib/confirmation/calendar'
  * W92fg2 (WQ218): the note's words, the note's own text as before, a part with an address a link in running text (Link
  * 12 in the note's Copy 12: "contact us"), with its keyboard ring 1px out as RichText's links have (WQ189). W92y
  * (WQ218): the link reads as running text, single spaces either side ("Please contact us if"): room is added only where
- * a letter touches it (2px before; after, 4px before a full stop or comma, 2px otherwise), never beside a space, which
+ * a letter touches it (2px either side; a full stop or comma sits straight after it, inside the ring: W134), never beside a space, which
  * already keeps the ring off the letters. W92j2: moved here unchanged from AccountBookingDetail.tsx, for Personal info's
  * note on a stuck email change too (AccountDetails.tsx).
  */
@@ -38,7 +38,7 @@ export function NoteWords({ note }: { note: NoteView }) {
 function noteLinkRoom(before = '', after = ''): TextLinkRoom {
   const letterBefore = /\S$/.test(before)
   const letterAfter = /^\S/.test(after)
-  return { before: letterBefore ? 2 : 0, after: !letterAfter ? 0 : /^[.,]/.test(after) ? 4 : 2 }
+  return { before: letterBefore ? 2 : 0, after: !letterAfter ? 0 : /^[.,]/.test(after) ? 'stop' : 2 }
 }
 
 /**

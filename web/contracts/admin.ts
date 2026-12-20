@@ -772,8 +772,11 @@ export type PromoRedemptionsRouteInput = z.infer<typeof promoRedemptionsRouteInp
 export const promoListRouteOutputSchema = z.array(adminGetPromoCodesOutputSchema.element.extend({ stamp: z.string() }))
 export type PromoListRouteOutput = z.infer<typeof promoListRouteOutputSchema>
 
-/** `POST pricing/band-rules/:dayOfWeek`: setBandRules' answer, with the day's new stamp. */
-export const bandRulesRouteOutputSchema = adminSetBandRulesOutputSchema.extend({ stamp: z.string() })
+/**
+ * `POST pricing/band-rules/:dayOfWeek`: setBandRules' answer, with the day's new stamp. W134: `rebandedSessions` is all of
+ * them, and these two say how many were public and how many private.
+ */
+export const bandRulesRouteOutputSchema = adminSetBandRulesOutputSchema.extend({ stamp: z.string(), rebandedPublicSessions: z.number(), rebandedPrivateSessions: z.number() })
 export type BandRulesRouteOutput = z.infer<typeof bandRulesRouteOutputSchema>
 
 /** `POST pricing/member-band-terms`: setMembershipBandTerm's answer, with the term's new stamp. */

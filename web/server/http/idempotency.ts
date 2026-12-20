@@ -180,6 +180,9 @@ export const CLIENT_SECRET_WINDOW_MINUTES = 15
  * route, the setup intent's) only so that a press whose answer was lost gets it back with the same key; after
  * the pending window the intent is cancelled or finished (reconcile), so the secret is taken out of the stored
  * answer. The scheduled run calls this every 5 minutes; the rows themselves are purged after 7 days.
+ *
+ * W134: no staff answer holds a secret any more (the card reader is asked by id). The staff endpoints stay in the list for
+ * the answers stored before that Worker went out.
  */
 export async function pruneClientSecrets(db: Queryable): Promise<number> {
   const rows = await db.query<{ key: string }>(
