@@ -534,7 +534,9 @@ describe('where the panel gets things from, and where it sends them', () => {
     expect(shell).toMatch(/useEffect\(\(\) => \{\n\s+if \(hasClosed \|\| accountPageLeaving\(\)\) return\n\s+if \(state\.status === 'signed_out' \|\| state\.status === 'needs_details'\) \{\n\s+signIn\(/)
     expect(shell).toMatch(/const onLogOut = async \(\) => \{\n\s+leaveAccountPage\(\)\n\s+router\.push\('\/', \{ transitionTypes: PAGE_TRANSITION_TYPES \}\)\n\s+await logOut\(\)\n\s+\}/)
     expect(shell.indexOf('useEffect(() => accountPageDrawn(), [])')).toBeLessThan(shell.indexOf('if (hasClosed || accountPageLeaving()) return'))
-    expect(shell).not.toMatch(/useRef|leaving\.current/)
+    // W140: the one ref it keeps is the page it asked who is signed in again for (`askedFor`), never a leaving of its own.
+    expect(shell).not.toMatch(/leaving\w*\s*=\s*useRef|leaving\.current/)
+    expect([...shell.matchAll(/(\w+) = useRef/g)].map((found) => found[1])).toEqual(['askedFor'])
   })
 
   it('W93a (WQ233): the bar’s words, as drawn: the first name; with none held, the email', () => {

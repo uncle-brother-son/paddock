@@ -1,7 +1,7 @@
 'use client'
 
 import { usePathname, useRouter } from 'next/navigation'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { useAccount } from '@/components/frame/useAccount'
 import { Grid } from '@/components/layout/Grid'
@@ -25,7 +25,11 @@ import { AccountClosedContext } from './useAccountClosed'
  * the frame's (`useAccount()`, W85a's who am I):
  * - signed out (or a login that hasn't finished Create your account): the sign-in popup opens over the page and, once
  *   signed in, the page asked for is shown (docs/url-map.md, Redirects); closing it without signing in goes home;
- * - a section this customer can't see, or an address that is no section: /account (url-map, Redirects);
+ * - a section this customer can't see, or an address that is no section: /account (url-map, Redirects). W140 (WQ520):
+ *   who is signed in is learned once a visit and at each sign-in, so a section had since then (the first booking, paid at
+ *   the checkout a moment ago, which the Dashboard already shows) isn't in it yet: for a page of a section it hasn't
+ *   got, who is signed in is asked again, once for that page, and the page is sent to /account only if the new answer
+ *   hasn't got its section either. Until it has answered, the empty page is drawn;
  * - Log out: home, and the session on this device ends. W93c: the booking panel's Log out (AccountBar), pressed over
  *   an account page, is the same: home first, so no sign-in is asked for over the page being left.
  * Until it is known who is signed in, only the empty page is drawn.
@@ -46,7 +50,7 @@ import { AccountClosedContext } from './useAccountClosed'
  * page).
  */
 export function AccountShell({ children }: { children: ReactNode }) {
-  const { state, logOut } = useAccount()
+  const { state, check, logOut } = useAccount()
   const pathname = usePathname()
   const router = useRouter()
   // Logging out goes home first: the account's page must not ask for a sign-in on its way out. W93c: the page's
@@ -66,14 +70,24 @@ export function AccountShell({ children }: { children: ReactNode }) {
   if (closed !== null && lastPage === null) setClosed(null)
   const hasClosed = lastPage !== null
 
+  // W140: the page who is signed in was last asked again for (noted as it is asked), and the page its answer came for.
+  const askedFor = useRef<string | null>(null)
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null)
+
   useEffect(() => {
     if (hasClosed || accountPageLeaving()) return
     if (state.status === 'signed_out' || state.status === 'needs_details') {
       signIn({ next: pathname, onGiveUp: () => router.replace('/', { transitionTypes: PAGE_TRANSITION_TYPES }) })
     } else if (sections !== null && !seen && pathname !== ACCOUNT_ADDRESS) {
-      router.replace(ACCOUNT_ADDRESS, { transitionTypes: PAGE_TRANSITION_TYPES })
+      if (section !== null && askedFor.current !== pathname) {
+        askedFor.current = pathname
+        // The answer is the frame's own (it draws the page, or the menu, with it): this notes only that it has come.
+        void check().finally(() => setAnsweredFor(pathname))
+      } else if (section === null || answeredFor === pathname) {
+        router.replace(ACCOUNT_ADDRESS, { transitionTypes: PAGE_TRANSITION_TYPES })
+      }
     }
-  }, [hasClosed, state.status, sections, seen, pathname, router])
+  }, [hasClosed, state.status, sections, seen, section, pathname, router, check, answeredFor])
 
   const onLogOut = async () => {
     leaveAccountPage()
