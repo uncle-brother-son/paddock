@@ -1657,11 +1657,11 @@ describe('staff app helpers', () => {
 
       it("a failed read is never shown as nothing there: New Order's event picker and Overview's events card say the read failed, with Try again; the attendee list's presses show the Worker's words", () => {
         const picker = readFileSync(path.join(appDir, 'frontend/components/checkout/EventSection.tsx'), 'utf8')
-        expect(picker).toContain('const { data: events, loading: eventsLoading, error: eventsError, trigger: loadEvents } = useGetEvents()')
+        expect(picker).toContain('const { data: events, loading: eventsLoading, error: eventsError, trigger: loadEvents } = useRetriedRead(useGetEvents())')
         expect(picker).toMatch(/\) : eventsError && !events \? \(\s+<div className="text-sm text-destructive">\s+The events couldn't be read: \{eventsError\}/)
         expect(picker.indexOf('eventsError && !events ?')).toBeLessThan(picker.indexOf('No events are on sale right now.'))
         const overview = page('OverviewPage.tsx')
-        expect(overview).toContain('const { data: todaysEventsData, error: todaysEventsError, trigger: loadTodaysEvents } = useGetTodaysEvents()')
+        expect(overview).toContain('const { data: todaysEventsData, error: todaysEventsError, trigger: loadTodaysEvents } = useRetriedRead(useGetTodaysEvents())')
         expect(overview).toMatch(/\{todaysEventsError && !todaysEvents \? \([\s\S]{0,400}Today's events couldn't be read: \{todaysEventsError\}/)
         const list = page('EventAttendeesPage.tsx')
         for (const fallback of ['Failed to check in', 'Failed to undo check-in', 'Failed to revoke waiver']) expect(list).toContain(`toast.error(failureWords(err, '${fallback}'))`)
@@ -5563,7 +5563,7 @@ describe('staff app helpers', () => {
 
     it("S5 (Q37): the booking detail shows the Worker's exact payment line, read again with the booking, and keeps the general words until it has it", () => {
       const detail = component('BookingDetailContent.tsx')
-      expect(detail).toContain('const { trigger: loadFigures } = useGetBookingRefundFigures()')
+      expect(detail).toContain('const { trigger: loadFigures } = useRetriedRead(useGetBookingRefundFigures())')
       expect(detail).toContain("const showsPaidWords = booking.redemption_source === 'paid' && booking.status !== 'cancelled'")
       // W47 item 9, named differences: the same read is made for a cancelled booking too (for why it lapsed), so the
       // payment line is set only for the booking it is shown on, and the effect follows both conditions.
@@ -5819,7 +5819,7 @@ describe('staff app helpers', () => {
       expect(orders).toContain('<StuckPaymentsBanner onSwept={owedMayHaveChanged} />')
       expect(orders).toContain('onLinesChanged={owedMayHaveChanged}')
       const section = component('MoneyOwedSection.tsx')
-      expect(section).toContain('const { data: loaded, loading, trigger: loadList } = useGetMoneyOwed()')
+      expect(section).toContain('const { data: loaded, loading, trigger: loadList } = useRetriedRead(useGetMoneyOwed())')
       expect(section).toContain('<h2 className="font-semibold text-foreground">Money still to refund</h2>')
       // Every line of the Worker's list, once, keyed by what it is on.
       expect(section).toContain('{data?.owed.map((item) => (')
@@ -5835,7 +5835,7 @@ describe('staff app helpers', () => {
       expect(section).toContain('{item.customerName} · {formatCurrency(item.kept.toFixed(2))} kept')
       const overview = page('OverviewPage.tsx')
       // W58b (W52 "For later" 4): the read's error too, for the page's line.
-      expect(overview).toContain('const { data: moneyOwedData, loading: moneyOwedLoading, error: moneyOwedError, trigger: loadMoneyOwed } = useGetMoneyOwed()')
+      expect(overview).toContain('const { data: moneyOwedData, loading: moneyOwedLoading, error: moneyOwedError, trigger: loadMoneyOwed } = useRetriedRead(useGetMoneyOwed())')
       expect(overview).toContain('value={moneyOwedCount(moneyOwedData as MoneyOwedResult | undefined)}')
       expect(overview).toContain('label={moneyOwedTileLabel(moneyOwedCount(moneyOwedData as MoneyOwedResult | undefined))}')
       expect(overview).toContain('    loadMoneyOwed({}, { skipCache: true })')

@@ -995,7 +995,7 @@ describe('W91a: the screens, read as source (the order panel and the banner)', (
 
   it("the panel reads the Worker's order detail, lists an add-on under its booking with no refund tick and no button, and shows the delivery, the totals and the parts", () => {
     const table = component('OrderLineItemsTable.tsx')
-    expect(table).toContain('const { data, loading, error, trigger } = useGetOrderDetail()')
+    expect(table).toContain('const { data, loading, error, trigger } = useRetriedRead(useGetOrderDetail())')
     expect(table).not.toContain('useGetOrderLineItems')
     // An add-on bought with a booking is refunded from its booking: never ticked here (its id is not a line of the order's).
     expect(table).toMatch(/function isRefundable\(line: OrderDetailLine\): boolean \{\s+(\/\/[^\n]*\n\s*)+if \(line\.source === 'addon_line'\) return false/)

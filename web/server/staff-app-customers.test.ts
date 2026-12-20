@@ -236,7 +236,7 @@ describe("the staff app's customer screens (brief W39 item 4), read as source", 
 
   it('the customer picker on New Order: the search as before, the new customer selected as before, and a search that was refused or failed says so before "No customers found."', () => {
     const picker = source('frontend/components/CustomerPicker.tsx')
-    expect(picker).toContain('const { data, loading, error, trigger } = useGetCustomers()')
+    expect(picker).toContain('const { data, loading, error, trigger } = useRetriedRead(useGetCustomers())')
     expect(picker).toContain('trigger({ search: search.trim() }, { skipCache: true })')
     expect(picker).toContain('<NewCustomerDialog label="New Customer" variant="outline" onCreated={onSelect} />')
     expect(picker).toMatch(
@@ -252,12 +252,12 @@ describe("the staff app's customer screens (brief W39 item 4), read as source", 
 
   it("the Customers page and the profile: the list, the search, the profile and the card row call the same hooks with the same params; the list's error is shown; a new customer goes to the top", () => {
     const page = source('frontend/pages/CustomersPage.tsx')
-    expect(page).toContain('const { data, loading, error, dataAccessErrors, trigger } = useGetCustomers()')
+    expect(page).toContain('const { data, loading, error, dataAccessErrors, trigger } = useRetriedRead(useGetCustomers())')
     expect(page).toContain('trigger({})')
     expect(page).toContain('trigger({ search: trimmed }, { skipCache: true })')
     expect(page).toContain('{error ? <div className="text-destructive text-sm mb-4">Error: {error}</div> : null}')
     // W58 (W45 audit row 17): the profile's read error is shown.
-    expect(page).toContain('const { data, loading, error: detailError, trigger } = useGetCustomerDetail()')
+    expect(page).toContain('const { data, loading, error: detailError, trigger } = useRetriedRead(useGetCustomerDetail())')
     expect(page).toContain('trigger({ customerId }, { skipCache: true })')
     expect(page).toContain('fetchCard({ customerId }, { skipCache: true })')
     expect(page).toContain('<NewCustomerDialog onCreated={handleCustomerCreated} />')
