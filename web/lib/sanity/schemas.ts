@@ -57,7 +57,7 @@ const linkedDocumentSchema = z.object({
  * W95 (WQ267): `events` is the events list, /events, and `blog` the blog, /blog. W95b: `blogPost` is one post,
  * /blog/[slug], by its document, as `event` is. W102: `subject`, only on a link to the Contact page that has one, is the
  * subject its form opens with, as an editor picked it (./links.ts takes only one the form has). W106: `cookieSettings` opens
- * the cookie banner's preferences.
+ * the cookie banner's preferences. W132: `bookView`, only on a link to the booking panel that opens its Private view.
  */
 export const linkSchema = z.object({
   destination: z.enum(['page', 'event', 'blogPost', 'shop', 'giftCard', 'events', 'blog', 'book', 'cookieSettings', 'section', 'external']),
@@ -65,6 +65,7 @@ export const linkSchema = z.object({
   url: text,
   sectionId: text,
   subject: z.string().optional(),
+  bookView: z.literal('private').optional(),
 })
 export type Link = z.infer<typeof linkSchema>
 
@@ -545,8 +546,8 @@ export type BlogPostCard = z.infer<typeof blogPostCardSchema>
 
 export const blogPostsSchema = z.array(blogPostCardSchema)
 
-/** A post at /blog/[slug]: its card, and its modules as a content page's. */
-export const blogPostSchema = blogPostCardSchema.extend({ modules: z.array(moduleSchema), seo: seoSchema.nullable() })
+/** A post at /blog/[slug]: its card, when it last changed (W132), and its modules as a content page's. */
+export const blogPostSchema = blogPostCardSchema.extend({ updatedAt: z.string(), modules: z.array(moduleSchema), seo: seoSchema.nullable() })
 export type BlogPost = z.infer<typeof blogPostSchema>
 
 export const blogSettingsSchema = z.object({ title: text, intro: text, seo: seoSchema.nullable() })

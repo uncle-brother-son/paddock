@@ -2765,6 +2765,64 @@
         "button": null,
         "list": [],
         "orientation": "left"
+      },
+      {
+        "type": "textBlock",
+        "key": "bv1",
+        "theme": null,
+        "sectionId": null,
+        "heading": null,
+        "text": [],
+        "button": {
+          "text": "Book a Private Session",
+          "link": {
+            "destination": "book",
+            "document": null,
+            "url": null,
+            "sectionId": null,
+            "bookView": "private"
+          }
+        },
+        "align": "left",
+        "buttonStyle": "secondary"
+      },
+      {
+        "type": "textBlock",
+        "key": "bv2",
+        "theme": null,
+        "sectionId": null,
+        "heading": null,
+        "text": [],
+        "button": {
+          "text": "Book",
+          "link": {
+            "destination": "book",
+            "document": null,
+            "url": null,
+            "sectionId": null
+          }
+        },
+        "align": "left",
+        "buttonStyle": "secondary"
+      },
+      {
+        "type": "textBlock",
+        "key": "bv3",
+        "theme": null,
+        "sectionId": null,
+        "heading": null,
+        "text": [],
+        "button": {
+          "text": "Shop",
+          "link": {
+            "destination": "shop",
+            "document": null,
+            "url": null,
+            "sectionId": null
+          }
+        },
+        "align": "left",
+        "buttonStyle": "secondary"
       }
     ],
     "seo": {
@@ -4162,6 +4220,7 @@
         "hotspot": null
       }
     },
+    "updatedAt": "2026-11-03T10:15:00Z",
     "modules": [
       {
         "type": "articleHeader",

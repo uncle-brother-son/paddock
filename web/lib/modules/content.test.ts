@@ -127,6 +127,10 @@ describe("Sanity's answer for a page", () => {
       ['tl2', 'textList'],
       ['tl3', 'textList'],
       ['tl4', 'textList'],
+      // W132: ../sanity/links.test.ts reads these.
+      ['bv1', 'textBlock'],
+      ['bv2', 'textBlock'],
+      ['bv3', 'textBlock'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })

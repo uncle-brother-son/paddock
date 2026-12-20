@@ -1,6 +1,6 @@
 'use client'
 
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
@@ -9,12 +9,12 @@ import { BookingPanel, type BookEdit } from '@/components/modules/booking/Bookin
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import { pressedFrom } from '@/lib/analytics/cta'
 import { track } from '@/lib/analytics/ga'
-import type { BookAddOn, SessionPictures } from '@/lib/book/book'
+import type { BookAddOn, BookView, SessionPictures } from '@/lib/book/book'
 import { londonDay } from '@/lib/dates'
 import { onLeavingPanels } from '@/lib/frame/leave-panels'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
-import { BOOK_ADDRESS } from '@/lib/sanity/links'
+import { BOOK_ADDRESS, BOOK_VIEW_PARAM, bookViewFrom } from '@/lib/sanity/links'
 import { BAG_STORAGE_KEY, bagCount, bagStore, bookingDaysInBag } from '@/lib/shop/bag'
 
 import { BagPanel } from './BagPanel'
@@ -26,6 +26,9 @@ import { FramePanelsContext, type FramePanel, type FramePanels } from './useFram
  * visitor is on: only this mark tells it from the step before.
  */
 export const BOOK_STEP = 'paddockBookingPanel'
+
+/** W132 (WQ481): on that step, the view the panel was opened on, so that Forward opens it there again. */
+export const BOOK_STEP_VIEW = 'paddockBookingView'
 
 const isBookStep = (state: unknown): boolean => typeof state === 'object' && state !== null && (state as Record<string, unknown>)[BOOK_STEP] === true
 
@@ -43,6 +46,9 @@ const watchStep = (changed: () => void): (() => void) => {
 const onBookStep = (): boolean => isBookStep(window.history.state)
 /** While the page is drawn on the server there is no history: the panel is shut unless the address is /book. */
 const noStep = (): boolean => false
+/** The view the step the visitor is on opens the panel on. */
+const bookStepView = (): BookView => (onBookStep() ? bookViewFrom((window.history.state as Record<string, unknown>)[BOOK_STEP_VIEW]) : 'public')
+const noStepView = (): BookView => 'public'
 
 /** W90d2: the booking panel's own seams, for a story of the frame (its three reads, Book now's token, quote and press, the day): the site's routes and clock when left out. */
 type BookSeams = Pick<ComponentProps<typeof BookingPanel>, 'reads' | 'bookNow' | 'today'>
@@ -61,6 +67,8 @@ type BookSeams = Pick<ComponentProps<typeof BookingPanel>, 'reads' | 'bookNow' |
  * - /book itself (a link from an email, a new tab) is the home page with the panel open, because that is its
  *   address: closing it there changes the address to / where the page stands, with no navigation, so the home page
  *   is not drawn again (components/frame/PageTransition.tsx counts /book as the home page's own address).
+ * W132 (WQ481): it opens on the Public view unless the link asked for Private (/book?view=private): the step keeps the
+ * view of the link it was opened by, and at /book the address says it.
  *
  * W87: the bag has no address (docs/url-map.md). From the bag a session's "Edit add-ons" and "Choose another time"
  * open the booking panel over it for that line, and what the panel saves goes back to the same line. W88: the bag
@@ -75,6 +83,9 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
   const atBook = usePathname() === BOOK_ADDRESS
   const stepOpen = useSyncExternalStore(watchStep, onBookStep, noStep)
   const bookOpen = stepOpen || atBook
+  const stepView = useSyncExternalStore(watchStep, bookStepView, noStepView)
+  const addressView = bookViewFrom(useSearchParams().get(BOOK_VIEW_PARAM))
+  const bookView = stepOpen ? stepView : addressView
 
   // W85: Account, signed out, is the sign-in popup over the page, going on to /account once signed in. Signed in, or
   // not known yet (the account's pages then ask for themselves), the link to /account is followed.
@@ -135,21 +146,24 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
     }
   }
 
-  const openBook = useCallback(() => {
-    if (bookOpen) return
-    // No address given: the step is this page's own, and Next's router has nothing to follow.
-    window.history.pushState({ [BOOK_STEP]: true }, '')
-    for (const changed of watching) changed()
-  }, [bookOpen])
+  const openBook = useCallback(
+    (view: BookView = 'public') => {
+      if (bookOpen) return
+      // No address given: the step is this page's own, and Next's router has nothing to follow.
+      window.history.pushState({ [BOOK_STEP]: true, [BOOK_STEP_VIEW]: view }, '')
+      for (const changed of watching) changed()
+    },
+    [bookOpen],
+  )
 
   const open = useCallback(
-    (panel: FramePanel): boolean => {
+    (panel: FramePanel, view?: BookView): boolean => {
       if (panel === 'account') return signInFirst && signIn({ next: ACCOUNT_ADDRESS })
       if (panel === 'bag') {
         setBagOpen(true)
         return true
       }
-      openBook()
+      openBook(view)
       return true
     },
     [openBook, signInFirst],
@@ -245,6 +259,7 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
         onClose={closeBook}
         addOns={bookAddOns}
         {...(bookPictures ? { sessionPictures: bookPictures } : {})}
+        startView={bookView}
         editing={bookEdit}
         daysInBag={daysInBag}
         // WQ124: a session added to the bag opens the bag once the panel has gone; saved back from the bag, the bag is there beneath.

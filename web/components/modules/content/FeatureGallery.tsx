@@ -153,7 +153,7 @@ export function FeatureGallery({ heading, cards, button, theme, sectionId, reduc
           ))}
         </ul>
       </div>
-      {button ? <ModuleButtonLink button={button} /> : null}
+      {button ? <ModuleButtonLink button={button} subject={heading} /> : null}
     </ModuleSection>
   )
 }

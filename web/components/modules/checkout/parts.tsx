@@ -39,17 +39,18 @@ export function LinkButton({ onClick, children, className, disabled = false }: {
  * page's words over the checkout, and pressing it never ticks the box its words are in.
  *
  * `tightRing` (W90d6, W90d5 noticed 1; Wayne, 3 Dec, from pictures of five ways): the keyboard's ring 1px out from
- * the press, not 2px (the site's colour and width), with 2px of room before the press and 4px after it, so the ring
- * runs over nothing: 1px clear of the press's own letters, about 1.9px of the word before and 1px of a full stop
- * straight after ("Disclaimer.", "Conditions.": the stop sits 4px from its word). The site's ring, 4px out with no
- * room, ran 1px over the one and 4px over the other. The Confirm ticks' presses. The waiver page's Log in keeps the
- * site's ring (W90d5).
+ * the press, not 2px (the site's colour and width), with 2px of room before the press, so the ring runs over nothing:
+ * 1px clear of the press's own letters and about 1.9px of the word before. The site's ring, 4px out with no room, ran
+ * 1px over it. The Confirm ticks' presses. The waiver page's Log in keeps the site's ring (W90d5).
  *
- * `roomAfter` (W90d6 follow-up, Wayne, 3 Dec): 2 for a press followed by a space ("Event Waiver for myself"), whose
- * ring the space already keeps clear of the next word: 4px there made the gap before "for" about 6.9px. The ring
- * still clears "for" by about 1.9px. A press followed by a full stop keeps 4.
+ * `before` (W132, Wayne, 20 Dec: a full stop sits straight after its link, as in any text; it had 4px before it, for the
+ * ring): what follows the press.
+ * - `stop`, a full stop ("Conditions."): no room is made. The press's box reaches 2px over the stop, so the ring goes
+ *   round it, as if it were the link's last letter, and runs over neither it nor the next word.
+ * - `word`, a space and a word ("Event Waiver for myself"): 2px after it, as before it (W90d6 follow-up, Wayne, 3 Dec);
+ *   the ring clears "for" by about 1.9px.
  */
-export function InlineLinkButton({ onClick, tightRing = false, roomAfter = 4, children }: { onClick: () => void; tightRing?: boolean; roomAfter?: 2 | 4; children: ReactNode }) {
+export function InlineLinkButton({ onClick, tightRing = false, before = 'stop', children }: { onClick: () => void; tightRing?: boolean; before?: 'stop' | 'word'; children: ReactNode }) {
   return (
     <button
       type="button"
@@ -57,7 +58,7 @@ export function InlineLinkButton({ onClick, tightRing = false, roomAfter = 4, ch
         event.preventDefault()
         onClick()
       }}
-      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-long ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ` ml-2 ${roomAfter === 2 ? 'mr-2' : 'mr-4'} focus-visible:outline-offset-1` : ''}`}
+      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-long ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ` ml-2 ${before === 'word' ? 'mr-2' : '-mr-2 pr-2'} focus-visible:outline-offset-1` : ''}`}
     >
       {children}
     </button>

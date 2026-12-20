@@ -2,6 +2,8 @@
 
 import { createContext, useContext } from 'react'
 
+import type { BookView } from '@/lib/book/book'
+
 /**
  * The panels the header's buttons open. Book is built (W77); Account (W85) is the sign-in popup for a visitor who
  * isn't signed in, and the link to /account for one who is; Bag comes with the buying stage.
@@ -13,9 +15,10 @@ export type FramePanels = {
   bagCount: number
   /**
    * Opens a panel. True when it opened; false when there is no such panel to open, and whoever asked falls back
-   * on its own (Book is a link to /book and lets the click go through).
+   * on its own (Book is a link to /book and lets the click go through). W132: `view` is the booking panel's view to
+   * open on, Public when left out.
    */
-  open: (panel: FramePanel) => boolean
+  open: (panel: FramePanel, view?: BookView) => boolean
 }
 
 /** With no panels round it (a story of one component, a test): opening one does nothing and says so, and the bag is empty. */

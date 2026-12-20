@@ -208,7 +208,7 @@ describe('the script tag itself (InlineScript)', () => {
     expect(source).toContain("<script type={typeof window === 'undefined' ? 'text/javascript' : 'text/plain'} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: html }} />")
   })
 
-  it('is the one place the site writes a <script>: no component draws one of its own, and none uses next/script', () => {
+  it("is the one place the site writes a <script> that runs: no component draws one of its own, and none uses next/script; W132's holds data, which no browser runs", () => {
     const web = path.resolve(__dirname, '../..')
     const files = ['app', 'components', 'features'].flatMap((folder) =>
       existsSync(path.join(web, folder)) ? readdirSync(path.join(web, folder), { recursive: true, encoding: 'utf8' }).map((file) => path.join(folder, file)) : [],
@@ -216,7 +216,8 @@ describe('the script tag itself (InlineScript)', () => {
     const sources = files.filter((file) => /\.tsx?$/.test(file) && !/\.test\.ts$/.test(file))
     expect(sources.length).toBeGreaterThan(40)
     const text = (file: string) => readFileSync(path.join(web, file), 'utf8')
-    expect(sources.filter((file) => /<script[\s>]/.test(text(file)))).toEqual(['components/ui/InlineScript.tsx'])
+    expect(sources.filter((file) => /<script[\s>]/.test(text(file))).sort()).toEqual(['components/seo/JsonLd.tsx', 'components/ui/InlineScript.tsx'])
+    expect(text('components/seo/JsonLd.tsx').match(/<script[^>]*/g)).toEqual(['<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(data) }} /'])
     expect(sources.filter((file) => /from ['"]next\/script['"]/.test(text(file)))).toEqual([])
   })
 })

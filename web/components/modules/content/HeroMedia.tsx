@@ -9,6 +9,7 @@ import { SiteLink } from '@/components/ui/SiteLink'
 import type { HeroMediaButton, HeroMediaContent, HeroMediaPicture } from '@/lib/modules/hero-media'
 import type { SectionTheme } from '@/lib/modules/section'
 import { usePrefersReducedMotion } from '@/lib/motion/reduced-motion'
+import { linkAbout } from '@/lib/routes/link-name'
 import type { ScreenVideo } from '@/lib/sanity/media'
 
 const clamp = (value: number, least: number, most: number): number => Math.min(Math.max(value, least), most)
@@ -238,8 +239,9 @@ export function HeroMediaFill({
 /** Figma's Button on the hero (1213:29162): the small primary Button with 12px all round. */
 function HeroMediaButtonLink({ button, onFocus, onBlur }: { button: HeroMediaButton; onFocus: (event: FocusEvent<HTMLAnchorElement>) => void; onBlur: () => void }) {
   return (
-    // A button to the booking panel asks for the panel first, as every link to /book does (SiteLink).
-    <SiteLink href={button.href} onFocus={onFocus} onBlur={onBlur} className="inline-flex items-center justify-center rounded-s bg-surface-secondary p-12 text-text-secondary">
+    // A button to the booking panel asks for the panel first, as every link to /book does (SiteLink). W132: the hero has no
+    // heading of its own, so a button whose words say nothing is about the page it goes to.
+    <SiteLink href={button.href} about={linkAbout(button.text, null, button.href)} onFocus={onFocus} onBlur={onBlur} className="inline-flex items-center justify-center rounded-s bg-surface-secondary p-12 text-text-secondary">
       <ButtonLabel>{button.text}</ButtonLabel>
     </SiteLink>
   )

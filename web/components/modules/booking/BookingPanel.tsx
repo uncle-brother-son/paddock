@@ -59,6 +59,8 @@ type BookFlowProps = BookOutcomes & {
   reads: BookReads
   bookNow: BookNowDeps
   today: string
+  /** W132: the view it opens on; a booking being changed has its own. */
+  startView: BookView
   editing: BookEdit | null
   /** The London days with a session in the bag already (WQ116): such a day shows Day=in bag. */
   daysInBag: ReadonlySet<string>
@@ -73,12 +75,12 @@ const quantitiesOf = (line: BookingLine | undefined): Record<string, number> => 
  * held, and the day's sessions are read again whenever the step is come back to. W87: opened for a bag line, it starts
  * on that line's day, with its people and add-ons, and at its add-ons step once the session's price is asked again.
  */
-function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, daysInBag, onAdded, onSaved, onViewBag, onLeave }: BookFlowProps) {
+function BookFlow({ addOns, sessionPictures, reads, bookNow, today, startView, editing, daysInBag, onAdded, onSaved, onViewBag, onLeave }: BookFlowProps) {
   // The line it was opened for, as it was then: the panel works on its own copy until it saves.
   const [edit] = useState(editing)
   const editDay = edit ? londonDay(edit.session.session.startsAt) : null
   const [step, setStep] = useState<'sessions' | 'add-ons'>('sessions')
-  const [view, setView] = useState<BookView>(edit?.session.view ?? 'public')
+  const [view, setView] = useState<BookView>(edit?.session.view ?? startView)
   const [minutes, setMinutes] = useState<number | null>(null)
   const [month, setMonth] = useState(monthOf(editDay ?? today))
   // This month's answer: the first day with a session to book, and the last day sessions are made for. Null: not read
@@ -350,6 +352,8 @@ type BookingPanelProps = BookOutcomes & {
   bookNow?: BookNowDeps
   /** Today in London ("2026-11-26"): the clock's, unless a story says. */
   today?: string
+  /** W132 (WQ481): the view it opens on, Public when left out. The visitor can change it, and a bag line it is opened for keeps its own. */
+  startView?: BookView
   /** W87: the bag line it is opened for ("Edit add-ons", "Choose another time"); null to book afresh. */
   editing?: BookEdit | null
   /** W87 (WQ116): the London days with a session in the bag already, but the line being changed. */
@@ -401,6 +405,7 @@ export function BookingPanel({
   reads = BOOK_READS,
   bookNow = BOOK_NOW,
   today,
+  startView = 'public',
   editing = null,
   daysInBag = NO_DAYS,
   onAdded,
@@ -453,6 +458,7 @@ export function BookingPanel({
             reads={reads}
             bookNow={bookNow}
             today={day}
+            startView={startView}
             editing={editing}
             daysInBag={daysInBag}
             {...(onAdded ? { onAdded } : {})}

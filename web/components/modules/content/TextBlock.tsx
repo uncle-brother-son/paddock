@@ -35,7 +35,7 @@ export function TextBlock({ heading, text, button, align, buttonStyle = 'seconda
             </h2>
           ) : null}
           <LeadText paragraphs={text} />
-          {button ? <ModuleButtonLink button={button} kind={buttonStyle} /> : null}
+          {button ? <ModuleButtonLink button={button} subject={heading} kind={buttonStyle} /> : null}
         </div>
       </Grid>
     </ModuleSection>

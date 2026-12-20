@@ -1,5 +1,6 @@
 import { FrameButtonLabel, FrameLink } from '@/components/frame/FrameButton'
 import type { ArticleImageSplitContent, MediaMessage } from '@/lib/modules/article'
+import { linkAbout } from '@/lib/routes/link-name'
 
 import { ModuleMedia } from './ModuleMedia'
 import { ModuleSection } from './ModuleSection'
@@ -14,7 +15,7 @@ import { StickyMiddle } from './StickyMiddle'
  *
  * W100 (WQ303): with a button, the whole of it is the button's link: the link's `after` covers the picture. So a press
  * anywhere follows it, pointing anywhere shows the button's hover, and a screen reader and the keyboard still meet one
- * link, named by the button's words, with the focus ring on the button. The `after` is measured from the words, which
+ * link, named by the button's words (W132: "Read more about Muck In"), with the focus ring on the button. The `after` is measured from the words, which
  * stick, so it reaches further than any picture goes, every way (a picture is at most 1.25 times the window's width
  * tall), and the half cuts it off at its edges (`overflow-clip`). A video's own buttons stay above it and can be pressed.
  */
@@ -25,7 +26,7 @@ function Message({ heading, text, button }: MediaMessage) {
         {heading ? <h2 className="text-h2">{heading}</h2> : null}
         {text ? <p className="text-copy-14">{text}</p> : null}
         {button ? (
-          <FrameLink href={button.href} className="after:absolute after:-inset-[200vmax]">
+          <FrameLink href={button.href} about={linkAbout(button.text, heading, button.href)} className="after:absolute after:-inset-[200vmax]">
             <FrameButtonLabel>{button.text}</FrameButtonLabel>
           </FrameLink>
         ) : null}

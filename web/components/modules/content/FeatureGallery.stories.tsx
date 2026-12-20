@@ -58,7 +58,7 @@ export const Desktop: Story = {
   play: async ({ canvas, canvasElement }) => {
     const { section, strip, cards, shades } = parts(canvasElement)
     const heading = canvas.getByRole('heading', { level: 2, name: 'Our Facilities' })
-    const button = canvas.getByRole('link', { name: 'Find out more' })
+    const button = canvas.getByRole('link', { name: 'Find out more about Our Facilities' })
     await fontsIn(heading, button, shades[0]!)
     await expect(placesOf(cards)).toEqual([
       [340.5, 759, 506],
@@ -92,7 +92,7 @@ export const Mobile: Story = {
   play: async ({ canvas, canvasElement }) => {
     const { section, cards, shades } = parts(canvasElement)
     const name = shades[0]!.querySelector('h3') as HTMLElement
-    await fontsIn(canvas.getByRole('heading', { level: 2 }), canvas.getByRole('link', { name: 'Find out more' }), name)
+    await fontsIn(canvas.getByRole('heading', { level: 2 }), canvas.getByRole('link', { name: 'Find out more about Our Facilities' }), name)
     await expect(placesOf(cards)).toEqual([
       [77, 236, 354],
       [321, 236, 354],
@@ -159,7 +159,7 @@ export const Keyboard: Story = {
     await userEvent.tab()
     await waitFor(() => expect([document.activeElement?.textContent, inTheMiddle(canvasElement)]).toEqual(['The Cold Plunges', 'The Cold Plunges']))
     await userEvent.tab()
-    await expect(document.activeElement).toBe(canvas.getByRole('link', { name: 'Find out more' }))
+    await expect(document.activeElement).toBe(canvas.getByRole('link', { name: 'Find out more about Our Facilities' }))
     // It does not lean on the browser scrolling to what has focus, which not every one does by the middle.
     link.focus({ preventScroll: true })
     await waitFor(() => expect(inTheMiddle(canvasElement)).toBe('Finnish Sauna'))

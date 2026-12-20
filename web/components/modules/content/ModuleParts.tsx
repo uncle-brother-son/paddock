@@ -4,6 +4,7 @@ import { ButtonLabel, SMALL_PRIMARY_BUTTON, SMALL_SECONDARY_LINK } from '@/compo
 import { SiteLink } from '@/components/ui/SiteLink'
 import { TextLink } from '@/components/ui/TextLink'
 import type { ModuleButton, Paragraph } from '@/lib/modules/content'
+import { linkAbout } from '@/lib/routes/link-name'
 
 // W80: what the content modules share: their large text and their button.
 
@@ -56,10 +57,13 @@ export function LeadText({ paragraphs, size = 'h2', runIn, className }: { paragr
 /**
  * A module's button: Figma's Button, Type=secondary, Big=No (329:8561), as a link, or Type=primary (329:8563, W95). A link to a section of the page
  * scrolls there, and one to the booking panel opens it (SiteLink).
+ *
+ * W132: `subject` is what the module is about, its heading; null with none. A button whose words say nothing on their own
+ * ("Find out more") tells a screen reader that, or with none the page it goes to.
  */
-export function ModuleButtonLink({ button, kind = 'secondary', className }: { button: ModuleButton; kind?: 'primary' | 'secondary'; className?: string }) {
+export function ModuleButtonLink({ button, subject, kind = 'secondary', className }: { button: ModuleButton; subject: string | null; kind?: 'primary' | 'secondary'; className?: string }) {
   return (
-    <SiteLink href={button.href} className={`${kind === 'primary' ? SMALL_PRIMARY_BUTTON : SMALL_SECONDARY_LINK} ${className ?? ''}`}>
+    <SiteLink href={button.href} about={linkAbout(button.text, subject, button.href)} className={`${kind === 'primary' ? SMALL_PRIMARY_BUTTON : SMALL_SECONDARY_LINK} ${className ?? ''}`}>
       <ButtonLabel>{button.text}</ButtonLabel>
     </SiteLink>
   )

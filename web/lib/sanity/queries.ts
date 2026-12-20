@@ -70,7 +70,7 @@ const CATEGORY = `"category": category->{"id": _id, title, "slug": slug.current,
 /**
  * Where a link goes. W102: `subject` is there only on a link to the Contact page with a Contact Form Subject picked, so one
  * picked before the link was moved to another page is left behind (the id is lib/contact/subjects.ts CONTACT_PAGE_ID:
- * this file imports nothing).
+ * this file imports nothing). W132: `bookView` is there only on a link to the booking panel that opens its Private view.
  */
 const LINK = `{
   destination,
@@ -82,7 +82,8 @@ const LINK = `{
   ),
   "url": select(destination == "external" => url, null),
   "sectionId": select(destination == "section" => sectionId, null),
-  destination == "page" && page._ref == "page-contact" && defined(contactSubject) => {"subject": contactSubject}
+  destination == "page" && page._ref == "page-contact" && defined(contactSubject) => {"subject": contactSubject},
+  destination == "book" && bookView == "private" => {"bookView": bookView}
 }`
 
 /** A block of rich text; `style` is how its own style is read. */
@@ -441,9 +442,13 @@ const BLOG_POST_CARD = `"id": _id, title, "slug": slug.current, publishedAt, exc
 /** Every post with an address, newest first. */
 export const BLOG_POSTS_QUERY = `*[_type == "blogPost" && ${PUBLISHED} && defined(slug.current)] | order(publishedAt desc){${BLOG_POST_CARD}}`
 
-/** The post at /blog/[slug] ($slug), with its modules as a content page's are read. */
+/**
+ * The post at /blog/[slug] ($slug), with its modules as a content page's are read. W132: `updatedAt`, when the document
+ * last changed, is for search engines only (lib/seo/structured-data.ts).
+ */
 export const BLOG_POST_QUERY = `*[_type == "blogPost" && ${PUBLISHED} && slug.current == $slug][0]{
   ${BLOG_POST_CARD},
+  "updatedAt": _updatedAt,
   "modules": ${MODULES},
   "seo": ${seoAt('seo')}
 }`

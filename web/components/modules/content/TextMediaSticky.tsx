@@ -82,7 +82,7 @@ export function TextMediaSticky({ heading, text, button, media, size, flip, them
           <div data-text-media="copy" className={`flex flex-col items-start md:motion-safe:sticky md:top-[max(80px,var(--header-room))] ${big ? 'gap-80' : 'gap-40'}`}>
             {headingElement && !runIn ? headingElement : null}
             <LeadText paragraphs={text} size={big ? 'h1' : 'h2'} {...(runIn ? { runIn: headingElement } : {})} />
-            {button ? <ModuleButtonLink button={button} /> : null}
+            {button ? <ModuleButtonLink button={button} subject={heading} /> : null}
           </div>
         </div>
         {media ? (

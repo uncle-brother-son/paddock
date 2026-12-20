@@ -28,7 +28,7 @@ export function TextList({ text, button, list, orientation, theme, sectionId }: 
     text.length > 0 || button ? (
       <div key="copy" data-text-list="copy" className={`flex flex-col gap-40 ${centred ? 'items-center' : `items-start ${PLACE[orientation].copy}`}`}>
         <LeadText paragraphs={text} size="copy-14" />
-        {button ? <ModuleButtonLink button={button} /> : null}
+        {button ? <ModuleButtonLink button={button} subject={null} /> : null}
       </div>
     ) : null
   const lines =

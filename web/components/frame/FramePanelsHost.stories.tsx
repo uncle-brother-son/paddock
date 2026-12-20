@@ -15,7 +15,7 @@ import type { BookNowDeps } from '@/lib/book/book-now'
 import { listenForSignIn } from '@/lib/frame/sign-in'
 import { bagStore } from '@/lib/shop/bag'
 
-import { BOOK_STEP, FramePanelsHost } from './FramePanelsHost'
+import { BOOK_STEP, BOOK_STEP_VIEW, FramePanelsHost } from './FramePanelsHost'
 import { AccountContext, useAccount, type Account, type AccountState } from './useAccount'
 import { useFramePanels } from './useFramePanels'
 
@@ -29,6 +29,8 @@ function Page() {
   return (
     <div className="flex min-h-dvh items-start p-16">
       <Button onClick={() => panels.open('book')}>Open the booking panel</Button>
+      {/* W132: as a link to /book?view=private asks (SiteLink). */}
+      <Button onClick={() => panels.open('book', 'private')}>Book a Private Session</Button>
     </div>
   )
 }
@@ -108,6 +110,9 @@ const DIRECT: BagQuoteOutput = {
   problems: [],
   checkout: checkoutAnswer({ cardNeeded: false, bookNow: 'direct' }),
 }
+
+/** Book now with nothing behind it, for a story that doesn't press it. */
+const NO_BOOK_NOW: BookNowDeps = { token: async () => null, ask: async () => null, place: async () => ({ kind: 'refused' }) }
 
 const panelOf = (canvasElement: HTMLElement) => canvasElement.querySelector('[data-book="panel"]') as HTMLElement
 const shown = (panel: HTMLElement) => getComputedStyle(panel).visibility
@@ -290,12 +295,70 @@ export const CloseAndBackTakeTheStepAway: Story = {
   },
 }
 
+/** The view the panel is on, once its times are there. */
+const viewOf = async (panel: HTMLElement): Promise<string | undefined> => {
+  await waitFor(() => expect(within(panel).getAllByRole('radio', { name: /^(Public|Private)$/ })).toHaveLength(2), { timeout: 3000 })
+  return (within(panel).getAllByRole('radio', { name: /^(Public|Private)$/ }) as HTMLInputElement[]).find((radio) => radio.checked || radio.getAttribute('aria-checked') === 'true')?.closest('label')?.textContent ?? undefined
+}
+const closed = (panel: HTMLElement) => waitFor(() => expect(shown(panel)).toBe('hidden'), { timeout: 3000 })
+
+/**
+ * W132 (WQ481): a link to the panel's Private view ("Book a Private Session") opens it there, and the next link, with no
+ * view, opens it on Public again. Forward, back on to the step, opens it on the view it had. The starting view is not the
+ * visitor's choice, so `book_view_chosen` is not sent for it; changing it is.
+ */
+export const OpensOnThePrivateView: Story = {
+  name: 'W132: a link to the Private view opens it there',
+  args: { bookNow: NO_BOOK_NOW },
+  beforeEach: () => listenToAnalytics(true, true),
+  play: async ({ canvasElement }) => {
+    const panel = panelOf(canvasElement)
+    const press = (name: string) => userEvent.click(within(canvasElement).getByRole('button', { name }))
+    await press('Book a Private Session')
+    await waitFor(() => expect(shown(panel)).toBe('visible'))
+    await expect(window.history.state).toMatchObject({ [BOOK_STEP]: true, [BOOK_STEP_VIEW]: 'private' })
+    await expect(await viewOf(panel)).toBe('Private')
+    await expect(heardEvents('book_open')).toHaveLength(1)
+    await expect(heardEvents('book_view_chosen')).toEqual([])
+    // The visitor's own choice is theirs, and is sent.
+    await userEvent.click(within(panel).getByRole('radio', { name: 'Public' }))
+    await expect(heardEvents('book_view_chosen')).toMatchObject([{ view: 'public' }])
+    window.history.back()
+    await closed(panel)
+    window.history.forward()
+    await waitFor(() => expect(shown(panel)).toBe('visible'))
+    await expect(await viewOf(panel)).toBe('Private')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    await closed(panel)
+    await press('Open the booking panel')
+    await waitFor(() => expect(shown(panel)).toBe('visible'))
+    await expect(await viewOf(panel)).toBe('Public')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    await closed(panel)
+    await expect(heardEvents('book_view_chosen')).toHaveLength(1)
+  },
+}
+
+/** The panel at /book itself (a shared link, a new tab), opened by its address. */
+const atBook = (query: Record<string, string>, view: string): Story => ({
+  args: { bookNow: NO_BOOK_NOW },
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/book', query } } },
+  play: async ({ canvasElement }) => {
+    const panel = panelOf(canvasElement)
+    await waitFor(() => expect(shown(panel)).toBe('visible'))
+    await expect(await viewOf(panel)).toBe(view)
+  },
+})
+
+export const AddressOfThePrivateView: Story = { ...atBook({ view: 'private' }, 'Private'), name: 'W132: /book?view=private opens on Private' }
+export const AddressOfAnUnknownView: Story = { ...atBook({ view: 'everything' }, 'Public'), name: 'W132: /book with a view it does not know opens on Public' }
+export const AddressWithNoView: Story = { ...atBook({}, 'Public'), name: 'W132: /book opens on Public' }
+
 // W93c (W93a noticed 1): Log out in the booking panel (its AccountBar), pressed over an account page. The page was
 // left signed out and still drawn, so it asked for a sign-in and the popup opened over the account page. Now the bar's
 // Log out goes home first there, as the account's own Log out does.
 
 const BOB: AccountState = { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@example.com', sections: ['dashboard', 'details'] } }
-const NO_BOOK_NOW: BookNowDeps = { token: async () => null, ask: async () => null, place: async () => ({ kind: 'refused' }) }
 
 /**
  * The frame with a stand-in for who is signed in (Bob at first; Log out signs out, as the frame's does once the

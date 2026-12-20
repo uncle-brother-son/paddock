@@ -11,6 +11,7 @@ import { eventCardItem, productCardItem } from '@/lib/analytics/items'
 import type { EventCardView } from '@/lib/events/event'
 import type { ModuleButton } from '@/lib/modules/content'
 import type { SectionSettings } from '@/lib/modules/section'
+import { linkAbout } from '@/lib/routes/link-name'
 import { ROW_CARD_SIZES, type ShopCard } from '@/lib/shop/cards'
 import { SHOP_ADDRESS } from '@/lib/shop/listing'
 
@@ -79,7 +80,7 @@ export function UpSellRow(props: UpSellRowProps) {
           </h2>
           {link ? (
             // As the header's buttons (Figma "MenuButton"): 8px round its label, so it reaches 8px above and below the heading's line.
-            <SiteLink href={link.href} className={`-my-8 shrink-0 ${FRAME_BUTTON}`}>
+            <SiteLink href={link.href} about={linkAbout(link.label, heading, link.href)} className={`-my-8 shrink-0 ${FRAME_BUTTON}`}>
               <FrameButtonLabel>{link.label}</FrameButtonLabel>
             </SiteLink>
           ) : null}

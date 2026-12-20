@@ -40,6 +40,13 @@ export function painted(beside: Element, className: string, property: 'backgroun
 /** A colour that paints nothing, as the browser reports it. */
 export const CLEAR = 'rgba(0, 0, 0, 0)'
 
+/** W132: a link's words as they are seen: without what only a screen reader hears. */
+export const seenWords = (link: HTMLElement): string => {
+  const copy = link.cloneNode(true) as HTMLElement
+  for (const unseen of copy.querySelectorAll('.sr-only')) unseen.remove()
+  return copy.textContent ?? ''
+}
+
 /**
  * W108: once nothing on an element is fading or moving. It waits for the element's own transitions to end, not for a time: with
  * every story running at once the browser draws about ten frames a second, and a fade then ends well after its time. Never

@@ -10,11 +10,11 @@ import { isSectionAddress } from '@/lib/modules/section'
 import { arriveInPlace, PAGE_AT_ONCE_TYPES, PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { isBuiltAddress } from '@/lib/routes/not-built'
 import { insideAddress, isOutsideAddress, leavesTheSite, NEW_TAB_WORDS } from '@/lib/routes/outside'
-import { COOKIE_SETTINGS_ADDRESS, isBookAddress } from '@/lib/sanity/links'
+import { bookViewOf, COOKIE_SETTINGS_ADDRESS, isBookAddress } from '@/lib/sanity/links'
 
 import { SectionLink } from './SectionLink'
 
-type SiteLinkProps = Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 'rel'> & {
+type SiteLinkProps = Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 'rel' | 'about'> & {
   href: string
   /**
    * Opens in a new tab. WQ232 (W93a): a link to another site always does (lib/routes/outside.ts), so this is only for
@@ -30,6 +30,11 @@ type SiteLinkProps = Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 're
    * and a plain press says the page arrives in place: it then scrolls smoothly to its top (lib/motion/page-transition.ts).
    */
   transition?: boolean
+  /**
+   * W132 (WQ481): what the link is about, when its words alone don't say (`linkAbout`, lib/routes/link-name.ts): a screen
+   * reader hears "Read more about Muck In". Nothing of it is seen. Null or left out, its words are its whole name.
+   */
+  about?: string | null
 }
 
 /** A plain press of the main button, with no key held: anything else (a new tab, a new window) is left to the browser. */
@@ -67,16 +72,24 @@ const pathOf = (href: string): string => href.split(/[?#]/)[0] ?? href
  * without `www.`, or the Worker's own host) is that page (`/shop`), followed as any link inside the site: the same
  * tab, nothing added for a screen reader, Next's <Link>, and /book and /account ask for their panel as ever.
  *
+ * W132 (WQ481): a link whose words say nothing on their own ("Find out more") also says what it is about (`about`), in its
+ * content too: unseen, after its words and before "(opens in a new tab)".
+ *
  * W106: a "Cookie settings" link (linkTo's destination; `#cookie-settings`) opens the cookie banner's Manage preferences
  * over the page (components/frame/CookieBanner.tsx): it goes nowhere, and the address stays as it is.
  */
-export function SiteLink({ href: given, newTab = false, transition = true, onClick, children, ...rest }: SiteLinkProps) {
+export function SiteLink({ href: given, newTab = false, transition = true, about = null, onClick, children, ...rest }: SiteLinkProps) {
   // W93c: the address as the site follows it; everything below reads this one.
   const href = insideAddress(given)
   const panels = useFramePanels()
   const opensTab = newTab || isOutsideAddress(href)
   const tab = opensTab ? { target: '_blank', rel: 'noopener noreferrer' } : {}
-  const heard = opensTab ? <span className="sr-only"> {NEW_TAB_WORDS}</span> : null
+  const heard = (
+    <>
+      {about ? <span className="sr-only"> about {about}</span> : null}
+      {opensTab ? <span className="sr-only"> {NEW_TAB_WORDS}</span> : null}
+    </>
+  )
   if (href === COOKIE_SETTINGS_ADDRESS) {
     const open = (event: MouseEvent<HTMLAnchorElement>) => {
       onClick?.(event)
@@ -87,6 +100,7 @@ export function SiteLink({ href: given, newTab = false, transition = true, onCli
     return (
       <a href={href} aria-haspopup="dialog" onClick={open} {...rest}>
         {children}
+        {heard}
       </a>
     )
   }
@@ -113,7 +127,8 @@ export function SiteLink({ href: given, newTab = false, transition = true, onCli
     if (!transition) arriveInPlace(pathOf(href))
     // W85: Account (the header's, the phone menu's), signed out, opens sign-in over the page, then goes on.
     if (pathOf(href) === ACCOUNT_ADDRESS && panels.open('account')) return event.preventDefault()
-    if (isBookAddress(href) && panels.open('book')) event.preventDefault()
+    // W132: on the view the address asks for (/book?view=private).
+    if (isBookAddress(href) && panels.open('book', bookViewOf(href))) event.preventDefault()
   }
   return (
     <Link href={href} prefetch={isBuiltAddress(href) ? 'auto' : false} scroll={transition} transitionTypes={transition ? PAGE_TRANSITION_TYPES : PAGE_AT_ONCE_TYPES} onClick={click} {...tab} {...rest}>

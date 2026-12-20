@@ -30,7 +30,7 @@ Agreed 4 Nov 2026; updated 24 Nov to match the Figma "00 Sitemap" page (Wayne's 
 ## Booking and checkout
 | URL | Page | Type | Access | Stage | Notes |
 |---|---|---|---|---|---|
-| /book?date=&type= (G1) | Booking panel | Popup | Public | 1 | Opens over the current page. Steps: sessions, add-ons. type = public or private |
+| /book?date=&view= (G1) | Booking panel | Popup | Public | 1 | Opens over the current page. Steps: sessions, add-ons. view = public or private (W132: read; anything else is public). date is not read yet |
 | (no URL) | Bag | Popup | Public | 1 | Drawer from the header |
 | (no URL) | Sign in | Popup | Public | 1 | Email, code, create account; opens where the customer is |
 | /checkout (11) | Checkout | Flow step | Public | 1 | Guest or signed in. Empty bag: no checkout |

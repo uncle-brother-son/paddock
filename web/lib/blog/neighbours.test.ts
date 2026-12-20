@@ -113,12 +113,17 @@ describe('the page at /blog/[slug]', () => {
     fetched.mockImplementation(async (query: string) => {
       if (query === reads.blogPost.query) return answers.blogPost
       if (query === reads.blogPosts.query) return answers.blogPosts
+      // W132: the club's name, for the post's data.
+      if (query === reads.siteSettings.query) return answers.siteSettings
       throw new Error(`A read a post should not make: ${query.slice(0, 60)}`)
     })
     const { default: BlogPostPage } = await import('@/app/blog/[slug]/page')
     const drawn = await BlogPostPage({ params: Promise.resolve({ slug: answers.blogPost.slug }) })
     expect(isValidElement(drawn)).toBe(true)
-    const { foot: split } = (drawn as ReactElement<{ foot: ReturnType<typeof postNeighbours> }>).props
+    // The post, then (W132) its data for search engines, which is never main's first child.
+    const [page, data] = (drawn as ReactElement<{ children: [ReactElement<{ foot: ReturnType<typeof postNeighbours> }>, ReactElement<{ data: object }>] }>).props.children
+    expect(data.props.data).toMatchObject({ '@type': 'BlogPosting', headline: 'More Than Hot & Cold', publisher: { name: 'The Paddock Wellness Club' } })
+    const { foot: split } = page.props
     // More Than Hot & Cold is the newest: before it Muck In, after it (round again) the oldest, never the later draft.
     expect(split?.sides.map((side) => side.message?.button?.href)).toEqual(['/blog/muck-in', '/blog/no-category'])
     expect(reads.blogPosts.query).toContain('!(_id in path("drafts.**"))')

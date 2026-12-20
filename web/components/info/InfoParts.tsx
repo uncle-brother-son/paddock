@@ -66,7 +66,7 @@ export function InfoParts({ page, outline, nameId }: InfoPartsProps) {
       ) : null}
       {button ? (
         <div data-info-part="button" className="flex">
-          <ModuleButtonLink button={button} kind="primary" />
+          <ModuleButtonLink button={button} subject={null} kind="primary" />
         </div>
       ) : null}
       {hasWords(page.body) ? (

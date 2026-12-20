@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor, within } from 'storybook/test'
 
-import { painted } from '@/components/ui/story-kit'
+import { painted, seenWords } from '@/components/ui/story-kit'
 
 import { MembershipFeature } from './MembershipFeature'
 import { SAMPLE_FEATURE_CARDS_MONTHLY_ONLY, SAMPLE_MEMBERSHIP_FEATURE, SAMPLE_MEMBERSHIPS_ADDRESS } from './sample-membership-feature'
@@ -79,7 +79,11 @@ export const Desktop: Story = {
     for (const card of cards) await cardAsDrawn(section, card)
     // Figma's card is 438 tall with its button 42; the site's Big button is 40 (W73) and its type sets the lines 2px closer.
     await expect(cards.map((card) => Math.round(box(card).height))).toEqual([434, 434, 434])
-    await expect(canvas.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('aria-describedby') === link.closest('article')?.getAttribute('aria-labelledby')])).toEqual(cards.map(() => ['More info', SAMPLE_MEMBERSHIPS_ADDRESS, true]))
+    // W132: each link's name says which card it is on, after the words that are seen; none of it is seen, or said twice.
+    await expect(canvas.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href'), link.hasAttribute('aria-describedby')])).toEqual(
+      cards.map((card) => [`More info about the ${inCard(card, 'name').textContent} membership`, SAMPLE_MEMBERSHIPS_ADDRESS, false]),
+    )
+    for (const link of canvas.getAllByRole('link', { name: /^More info about the .+ membership$/ })) await expect(seenWords(link)).toBe('More info')
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }
@@ -208,7 +212,7 @@ export const KeyboardReachesACard: Story = {
   render: onAPage,
   play: async ({ canvas, canvasElement }) => {
     const { track, cards } = parts(canvasElement)
-    const links = canvas.getAllByRole('link', { name: 'More info' })
+    const links = canvas.getAllByRole('link', { name: /^More info about the/ })
     try {
       await scrolledInto(track, 0)
       for (const index of [0, 1, 2, 0]) {

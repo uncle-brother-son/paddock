@@ -5,6 +5,7 @@ import { InputKind } from "@/components/frame/InputKind";
 import { Intro } from "@/components/frame/Intro";
 import { GridOverlay } from "@/components/layout/GridOverlay";
 import { MotionProviders } from "@/components/providers/MotionProviders";
+import { ClubJsonLd } from "@/components/seo/JsonLd";
 import { OverlayTexture } from "@/components/ui/media/Overlay";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
@@ -49,6 +50,8 @@ export default function RootLayout({
         <OverlayTexture />
         {/* Test copies only: Ctrl + G draws the grid over the page. On the live domain it renders and loads nothing. */}
         <GridOverlay />
+        {/* W132: the club, for search engines, on every page. */}
+        <ClubJsonLd />
       </body>
     </html>
   );

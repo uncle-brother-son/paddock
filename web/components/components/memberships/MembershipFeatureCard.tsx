@@ -3,6 +3,7 @@ import { useId } from 'react'
 import { BIG_PRIMARY_BUTTON, ButtonLabel } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
 import { MORE_INFO, type FeatureCardView } from '@/lib/memberships/feature'
+import { linkAbout } from '@/lib/routes/link-name'
 
 import { FeatureItem } from './MembershipPlanCard'
 
@@ -20,7 +21,8 @@ type MembershipFeatureCardProps = {
  *   muted.
  * - 120px under that, CardBody: the ticked lines (FeatureItem, 12px between two) and, 40px under them, "More info":
  *   Figma's Button, Type=primary, Big=Yes, as a link, the card's whole width.
- * The link is described by the card's name, so three "More info" links in a row are told apart.
+ * W132: the link's name says which card it is on, unseen ("More info about the Foal membership"), so three in a row are
+ * told apart, in a screen reader's list of links too.
  */
 export function MembershipFeatureCard({ card, href, className }: MembershipFeatureCardProps) {
   const nameId = `${useId()}-name`
@@ -48,7 +50,7 @@ export function MembershipFeatureCard({ card, href, className }: MembershipFeatu
           ))}
         </ul>
         {href ? (
-          <SiteLink href={href} aria-describedby={nameId} className={BIG_PRIMARY_BUTTON}>
+          <SiteLink href={href} about={linkAbout(MORE_INFO, `the ${card.name} membership`, href)} className={BIG_PRIMARY_BUTTON}>
             <ButtonLabel>{MORE_INFO}</ButtonLabel>
           </SiteLink>
         ) : null}

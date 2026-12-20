@@ -547,7 +547,8 @@ describe('where the panel gets things from, and where it sends them', () => {
 
   it('opening adds a history step for the same address, closing goes back from it, and at /book closing changes the address to / (WQ64)', () => {
     const host = source('components/frame/FramePanelsHost.tsx')
-    expect(host).toContain("window.history.pushState({ [BOOK_STEP]: true }, '')")
+    // W132: the step also keeps the view it was opened on.
+    expect(host).toContain("window.history.pushState({ [BOOK_STEP]: true, [BOOK_STEP_VIEW]: view }, '')")
     expect(host).toContain('if (onBookStep()) window.history.back()')
     expect(host).toContain("else if (window.location.pathname === BOOK_ADDRESS) window.history.replaceState(null, '', '/')")
     expect(host).toContain("window.addEventListener('popstate', changed)")

@@ -63,7 +63,7 @@ export const Desktop: Story = {
   play: async ({ canvas, canvasElement }) => {
     await expect(places(canvasElement)).toEqual([[16, 0, 700, 875], [724, 0, 700, 875]])
     await expect(canvas.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Muck In', 'Seasons Change'])
-    await expect(canvas.getAllByRole('link', { name: 'Read more' }).map((link) => link.getAttribute('href'))).toEqual(['/blog/muck-in', '/blog/seasons-change'])
+    await expect(canvas.getAllByRole('link', { name: /^Read more about (Muck In|Seasons Change)$/ }).map((link) => link.getAttribute('href'))).toEqual(['/blog/muck-in', '/blog/seasons-change'])
     await messagesFit(canvasElement)
     // W100 (WQ303): a press anywhere on a post's half is a press on its one link.
     for (const [index, side] of sidesIn(canvasElement).entries()) {

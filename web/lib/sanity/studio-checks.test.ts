@@ -180,6 +180,9 @@ describe('links and buttons', () => {
       ['Cookie settings (opens the preferences panel)', 'cookieSettings'],
       ['A section on this page', 'section'],
       ['An outside address', 'external'],
+      // W132: the last two are the Booking view's.
+      ['Public', 'public'],
+      ['Private', 'private'],
     ])
     for (const destination of ['giftCard', 'events', 'blog', 'book']) {
       expect(checkLinkSet({ destination })).toBe(true)
@@ -187,6 +190,18 @@ describe('links and buttons', () => {
     }
     // The menu's list of links names where each of them goes.
     expect(studioFile('schemaTypes/objects/navLink.ts')).toContain("giftCard: 'The gift card', events: 'The events list', blog: 'The blog', book: 'The booking panel'")
+  })
+
+  it('W132 (WQ481): a link to the booking panel picks the view it opens on, and no other link shows the field; with none picked it is Public', () => {
+    const source = studioFile('schemaTypes/objects/linkTo.ts')
+    const field = source.slice(source.indexOf("name: 'bookView'"), source.indexOf("name: 'event'"))
+    expect(field).toContain("title: 'Booking view',")
+    expect(field).toContain("{ title: 'Public', value: 'public' },")
+    expect(field).toContain("{ title: 'Private', value: 'private' },")
+    expect(field).toContain("hidden: ({ parent }) => linkOf(parent)?.destination !== 'book',")
+    expect(field).toContain('Public, unless you choose Private')
+    // An initial value would put a link in every new module's button, words or none.
+    expect(field).not.toContain('initialValue')
   })
 
   it('W95b: a link can go to a blog post: picked as an event is, by a weak reference, with a post to choose', () => {

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor } from 'storybook/test'
 
-import { painted } from '@/components/ui/story-kit'
+import { painted, seenWords } from '@/components/ui/story-kit'
 
 import { ArticleImageSplit } from './ArticleImageSplit'
 import { MUCK_IN, sampleMedia, SEASONS_CHANGE } from './sample-article'
@@ -61,7 +61,7 @@ const variant = (globals: typeof DESKTOP, padding: boolean, places: Array<[numbe
     const [message] = messages
     const heading = canvas.getByRole('heading', { level: 2, name: 'Muck In' })
     const words = message!.querySelector('p') as HTMLElement
-    const button = canvas.getAllByRole('link', { name: 'Read more' })[0]!
+    const button = canvas.getByRole('link', { name: 'Read more about Muck In' })
     await expect([near(box(message!).width), near(box(message!).height), getComputedStyle(message!).backgroundColor]).toEqual([near(box(sides[0]!).width), near(box(sides[0]!).height), painted(message!, 'bg-object-dark-shade')])
     await expect([near(box(words).top - box(heading).bottom), near(box(button).top - box(words).bottom)]).toEqual([24, 24])
     await expect([getComputedStyle(heading).color, getComputedStyle(words).fontSize, button.getAttribute('href')]).toEqual([painted(words, 'text-text-primary', 'color'), '14px', '/blog/muck-in'])
@@ -104,7 +104,11 @@ export const WholeHalfIsALink: Story = {
   play: async ({ canvas, canvasElement }) => {
     const { sides } = parts(canvasElement)
     const links = canvas.getAllByRole('link')
-    await expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Read more', '/blog/muck-in'], ['Read more', '/blog/seasons-change']])
+    // W132: what is seen is the button's words; a screen reader is also told what they are about.
+    await expect(links.map((link) => [seenWords(link), link.textContent, link.getAttribute('href')])).toEqual([
+      ['Read more', 'Read more about Muck In', '/blog/muck-in'],
+      ['Read more', 'Read more about Seasons Change', '/blog/seasons-change'],
+    ])
     for (const [index, side] of sides.entries()) {
       side.scrollIntoView({ block: 'center' })
       await expect(new Set(pressed(side))).toEqual(new Set([links[index]]))

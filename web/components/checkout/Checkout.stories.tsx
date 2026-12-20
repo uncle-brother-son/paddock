@@ -491,18 +491,16 @@ export const EventWaiverNamesEachEvent: Story = {
 
 /**
  * W90d6 (W90d5 noticed 1): how far the keyboard's ring round a press in a tick's words stands clear of the letters
- * either side, in px: [before it, after it] (as the waiver page's Log in story measures it). The ring reaches its
+ * either side, in px: [before it, after it, where `after` is the next word's first letter] (as the waiver page's Log in story measures it). The ring reaches its
  * outline's offset and width out from the press's box; each letter is the box a text range gives it. A letter on
  * another line can't meet the ring: Infinity.
  */
-function ringClearance(press: HTMLElement): [number, number] {
+function ringClearance(press: HTMLElement, after: string): [number, number] {
   const words = press.parentElement as HTMLElement
   const style = getComputedStyle(press)
   const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth)
   const ring = press.getBoundingClientRect()
-  const letter = (node: ChildNode | null, which: 'last' | 'first'): DOMRect | null => {
-    const text = node?.textContent ?? ''
-    const at = which === 'last' ? text.trimEnd().length - 1 : text.length - text.trimStart().length
+  const letter = (node: ChildNode | null, at: number): DOMRect | null => {
     const range = document.createRange()
     range.setStart(node as Node, at)
     range.setEnd(node as Node, at + 1)
@@ -510,16 +508,19 @@ function ringClearance(press: HTMLElement): [number, number] {
     const middle = (found.top + found.bottom) / 2
     return middle > ring.top && middle < ring.bottom ? found : null
   }
-  const before = letter(words.firstChild, 'last')
-  const after = letter(words.lastChild, 'first')
-  return [before ? ring.left - reach - before.right : Infinity, after ? after.left - (ring.right + reach) : Infinity]
+  const start = words.firstChild?.textContent ?? ''
+  const end = words.lastChild?.textContent ?? ''
+  const before = letter(words.firstChild, start.trimEnd().length - 1)
+  const next = end.includes(after) ? letter(words.lastChild, end.indexOf(after)) : null
+  return [before ? ring.left - reach - before.right : Infinity, next ? next.left - (ring.right + reach) : Infinity]
 }
 
 /**
- * W90d6 (W90d5 noticed 1; Wayne, 3 Dec: "Ring 1px out, room 2px/4px"), not drawn: focused from the keyboard, each of
- * Confirm's three presses has the ring in the site's colour and width 1px out from it (the site's stands 2px out), with
- * 2px of room before it and 4px after. The ring runs over nothing: 1px clear of the press's own letters, about 1.9px of
- * the word before (it was 1.06px over) and 1px of the full stop after "Disclaimer" and "Conditions" (it was 4px over).
+ * W90d6 (W90d5 noticed 1; Wayne, 3 Dec), not drawn: focused from the keyboard, each of Confirm's three presses has the
+ * ring in the site's colour and width 1px out from it (the site's stands 2px out), with 2px of room before it. The ring
+ * runs over nothing: 1px clear of the press's own letters and about 1.9px of the word before (it was 1.06px over).
+ * W132 (Wayne, 20 Dec): the full stop after "Disclaimer" and "Conditions" sits straight after the last letter (it had 4px
+ * before it), and the ring goes round it: its inner edge is past the stop, and its outer edge short of the next word.
  * Follow-up (Wayne, 3 Dec): "Event Waiver", followed by a space, has 2px of room after it, not 4px, so the gap before
  * "for" is no longer about 6.9px; its ring still clears "for" by about 1.9px, and by no more than 2.5px.
  */
@@ -531,10 +532,10 @@ export const ConfirmPressesRingClearsTheWords: Story = {
     await canvas.findByRole('heading', { name: 'Payment' })
     await document.fonts.ready
     const measured: Record<string, [number, number]> = {}
-    for (const [tick, name, roomAfter] of [
-      [/Sauna & Cold Plunge Disclaimer/, 'Sauna & Cold Plunge Disclaimer', '4px'],
-      [/Event Waiver/, 'Event Waiver', '2px'],
-      [/Terms/, 'Terms & Conditions', '4px'],
+    for (const [tick, name, next] of [
+      [/Sauna & Cold Plunge Disclaimer/, 'Sauna & Cold Plunge Disclaimer', 'I'],
+      [/Event Waiver/, 'Event Waiver', 'f'],
+      [/Terms/, 'Terms & Conditions', 'none'],
     ] as const) {
       const box = canvas.getByRole('checkbox', { name: tick })
       const press = canvas.getByRole('button', { name })
@@ -547,10 +548,28 @@ export const ConfirmPressesRingClearsTheWords: Story = {
       await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
       // The site's colour: Text/Primary, the colour a focused press turns (over the long duration).
       await waitFor(() => expect(style.outlineColor).toBe(style.color))
-      await expect([style.marginLeft, style.marginRight], name).toEqual(['2px', roomAfter])
-      measured[name] = ringClearance(press)
+      measured[name] = ringClearance(press, next)
+      if (next === 'f') {
+        await expect([style.marginLeft, style.marginRight]).toEqual(['2px', '2px'])
+        continue
+      }
+      // The full stop: the next thing after the press's last letter, with nothing between them, and inside the ring.
+      const stopped = document.createRange()
+      const stopNode = press.nextSibling as Text
+      await expect(stopNode.data.startsWith('.'), name).toBe(true)
+      stopped.setStart(stopNode, 0)
+      stopped.setEnd(stopNode, 1)
+      const lettered = document.createRange()
+      lettered.selectNodeContents(press)
+      const stop = stopped.getBoundingClientRect()
+      const lastLetter = [...lettered.getClientRects()].at(-1)!
+      await expect(Math.abs(stop.left - lastLetter.right), `${name}: from its last letter to the full stop`).toBeLessThan(0.1)
+      await expect(Math.abs(stop.bottom - lastLetter.bottom), `${name}: on the same line`).toBeLessThan(1)
+      // The stop's own ink is in the middle of its box: the ring's inner edge is past the ink.
+      const innerEdge = press.getBoundingClientRect().right + Number.parseFloat(style.outlineOffset)
+      await expect(innerEdge, `${name}: the ring goes round the full stop`).toBeGreaterThanOrEqual(stop.right - 0.5)
     }
-    // The letters either side: each clear by at least half a pixel, the full stops after two of them included.
+    // The letters either side: each clear by at least half a pixel.
     const words = JSON.stringify(measured)
     for (const [name, [before, after]] of Object.entries(measured)) {
       await expect(before, `${name} before: ${words}`).toBeGreaterThanOrEqual(0.5)

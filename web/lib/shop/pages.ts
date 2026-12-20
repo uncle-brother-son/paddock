@@ -64,6 +64,8 @@ export type ProductPage = {
   /** Sanity's product: its address, and its SEO section. */
   product: Product
   view: ProductView
+  /** W132: the price its line shows (`view.price.now`), as the Worker gives it, for search engines; null when only a member can buy it. */
+  price: string | null
   /** The Similar Merch row; empty hides it. */
   similar: ShopCard[]
   settings: ShopSettings | null
@@ -86,7 +88,7 @@ export const findProductPage = cache(async (slug: string): Promise<Found<Product
   const today = londonToday()
   const items = shopItems({ products, giftCard, shop, today })
   const view = productView({ product, onSale, settings, shippingPage, onSaleIds: new Set(shop.products.map((one) => one.sanityId)), today })
-  return { page: { product, view, similar: similarCards({ product, products, items }), settings }, movedTo: null }
+  return { page: { product, view, price: onSale.price, similar: similarCards({ product, products, items }), settings }, movedTo: null }
 })
 
 export type GiftCardPage = {

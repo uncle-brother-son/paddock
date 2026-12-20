@@ -111,14 +111,15 @@ describe('SiteLink (WQ232)', () => {
     expect(link).toContain('const opensTab = newTab || isOutsideAddress(href)')
     expect(link).toContain("const tab = opensTab ? { target: '_blank', rel: 'noopener noreferrer' } : {}")
     // No caller can set either by hand: the one rule decides.
-    expect(link).toContain("Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 'rel'>")
+    expect(link).toContain("Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 'rel' | 'about'>")
     expect(link.match(/_blank/g)).toHaveLength(1)
   })
 
-  it('says so to a screen reader in the link’s own name, on each of the three links it draws', () => {
+  it('says so to a screen reader in the link’s own name, on each of the links it draws', () => {
     expect(NEW_TAB_WORDS).toBe('(opens in a new tab)')
-    expect(link).toContain('const heard = opensTab ? <span className="sr-only"> {NEW_TAB_WORDS}</span> : null')
-    expect(link.match(/\{children\}\n\s+\{heard\}/g)).toHaveLength(3)
+    expect(link).toContain('{opensTab ? <span className="sr-only"> {NEW_TAB_WORDS}</span> : null}')
+    // W132: Cookie settings too, which opens no tab, for what a link is about (./link-name.test.ts).
+    expect(link.match(/\{children\}\n\s+\{heard\}/g)).toHaveLength(4)
   })
 
   it('an email address or a phone number is a plain <a> and Next’s <Link> is for the site’s own pages', () => {

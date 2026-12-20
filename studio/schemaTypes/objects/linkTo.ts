@@ -15,6 +15,9 @@ const linkOf = (parent: unknown): LinkTo | undefined => parent as LinkTo | undef
  * scrolls there. It is checked against the page's own modules, so it only works for a link on a page built from them.
  * W102: a link to the Contact page can pick the subject its form opens with; on any other link the field isn't shown, and
  * the site reads nothing from it.
+ * W132 (WQ481): a link to the booking panel can open it on its Private view. With neither picked it opens on Public, as
+ * every link made before the field was there does; on any other link the field isn't shown and the site reads nothing from it.
+ * It has no initial value: that would put a link, and so a button with no words, in every new module (pageHeader.ts).
  */
 export const linkTo = defineType({
   name: 'linkTo',
@@ -60,6 +63,21 @@ export const linkTo = defineType({
       description: 'Optional. The Contact page opens with this subject already chosen in its form',
       options: { list: CONTACT_SUBJECT_CHOICES },
       hidden: ({ parent }) => !goesToContactPage(linkOf(parent)),
+    }),
+    defineField({
+      name: 'bookView',
+      title: 'Booking view',
+      type: 'string',
+      description: 'Which sessions the booking panel opens on. Public, unless you choose Private',
+      options: {
+        list: [
+          { title: 'Public', value: 'public' },
+          { title: 'Private', value: 'private' },
+        ],
+        layout: 'radio',
+        direction: 'horizontal',
+      },
+      hidden: ({ parent }) => linkOf(parent)?.destination !== 'book',
     }),
     defineField({
       name: 'event',

@@ -39,7 +39,7 @@ describe('every link inside the site carries the page transition', () => {
     // W78b (WQ52): Next puts the window at the new page's top itself, but for the link that asks for no transition.
     expect(read('components/ui/SiteLink.tsx')).toContain("<Link href={href} prefetch={isBuiltAddress(href) ? 'auto' : false} scroll={transition} transitionTypes={transition ? PAGE_TRANSITION_TYPES : PAGE_AT_ONCE_TYPES} onClick={click} {...tab} {...rest}>")
     // W93c: the address it is given is read as the site follows it (lib/routes/outside.ts); `href` below is that one.
-    expect(read('components/ui/SiteLink.tsx')).toContain('export function SiteLink({ href: given, newTab = false, transition = true, onClick, children, ...rest }: SiteLinkProps) {')
+    expect(read('components/ui/SiteLink.tsx')).toContain('export function SiteLink({ href: given, newTab = false, transition = true, about = null, onClick, children, ...rest }: SiteLinkProps) {')
     expect(PAGE_TRANSITION_TYPES).toEqual([PAGE_TRANSITION])
     expect(PAGE_AT_ONCE_TYPES).toEqual([PAGE_AT_ONCE])
     expect(PAGE_AT_ONCE).not.toBe(PAGE_TRANSITION)
@@ -78,9 +78,9 @@ describe('every link inside the site carries the page transition', () => {
     expect([isBookAddress('/book'), isBookAddress('/book?date=2026-12-01&type=public'), isBookAddress('/booking'), isBookAddress('/shop'), isBookAddress('/')]).toEqual([true, true, false, false, false])
     const link = read('components/ui/SiteLink.tsx')
     // The caller's own click first (the menu shuts), then the panel; a click meant for a new tab is the browser's.
-    expect(link).toMatch(/onClick\?\.\(event\)\s+if \(event\.defaultPrevented \|\| newTab \|\| !isPlainClick\(event\)\) return\s+[\s\S]*?\n\s+if \(isBookAddress\(href\) && panels\.open\('book'\)\) event\.preventDefault\(\)\n  \}/)
+    expect(link).toMatch(/onClick\?\.\(event\)\s+if \(event\.defaultPrevented \|\| newTab \|\| !isPlainClick\(event\)\) return\s+[\s\S]*?\n\s+if \(isBookAddress\(href\) && panels\.open\('book', bookViewOf\(href\)\)\) event\.preventDefault\(\)\n  \}/)
     // Nothing else asks for the booking panel by itself: the header's Book and a hero's button are plain links to it.
-    const asking = files.filter((file) => /open\('book'\)/.test(read(file)))
+    const asking = files.filter((file) => /open\('book'/.test(read(file)))
     expect(asking).toEqual(['components/ui/SiteLink.tsx'])
     expect(read('components/frame/Header.tsx')).toContain('<FrameLink href={BOOK_ADDRESS}>')
     expect(linkHref({ destination: 'book', document: null, url: null, sectionId: null })).toBe(BOOK_ADDRESS)

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect } from 'storybook/test'
 
+import { seenWords } from '@/components/ui/story-kit'
 import { articleImageSplitContent } from '@/lib/modules/article'
 import type { Media, SplitPost, SplitSide } from '@/lib/sanity/schemas'
 
@@ -59,7 +60,7 @@ async function halves(canvasElement: HTMLElement) {
 /** A post's half is a half with a message: the whole of it is its one link, "Read more", with no line under the title. */
 async function postHalf(side: HTMLElement) {
   const link = side.querySelector('a') as HTMLElement
-  await expect([link.textContent, side.querySelectorAll('a').length, side.querySelector('[data-media-message] p')]).toEqual(['Read more', 1, null])
+  await expect([seenWords(link), link.textContent, side.querySelectorAll('a').length, side.querySelector('[data-media-message] p')]).toEqual(['Read more', `Read more about ${side.querySelector('h2')?.textContent}`, 1, null])
   await expect(document.elementFromPoint(box(side).left + 4, box(side).top + 4)).toBe(link)
 }
 
@@ -140,7 +141,7 @@ export const ManualHalves: Story = {
       ['The left picture', 'Muck In', '/shop'],
       ['The right picture', null, null],
     ])
-    await expect(sidesIn(canvasElement)[0]!.querySelector('a')?.textContent).toBe('Find out more')
+    await expect(sidesIn(canvasElement)[0]!.querySelector('a')?.textContent).toBe('Find out more about Muck In')
     await expect(sidesIn(canvasElement)[1]!.querySelector('[data-media-message]')).toBeNull()
   },
 }

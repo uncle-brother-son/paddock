@@ -1,3 +1,4 @@
+import type { BookView } from '@/lib/book/book'
 import { CONTACT_SUBJECT_PARAM, contactSubjectFrom } from '@/lib/contact/subjects'
 import { sectionAddress } from '@/lib/modules/section'
 
@@ -11,12 +12,23 @@ export const EVENTS_ADDRESS = '/events'
 export const BLOG_ADDRESS = '/blog'
 
 /**
- * The booking panel's link (docs/url-map.md: /book?date=&type=). The panel opens over whatever page the visitor is
+ * The booking panel's link (docs/url-map.md: /book?date=&view=). The panel opens over whatever page the visitor is
  * on: every link to it inside the site asks for the panel first (components/ui/SiteLink.tsx). Followed (a new tab, a
- * link from outside), it is the home page with the panel open (W77: app/book/page.tsx). The address's ?date= and ?type=
- * are not read yet: the panel opens on the first day with a session to book, in the Public view.
+ * link from outside), it is the home page with the panel open (W77: app/book/page.tsx). W132 (WQ481): `?view=private`
+ * opens it on the Private view, either way. The address's ?date= is not read yet: the panel opens on the first day with
+ * a session to book.
  */
 export const BOOK_ADDRESS = '/book'
+
+/** W132: what the address is asked for the panel's view, and the address that opens it on Private. */
+export const BOOK_VIEW_PARAM = 'view'
+export const BOOK_PRIVATE_ADDRESS = `${BOOK_ADDRESS}?${BOOK_VIEW_PARAM}=private`
+
+/** The view the panel opens on for what an address or a link asked: Private only for "private", and Public for anything else. */
+export const bookViewFrom = (asked: unknown): BookView => (asked === 'private' ? 'private' : 'public')
+
+/** The view an address asks the panel to open on. */
+export const bookViewOf = (href: string): BookView => bookViewFrom(new URLSearchParams(href.split('#')[0]?.split('?')[1] ?? '').get(BOOK_VIEW_PARAM))
 
 /**
  * W106: the address of a "Cookie settings" link: no place on a page, but the cookie banner's Manage preferences, which
@@ -24,7 +36,7 @@ export const BOOK_ADDRESS = '/book'
  */
 export const COOKIE_SETTINGS_ADDRESS = '#cookie-settings'
 
-/** Whether an address is the booking panel's, with or without what to open it on (?date=, ?type=). */
+/** Whether an address is the booking panel's, with or without what to open it on (?date=, ?view=). */
 export const isBookAddress = (href: string): boolean => href === BOOK_ADDRESS || href.startsWith(`${BOOK_ADDRESS}?`)
 
 /**
@@ -32,7 +44,7 @@ export const isBookAddress = (href: string): boolean => href === BOOK_ADDRESS ||
  * (WQ83): a link to a section of the page it is on is `#` and the section's id ("#memberships"), which
  * components/ui/SiteLink.tsx scrolls to; one whose id is not an id is hidden. W102: a link to the Contact page with a
  * subject picked carries it ("/contact?subject=exclusive-hire"), and its form opens on that subject; one the form doesn't
- * have is left off.
+ * have is left off. W132: a link to the booking panel's Private view carries that.
  */
 export function linkHref(link: Link): string | null {
   switch (link.destination) {
@@ -45,7 +57,7 @@ export function linkHref(link: Link): string | null {
     case 'blog':
       return BLOG_ADDRESS
     case 'book':
-      return BOOK_ADDRESS
+      return bookViewFrom(link.bookView) === 'private' ? BOOK_PRIVATE_ADDRESS : BOOK_ADDRESS
     case 'cookieSettings':
       return COOKIE_SETTINGS_ADDRESS
     case 'external':

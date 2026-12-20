@@ -69,7 +69,8 @@ export function PageHeader({ title, intro, layout, buttons, largeMedia = null, s
           {buttons.length > 0 ? (
             <div data-page-header="buttons" className="flex flex-wrap gap-8">
               {buttons.map((button) => (
-                <ModuleButtonLink key={button.key} button={button} />
+                // W132: two buttons can't both be about the page, so each is then about the page it goes to.
+                <ModuleButtonLink key={button.key} button={button} subject={buttons.length === 1 ? title : null} />
               ))}
             </div>
           ) : null}

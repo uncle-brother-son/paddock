@@ -120,11 +120,17 @@ Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and mod
 
 Helps Google show prices, stock, dates and opening times. Values must match what the page shows.
 
-- **Home:** `LocalBusiness` (sub-type `HealthClub`) with name, address, geo, phone, opening hours, logo, image and `sameAs` (Instagram, TikTok, Facebook), from Site settings. Plus `WebSite`.
-- **Product (each colour):** `Product` with name, image, description, colour, SKU, brand, and an `Offer`: price in GBP (the public price; sale price when on sale), `availability` InStock or OutOfStock from the database, URL.
+Built by W132 (WQ481) in `lib/seo/structured-data.ts`, written into the page by `components/seo/JsonLd.tsx`, from Sanity and the Worker's prices and stock, never typed. A field Sanity has nothing for is left out. Every `<` is written `\u003c`.
+
+- **Every page:** `HealthClub` (a `LocalBusiness`) with name, address, phone, email, opening hours, image (the default share image) and `sameAs` (Instagram, TikTok, Facebook), from Site settings.
+- **Product (each colour):** `Product` with name ("Herd Hoodie - Moss"), images, description, brand, and one `Offer`: price in GBP (the public price the page shows; sale price when on sale), `availability` InStock or OutOfStock from the database, URL. No offer when only a member can buy it.
+- **Blog post:** `BlogPosting` with headline, description, image, `datePublished`, `dateModified` when it changed after that, and the club as `author` and `publisher`.
+
+Not built:
 - **Event:** `Event` with name, start and end date (Europe/London), `location` (the Paddock's address), image, description, `eventStatus`, and an `Offer` with the public price and availability.
-- **Every page below the top level:** `BreadcrumbList`.
-- Checked with Google's Rich Results Test at sign-off.
+- **Every page below the top level:** `BreadcrumbList` (WQ481: not needed).
+
+Checked with Google's Rich Results Test at sign-off.
 
 ## 5. Analytics (Google Analytics 4) and tracking
 

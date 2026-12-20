@@ -103,7 +103,7 @@ describe("WQ373: an info page's button", () => {
   it('is drawn under the intro and above the text and the sections, filled, on an info page only: never in a waiver or a popup', () => {
     const parts = read('components/info/InfoParts.tsx')
     expect(parts).toContain("const button = outline === 'page' ? moduleButton(page.button ?? null) : null")
-    expect(parts).toContain('<ModuleButtonLink button={button} kind="primary" />')
+    expect(parts).toContain('<ModuleButtonLink button={button} subject={null} kind="primary" />')
     const [intro, button, body, sections] = ['data-info-part="intro"', 'data-info-part="button"', 'data-info-part="body"', 'data-info-part="sections"'].map((part) => parts.indexOf(part))
     expect(intro).toBeGreaterThan(0)
     expect(button).toBeGreaterThan(intro!)

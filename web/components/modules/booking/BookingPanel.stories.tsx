@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { painted, whenStill } from '@/components/ui/story-kit'
 import type { BagQuoteOutput } from '@/contracts/bag'
-import { CHOOSE_PEOPLE, DAY_IN_BAG } from '@/lib/book/book'
+import { CHOOSE_PEOPLE, DAY_IN_BAG, type BookView } from '@/lib/book/book'
 import type { BookNowDeps } from '@/lib/book/book-now'
 import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
@@ -24,6 +24,8 @@ type OpenedProps = {
   addOns?: boolean
   daysInBag?: string[]
   editing?: BookEdit | null
+  /** W132: the view it opens on. */
+  startView?: BookView
   onViewBag?: () => void
   onSaved?: () => void
   onAdded?: () => void
@@ -37,7 +39,7 @@ type OpenedProps = {
 }
 
 /** The panel over a page, opened as a visitor opens it and closed by its own Close; its three reads are answered by the samples. */
-function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded, onLeave, bookNow, pictures = false, quote = sampleQuote }: OpenedProps) {
+function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, startView, onViewBag, onSaved, onAdded, onLeave, bookNow, pictures = false, quote = sampleQuote }: OpenedProps) {
   const [open, setOpen] = useState(true)
   const reads = useMemo(
     () => sampleReads({ quote, ...(day === 'loading' ? { sessions: 'never' } : day === 'none' ? { sessions: sampleNoSessions } : day === 'full' ? { sessions: sampleSessionsWithFull } : {}) }),
@@ -58,6 +60,7 @@ function Opened({ day = 'available', addOns = true, daysInBag = [], editing = nu
         reads={reads}
         today={SAMPLE_TODAY}
         editing={editing}
+        {...(startView ? { startView } : {})}
         daysInBag={inBag}
         {...(onViewBag ? { onViewBag } : {})}
         {...(onSaved ? { onSaved } : {})}
@@ -483,6 +486,27 @@ export const ChangingABooking: Story = {
   args: { editing: { ...EDITING, start: 'sessions' } },
   play: async (context) => {
     const { dialog } = await opened(context)
+    await expect(rowsIn(dialog).map((row) => within(row).getByRole('status').textContent)).toEqual(['2', '2', '2', '2', '2'])
+  },
+}
+
+const viewChosen = (dialog: HTMLElement) => (within(dialog).getAllByRole('radio', { name: /^(Public|Private)$/ }) as HTMLInputElement[]).map((radio) => radio.checked || radio.getAttribute('aria-checked') === 'true')
+
+/** W132 (WQ481): opened on the Private view, as a link to /book?view=private asks: its radio is the one chosen, and the private times are there. */
+export const OpenedOnPrivate: Story = {
+  args: { startView: 'private' },
+  play: async (context) => {
+    const { dialog } = await opened(context)
+    await expect(viewChosen(dialog)).toEqual([false, true])
+  },
+}
+
+/** W132: a booking being changed keeps its own view, whatever view the panel was asked to open on. */
+export const ChangingABookingKeepsItsView: Story = {
+  args: { startView: 'private', editing: { ...EDITING, start: 'sessions' } },
+  play: async (context) => {
+    const { dialog } = await opened(context)
+    await expect(viewChosen(dialog)).toEqual([true, false])
     await expect(rowsIn(dialog).map((row) => within(row).getByRole('status').textContent)).toEqual(['2', '2', '2', '2', '2'])
   },
 }
