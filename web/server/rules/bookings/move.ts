@@ -249,6 +249,18 @@ interface CurrentMembershipCreditRow {
   own_ended: boolean
 }
 
+/**
+ * W136 (WQ509): the membership a credit seat's credit came from: the one the booking names, or, when it names none, the
+ * one its credit period belongs to. Only the bookings members made on Wix name a period and no membership
+ * (scripts/wix-membership-bookings), so that nothing which follows a membership's end (Payment needed, the lapse) reaches
+ * a booking paid for on Wix. Moved, they are asked what any other membership booking is (Q34, Q54).
+ */
+async function membershipOfCredit(db: Queryable, booking: Pick<LoadedBooking, 'redeemedMembershipId' | 'creditPeriodId'>): Promise<string | null> {
+  if (booking.redeemedMembershipId !== null || booking.creditPeriodId === null) return booking.redeemedMembershipId
+  const [period] = await db.query<{ membership_id: string }>('SELECT membership_id FROM membership_credit_periods WHERE id = $1::uuid', [booking.creditPeriodId])
+  return period?.membership_id ?? null
+}
+
 /** The current membership's credit period (Q54), or null; `ownMembershipId` is the booking's own membership. */
 async function currentMembershipCredit(db: Queryable, customerId: string, newDay: string, ownMembershipId: string): Promise<CreditSwitch | null> {
   const row = (await db.query<CurrentMembershipCreditRow>(CURRENT_MEMBERSHIP_CREDIT_SQL, [newDay, ownMembershipId, customerId]))[0]
@@ -259,15 +271,17 @@ async function currentMembershipCredit(db: Queryable, customerId: string, newDay
 /** The credit period C1 locks for Q54 before it prices the move, read before the lock (as the pass is). */
 async function currentMembershipPeriod(db: Queryable, bookingId: string): Promise<string | null> {
   const own = (
-    await db.query<{ customer_id: string; redeemed_membership_id: string | null; redemption_source: string | null }>(
-      'SELECT customer_id, redeemed_membership_id, redemption_source FROM bookings WHERE id = $1::uuid',
+    await db.query<{ customer_id: string; redeemed_membership_id: string | null; credit_period_id: string | null; redemption_source: string | null }>(
+      'SELECT customer_id, redeemed_membership_id, credit_period_id, redemption_source FROM bookings WHERE id = $1::uuid',
       [bookingId]
     )
   )[0]
-  if (!own?.redeemed_membership_id || own.redemption_source !== 'membership_credit') return null
+  if (!own || own.redemption_source !== 'membership_credit') return null
+  const ownMembershipId = await membershipOfCredit(db, { redeemedMembershipId: own.redeemed_membership_id, creditPeriodId: own.credit_period_id })
+  if (!ownMembershipId) return null
   // Any date covers here: the lock is only a place to wait. The read under the lock decides.
-  const row = (await db.query<CurrentMembershipCreditRow>(CURRENT_MEMBERSHIP_CREDIT_SQL, ['1900-01-01', own.redeemed_membership_id, own.customer_id]))[0]
-  return row?.own_ended && row.period_id && row.membership_id !== own.redeemed_membership_id ? row.period_id : null
+  const row = (await db.query<CurrentMembershipCreditRow>(CURRENT_MEMBERSHIP_CREDIT_SQL, ['1900-01-01', ownMembershipId, own.customer_id]))[0]
+  return row?.own_ended && row.period_id && row.membership_id !== ownMembershipId ? row.period_id : null
 }
 
 const refusalOf = (code: ApiErrorCode, reason: string, message?: string): ApiError => moveRefusal(code, reason, message)
@@ -364,14 +378,15 @@ async function priceTheMove(db: Queryable, booking: LoadedBooking | null, newSes
       passCovers = pass?.covers === true
     }
     // Q34: the membership that gave the credit covers the new date: active, and not past its last day. A credit seat
-    // with no membership named keeps today's rule (the band alone).
+    // with no membership named, nor a period to find it by (W136), keeps today's rule (the band alone).
     let membershipCovers = true
-    if (booking.redeemedMembershipId && seats.some((seat) => seat.payBy === 'membership_credit')) {
+    const ownMembershipId = seats.some((seat) => seat.payBy === 'membership_credit') ? await membershipOfCredit(db, booking) : null
+    if (ownMembershipId) {
       const membership = (
         await db.query<{ covers: boolean }>(
           `SELECT subscription_status = 'active' AND (cancel_effective_date IS NULL OR cancel_effective_date >= $1::date) AS covers
            FROM customer_memberships WHERE id = $2::uuid`,
-          [newSession.day, booking.redeemedMembershipId]
+          [newSession.day, ownMembershipId]
         )
       )[0]
       membershipCovers = membership?.covers === true
@@ -380,8 +395,8 @@ async function priceTheMove(db: Queryable, booking: LoadedBooking | null, newSes
     // current membership when it covers it (the band still credit-eligible for its level: quote_booking reads that
     // membership). Only then is the seat charged. The old membership's credit goes back as today.
     let creditSwitch: CreditSwitch | null = null
-    if (!membershipCovers && booking.redeemedMembershipId && seats[0]?.payBy === 'membership_credit' && quotes[0]?.credit_eligible === true) {
-      creditSwitch = await currentMembershipCredit(db, booking.customerId, newSession.day, booking.redeemedMembershipId)
+    if (!membershipCovers && ownMembershipId && seats[0]?.payBy === 'membership_credit' && quotes[0]?.credit_eligible === true) {
+      creditSwitch = await currentMembershipCredit(db, booking.customerId, newSession.day, ownMembershipId)
       if (creditSwitch && lockedPeriods && !lockedPeriods.includes(creditSwitch.creditPeriodId)) {
         throw new Error(`Booking ${booking.id}'s current membership credit period changed while it was being locked.`)
       }

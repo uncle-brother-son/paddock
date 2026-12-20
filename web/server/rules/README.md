@@ -6636,6 +6636,19 @@ where it is claimed (`WIX_HOLD_SQL`), not dropped. A new kind of email about a m
 **A gift card's code is compared by its key** (`lib/checkout/code-key.ts`, `GIFT_CARD_KEY_SQL`): capitals, with no spaces or dashes.
 Wix's codes aren't in the club's format. A discount code is still compared as it is typed.
 
+## The bookings members made on Wix with their membership (W136)
+
+The import wrote them as paid bookings of £0. `scripts/wix-membership-bookings/` (its README has what it writes) puts them on the
+member's credits, so a move, a cancel, Add Guest and Remove Guest treat them as any membership booking. Two things differ:
+
+- **They name a credit month and no membership.** `redeemed_membership_id` is empty, so nothing that follows a membership's end
+  (Payment needed, the lapse sweep) reaches a session paid for on Wix.
+- **So a move finds the membership by the month** (`membershipOfCredit`, `bookings/move.ts`): it must be active and cover the new
+  date (Q34), or the membership the member has now takes over (Q54). Once one is moved onto a newer membership, it names that one.
+
+A booking whose member had no membership when the script ran has no prices on its places: the desk moves it for nothing, and the
+website refuses (`places_unpriced`).
+
 ## What a session is called (W123; migration 058)
 
 A session is called by its service type's name, and by its label when it has one: "Contrast Therapy - Women Only". The one place that
