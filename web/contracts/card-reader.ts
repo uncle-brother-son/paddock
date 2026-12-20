@@ -82,3 +82,28 @@ export const cancelOnReaderOutputSchema = z.object({
   message: z.string().optional(),
 })
 export type CancelOnReaderOutput = z.infer<typeof cancelOnReaderOutputSchema>
+
+// --- W135 (WQ495): "Stop the reader", for a payment or card save left on it by a closed tab, or started at another desk
+
+export const readerIdInputSchema = z.object({ readerId: z.string().min(1) })
+export type ReaderIdInput = z.infer<typeof readerIdInputSchema>
+
+// GET /api/v1/staff/terminal/readers/:readerId/busy
+/** Whether the reader is asking for a card, whoever started it. */
+export const readerBusyOutputSchema = z.object({ busy: z.boolean() })
+export type ReaderBusyOutput = z.infer<typeof readerBusyOutputSchema>
+
+// POST /api/v1/staff/terminal/readers/:readerId/stop
+export const stopReaderOutputSchema = z.object({
+  /** True only when the reader is no longer asking, and the payment or card save it asked for is cancelled. */
+  stopped: z.boolean(),
+  /**
+   * Why not. `too_late`: the card is being processed. `already_taken`: it has gone through, and is left as it is.
+   * `reader_unreachable`: the reader can't be told (its payment is cancelled all the same). `not_undone`: the reader
+   * stopped, but its order or booking change couldn't be cancelled yet, and still waits for the 15-minute check.
+   */
+  reason: z.enum(['too_late', 'already_taken', 'reader_unreachable', 'reader_not_here', 'refused', 'no_answer', 'not_undone']).optional(),
+  /** Why not, in words for staff; with `stopped`, a warning about the booking change that was undone. */
+  message: z.string().optional(),
+})
+export type StopReaderOutput = z.infer<typeof stopReaderOutputSchema>

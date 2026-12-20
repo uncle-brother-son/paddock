@@ -17,7 +17,7 @@
 //   (or a card is tapped, which fails). So a reader asking for a payment that has ended is not busy.
 import 'server-only'
 import Stripe from 'stripe'
-import type { CancelOnReaderOutput, CardReadersOutput, ReaderActionInput, ReaderProgressOutput, StartOnReaderOutput } from '@/contracts'
+import type { CancelOnReaderOutput, CardReadersOutput, ReaderActionInput, ReaderBusyOutput, ReaderProgressOutput, StartOnReaderOutput } from '@/contracts'
 import type { Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { stripeIdempotencyKey } from '@/server/http/idempotency'
@@ -48,6 +48,8 @@ export const READER_WORDS = {
   alreadyTaken: 'Too late to cancel: the card has already gone through.',
   cancelUnreachable: "The card reader isn't answering, so it couldn't be told to stop.",
   cancelNoAnswer: "Stripe didn't answer, so the card reader may still be asking for the card. Press Cancel again.",
+  stopNoAnswer: "Stripe didn't answer, so the card reader may still be asking for the card. Press Stop the reader again.",
+  stopUnreachable: "The card reader isn't answering, so it couldn't be told to stop. What it was waiting for has been cancelled.",
   cancelRefused: (why: string): string => `The card reader couldn't be told to stop: ${why}`,
   startRefused: (why: string): string => `The card reader couldn't be asked for the card: ${why}`,
   declined: (why: string | null): string => `The card was declined${why ? `: ${why}` : '.'}`,
@@ -72,6 +74,8 @@ type Target =
   | { kind: 'setup'; recordId: string; intentId: string; customerId: string }
   /** Its order or change is gone (undone), or never had an intent: there is nothing to collect. */
   | { kind: 'none' }
+/** A payment or card save there is something to say to a reader about. */
+export type ReaderTarget = Exclude<Target, { kind: 'none' }>
 
 const ORDER_SQL = "SELECT payment_status, reader_payment FROM orders WHERE id = $1::uuid AND reader_payment->>'method' = 'reader'"
 
@@ -102,7 +106,7 @@ const locationOf = (settingLocationId: string | undefined): string => {
   return locationId
 }
 
-const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === 'string' ? value : (value?.id ?? null))
+export const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === 'string' ? value : (value?.id ?? null))
 const isReader = (reader: Reader | Stripe.Terminal.DeletedReader): reader is Reader => !('deleted' in reader && reader.deleted)
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -112,6 +116,40 @@ function askedFor(action: Stripe.Terminal.Reader.Action): IntentName | null {
   if (payment) return { kind: 'payment', intentId: payment }
   const setup = idOf(action.process_setup_intent?.setup_intent)
   return setup ? { kind: 'setup', intentId: setup } : null
+}
+
+/** What the reader is asking for a card for right now, or null when it isn't asking. */
+export const askingFor = (reader: Reader): IntentName | null => (reader.action?.status === 'in_progress' ? askedFor(reader.action) : null)
+
+/** Nothing can be taken for it any more. */
+const hasEnded = (intent: Intent['intent']): boolean => intent.status === 'succeeded' || intent.status === 'canceled'
+
+/** W135: one of the club's readers, as Stripe has it now; null when it isn't one, or Stripe doesn't know it. */
+export async function readClubReader(stripe: StripeClient, readerId: string, settingLocationId: string | undefined, options: Stripe.RequestOptions): Promise<Reader | null> {
+  const location = locationOf(settingLocationId)
+  try {
+    const found = await stripe.terminal.readers.retrieve(readerId, undefined, options)
+    return isReader(found) && idOf(found.location) === location ? found : null
+  } catch (err) {
+    if (readStripeFailure(err).code === 'resource_missing') return null
+    throw err
+  }
+}
+
+/**
+ * W135 (WQ495): whether the reader is asking for a card, whoever started it: what shows staff "Stop the reader". One asking
+ * for an intent that has ended isn't busy, as for a start; one whose intent can't be read is. Unlike a start, a card save
+ * left over 15 minutes ago counts: the reader is still asking for it.
+ */
+export async function readerBusy(stripe: StripeClient, readerId: string, settingLocationId: string | undefined = process.env.TERMINAL_LOCATION_ID): Promise<ReaderBusyOutput> {
+  const reader = await readClubReader(stripe, readerId, settingLocationId, {})
+  const asked = reader && askingFor(reader)
+  if (!asked) return { busy: false }
+  try {
+    return { busy: !hasEnded((await readIntent(stripe, asked, {})).intent) }
+  } catch {
+    return { busy: true }
+  }
 }
 
 /** What the reader is doing for this intent, or null when it is doing nothing, or something else. */
@@ -138,11 +176,11 @@ async function isCustomersSave(db: Db, customerId: string, setupIntent: Stripe.S
  * is one whose card save was left over CARD_SAVE_LEFT_MINUTES ago. An intent that can't be read counts as still waiting.
  */
 async function asksForAnother(stripe: StripeClient, reader: Reader, intentId: string, options: Stripe.RequestOptions): Promise<boolean> {
-  const asked = reader.action?.status === 'in_progress' ? askedFor(reader.action) : null
+  const asked = askingFor(reader)
   if (!asked || asked.intentId === intentId) return false
   try {
     const { kind, intent } = await readIntent(stripe, asked, options)
-    if (intent.status === 'succeeded' || intent.status === 'canceled') return false
+    if (hasEnded(intent)) return false
     return !(kind === 'setup' && intent.status !== 'processing' && intent.created * 1000 < Date.now() - CARD_SAVE_LEFT_MINUTES * 60_000)
   } catch {
     return true
@@ -287,14 +325,18 @@ export async function readerProgress(db: Db, stripe: StripeClient, input: Reader
  */
 export async function cancelOnReader(db: Db, stripe: StripeClient, input: ReaderActionInput, pressKey: string, timing?: StripeTiming): Promise<CancelOnReaderOutput> {
   const target = await findTarget(db, input)
-  if (target.kind === 'none') return { cancelled: true }
+  return target.kind === 'none' ? { cancelled: true } : cancelTarget(db, stripe, input.readerId, target, pressKey, timing)
+}
+
+/** cancelOnReader's work, for a payment or card save already found: also what "Stop the reader" does first (stop-reader.ts). */
+export async function cancelTarget(db: Db, stripe: StripeClient, readerId: string, target: ReaderTarget, pressKey: string, timing?: StripeTiming): Promise<CancelOnReaderOutput> {
   const taken: CancelOnReaderOutput = { cancelled: false, reason: 'already_taken', message: READER_WORDS.alreadyTaken }
   const unclear: CancelOnReaderOutput = { cancelled: false, reason: 'no_answer', message: READER_WORDS.cancelNoAnswer }
 
   let asking: boolean
   let toEnd: string | null = null
   try {
-    const [found, reader] = await Promise.all([readIntent(stripe, target, sendOptions(timing)), stripe.terminal.readers.retrieve(input.readerId, undefined, sendOptions(timing))])
+    const [found, reader] = await Promise.all([readIntent(stripe, target, sendOptions(timing)), stripe.terminal.readers.retrieve(readerId, undefined, sendOptions(timing))])
     if (found.intent.status === 'succeeded') return taken
     asking = actionFor(reader, target.intentId)?.status === 'in_progress'
     // Only ever a reader's card save, and only the named customer's.
@@ -309,7 +351,7 @@ export async function cancelOnReader(db: Db, stripe: StripeClient, input: Reader
   if (asking) {
     const press = pressKey.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48)
     try {
-      await stripe.terminal.readers.cancelAction(input.readerId, undefined, sendOptions(timing, { idempotencyKey: stripeIdempotencyKey(target.recordId, `reader-cancel.${press}`) }))
+      await stripe.terminal.readers.cancelAction(readerId, undefined, sendOptions(timing, { idempotencyKey: stripeIdempotencyKey(target.recordId, `reader-cancel.${press}`) }))
     } catch (err) {
       const failure = readStripeFailure(err)
       if (failure.code === 'terminal_reader_busy') return { cancelled: false, reason: 'too_late', message: READER_WORDS.tooLate }

@@ -118,6 +118,9 @@ const STAFF_PATTERNS: Array<{ pattern: RegExp; load: () => Promise<unknown>; par
   { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/start$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/start/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/status$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/status/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/cancel$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/cancel/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
+  // W135: the staff app's thin getReaderBusy and stopReader.
+  { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/busy$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/busy/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
+  { pattern: /^\/api\/v1\/staff\/terminal\/readers\/([^/]+)\/stop$/, load: () => import('@/app/api/v1/staff/terminal/readers/[readerId]/stop/route'), params: (m) => ({ readerId: decodeURIComponent(m[1] ?? '') }) },
   // W18: the staff app's thin setBookingSpecialRequests and setBookingStatus.
   { pattern: /^\/api\/v1\/staff\/bookings\/([^/]+)\/special-requests$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/special-requests/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/bookings\/([^/]+)\/status$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/status/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },

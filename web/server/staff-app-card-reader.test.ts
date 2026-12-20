@@ -180,7 +180,7 @@ describe("the app's reader (terminalSingleton)", () => {
   it('Connect Reader remembers the reader on this device; Disconnect forgets it', async () => {
     const { terminalStore, kept } = await store()
     expect(await terminalStore.connect(async () => [desk], neverAsked)).toBe(true)
-    expect([terminalStore.getSnapshot(), kept.get('paddock:card-reader')]).toEqual([{ connectionState: 'connected', readerLabel: 'Front desk', errorMessage: null }, 'r_desk'])
+    expect([terminalStore.getSnapshot(), kept.get('paddock:card-reader')]).toEqual([{ connectionState: 'connected', readerId: 'r_desk', readerLabel: 'Front desk', waiting: false, errorMessage: null }, 'r_desk'])
     expect(await terminalStore.disconnect()).toEqual({ cancelled: true })
     expect([terminalStore.getSnapshot().connectionState, kept.size]).toEqual(['idle', 0])
   })
@@ -195,7 +195,7 @@ describe("the app's reader (terminalSingleton)", () => {
     for (const listed of [async () => [off, desk], () => Promise.reject(new Error('no answer'))]) {
       const { terminalStore } = await store('r_off')
       await terminalStore.restore(listed)
-      expect(terminalStore.getSnapshot()).toEqual({ connectionState: 'idle', readerLabel: null, errorMessage: null })
+      expect(terminalStore.getSnapshot()).toEqual({ connectionState: 'idle', readerId: null, readerLabel: null, waiting: false, errorMessage: null })
     }
   })
 
@@ -227,6 +227,8 @@ describe('the thin backend functions', () => {
     ['startOnReader', { readerId: 'r/1', orderId: 'o1', idempotencyKey: 'key-1' }, { path: '/api/v1/staff/terminal/readers/r%2F1/start', method: 'POST', body: { orderId: 'o1' } }],
     ['getReaderProgress', { readerId: 'r/1', setupIntentId: 's1', customerId: 'c1' }, { path: '/api/v1/staff/terminal/readers/r%2F1/status', method: 'GET', queryParams: { setupIntentId: 's1', customerId: 'c1' } }],
     ['cancelOnReader', { readerId: 'r/1', pendingId: 'p1', idempotencyKey: 'key-1' }, { path: '/api/v1/staff/terminal/readers/r%2F1/cancel', method: 'POST', body: { pendingId: 'p1' } }],
+    ['getReaderBusy', { readerId: 'r/1' }, { path: '/api/v1/staff/terminal/readers/r%2F1/busy', method: 'GET' }],
+    ['stopReader', { readerId: 'r/1', idempotencyKey: 'key-1' }, { path: '/api/v1/staff/terminal/readers/r%2F1/stop', method: 'POST', body: {} }],
   ])('%s passes on what the screen sent, and the Worker\'s answer as it is', async (name, params, sent) => {
     const data = { anything: name }
     const rawRequest = vi.fn(async (_request: { headers: Record<string, string> }) => ({ data: { ok: true, requestId: 'r', data } }))

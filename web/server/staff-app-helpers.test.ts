@@ -93,7 +93,7 @@ describe('staff app helpers', () => {
 
     // Brief W14a: these three are thin calls to the Worker now, whose defineRoute refuses an inactive account
     // before anything happens. They never touch the database or the legacy routes themselves.
-    it.each(['createTerminalSetupIntent', 'getCardReaders', 'startOnReader', 'getReaderProgress', 'cancelOnReader', 'saveCustomerCardOnFile'])('%s asks only the Worker, which refuses an inactive account', async (name) => {
+    it.each(['createTerminalSetupIntent', 'getCardReaders', 'startOnReader', 'getReaderProgress', 'cancelOnReader', 'getReaderBusy', 'stopReader', 'saveCustomerCardOnFile'])('%s asks only the Worker, which refuses an inactive account', async (name) => {
       const query = stubStaffTable([row(false)])
       const legacy = vi.fn()
       vi.stubGlobal('paddockBackendApi2', { rawRequest: legacy })

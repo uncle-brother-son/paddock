@@ -493,6 +493,14 @@ booking change's own cancel does the same for its payment. **The 15-minute check
 (`stopReaderFor`) before it cancels an order or change left waiting, only if that reader is asking for that payment. A
 scheduled run has no `process.env`, so `server/scheduled.ts` hands it `TERMINAL_LOCATION_ID`.
 
+W135 (WQ495). **Stop the reader** (`payments/stop-reader.ts`, `POST .../readers/:readerId/stop`): staff end at once what a
+closed tab left on the reader, or another desk started. It names only the reader: what it asks for is read at Stripe and
+matched to the order or booking change waiting for that payment. The reader is told to stop as by the desk's own Cancel
+(which cancels a card save too), then the order's or change's own cancel runs, as in the 15-minute check. Unlike that
+check, nothing is cancelled when Stripe refuses the reader's cancel or gives no answer, as a customer may be tapping. A
+card that went through is never undone: the answer is `already_taken`, and that cancel finishes the sale. `GET .../busy`
+says whether the reader is asking for a card, whoever started it; the staff app's header shows the button by it.
+
 ## Reader flows, reconcile and the schedule (W12)
 
 **Reader flows** (`orders/reader-flow.ts`, routes `POST /api/v1/staff/reader-flows/:pendingId/finalise` and `/cancel`):

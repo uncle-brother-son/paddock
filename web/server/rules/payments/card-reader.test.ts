@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { CancelOnReaderOutput, CancelReaderOrderOutput, FinaliseReaderOrderOutput, PlaceOrderOutput, ReaderProgressOutput, StartOnReaderOutput } from '@/contracts'
+import type { CancelOnReaderOutput, CancelReaderOrderOutput, FinaliseReaderOrderOutput, PlaceOrderOutput, ReaderBusyOutput, ReaderProgressOutput, StartOnReaderOutput, StopReaderOutput } from '@/contracts'
 import { POST as settleRoute } from '@/app/api/v1/staff/bookings/[bookingId]/settle/route'
 import { POST as cancelFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/cancel/route'
 import { POST as finaliseFlowRoute } from '@/app/api/v1/staff/reader-flows/[pendingId]/finalise/route'
@@ -7,6 +7,8 @@ import { GET as readersRoute } from '@/app/api/v1/staff/terminal/readers/route'
 import { POST as startRoute } from '@/app/api/v1/staff/terminal/readers/[readerId]/start/route'
 import { GET as statusRoute } from '@/app/api/v1/staff/terminal/readers/[readerId]/status/route'
 import { POST as cancelRoute } from '@/app/api/v1/staff/terminal/readers/[readerId]/cancel/route'
+import { GET as busyRoute } from '@/app/api/v1/staff/terminal/readers/[readerId]/busy/route'
+import { POST as stopRoute } from '@/app/api/v1/staff/terminal/readers/[readerId]/stop/route'
 import { POST as setupIntentsRoute } from '@/app/api/v1/staff/terminal/setup-intents/route'
 import type { Db } from '@/server/db'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
@@ -495,6 +497,210 @@ describe('the 15-minute check stops the reader', () => {
   })
 })
 
+describe('Stop the reader (W135)', () => {
+  const READ = 'terminal.readers.retrieve'
+  const press = async (readerId = DESK, key: string = crypto.randomUUID()) => (await call<StopReaderOutput>(stopRoute, 'POST', `terminal/readers/${readerId}/stop`, {}, { readerId }, key)).body.data
+  const busy = async (readerId = DESK) => (await call<ReaderBusyOutput>(busyRoute, 'GET', `terminal/readers/${readerId}/busy`, {}, { readerId })).body.data?.busy
+  const intentStatus = async (stripe: FakeStripe, intentId: string) => (await stripe.paymentIntents.retrieve(intentId)).status
+  const flowStatus = async (pendingId: string) => (await db.query<{ status: string }>('SELECT status FROM pending_reader_payments WHERE id = $1', [pendingId]))[0]?.status
+  const offline = { kind: 'error' as const, error: fakeStripeErrors.invalid('terminal_reader_offline', 'Off.') }
+
+  it("an order left by a closed tab: the reader stops, the payment is cancelled, and the order goes by its own cancel, under the person's name", async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      expect(await busy()).toBe(true)
+      const key = crypto.randomUUID()
+      expect(await press(DESK, key)).toEqual({ stopped: true })
+      expect([stripe.readerDoing(DESK), await intentStatus(stripe, intentId), await paymentStatus(orderId), stripe.netPence]).toEqual([null, 'canceled', undefined, 0])
+      expect(sent(stripe, CANCEL).map((made) => made.idempotencyKey)).toEqual([`${orderId}:reader-cancel.${key}`])
+      const [audit] = await db.query<{ actor_type: string }>("SELECT actor_type FROM audit_log WHERE entity_id = $1 AND action <> 'order.create' ORDER BY at DESC, ctid DESC LIMIT 1", [orderId])
+      expect(audit?.actor_type).toBe('staff')
+      expect(await busy()).toBe(false)
+      // The same press again: its first answer, and the reader isn't told twice.
+      expect(await press(DESK, key)).toEqual({ stopped: true })
+      expect(sent(stripe, CANCEL)).toHaveLength(1)
+      // Free for the next customer.
+      expect(await start({ orderId: (await waitingOrder(false, ID.member)).orderId })).toEqual({ started: true })
+    })
+  })
+
+  it('a booking change (Settle): the reader stops and the change is undone', async () => {
+    await atTheDesk(async (stripe, context) => {
+      const { pendingId, intentId } = await waitingSettle(context)
+      await start({ pendingId })
+      expect(await press()).toEqual({ stopped: true })
+      expect([stripe.readerDoing(DESK), await intentStatus(stripe, intentId), await flowStatus(pendingId)]).toEqual([null, 'canceled', 'cancelled'])
+    })
+  })
+
+  it('a card save, however long ago it was left: the reader stops and the card save is cancelled', async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      await start(save)
+      const real = stripe.setupIntents.retrieve.bind(stripe.setupIntents)
+      vi.spyOn(stripe.setupIntents, 'retrieve').mockImplementation(async (...args) => ({ ...(await real(...args)), created: Math.floor(Date.now() / 1000) - 60 * 60 }))
+      expect(await busy()).toBe(true)
+      expect(await press()).toEqual({ stopped: true })
+      expect([stripe.readerDoing(DESK), stripe.setupIntentState(save.setupIntentId)?.status, await busy()]).toEqual([null, 'canceled', false])
+    })
+  })
+
+  it.each([
+    ['the payment is through, the reader not yet saying so', true],
+    ['the reader has finished with it', false],
+  ])('already paid (%s): too late, and the order is left for its own finalise', async (_, readerStillSaysWaiting) => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      if (readerStillSaysWaiting) stripe.completeReaderPayment(intentId)
+      else stripe.tapReader(DESK)
+      expect(await busy()).toBe(false)
+      expect(await press()).toEqual({ stopped: false, reason: 'already_taken', message: READER_WORDS.alreadyTaken })
+      expect([sent(stripe, CANCEL), await paymentStatus(orderId)]).toEqual([[], 'pending'])
+      expect(await finalise(orderId)).toMatchObject({ finalised: true })
+      expect(stripe.netPence).toBe(2400)
+    })
+  })
+
+  it('the card goes through once the reader has stopped answering for it: the sale is finished, never undone', async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      // The reader is off to Stripe, and its payment lands just before the order's own cancel.
+      stripe.failNext(CANCEL, offline)
+      const real = stripe.paymentIntents.cancel.bind(stripe.paymentIntents)
+      vi.spyOn(stripe.paymentIntents, 'cancel').mockImplementation(async (...args) => {
+        stripe.completeReaderPayment(intentId)
+        return real(...args)
+      })
+      expect(await press()).toEqual({ stopped: false, reason: 'already_taken', message: READER_WORDS.alreadyTaken })
+      expect([await paymentStatus(orderId), stripe.netPence]).toEqual(['paid', 2400])
+    })
+  })
+
+  it('a card is being read: too late, and neither the payment nor the order is cancelled', async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      stripe.setReader(DESK, { busy: true })
+      expect(await press()).toEqual({ stopped: false, reason: 'too_late', message: READER_WORDS.tooLate })
+      expect([await intentStatus(stripe, intentId), await paymentStatus(orderId)]).toEqual(['requires_payment_method', 'pending'])
+    })
+  })
+
+  it.each([
+    ['refused', CANCEL, { kind: 'error' as const, error: fakeStripeErrors.invalid('terminal_reader_invalid_location_for_activation', 'No.') }, READER_WORDS.cancelRefused('No.')],
+    ['no_answer', CANCEL, { kind: 'unreachable' as const }, READER_WORDS.stopNoAnswer],
+    ['no_answer', READ, { kind: 'unreachable' as const }, READER_WORDS.stopNoAnswer],
+  ] as const)('Stripe says no, or nothing (%s, %s): never "stopped", and nothing is cancelled', async (reason, method, fault, message) => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      stripe.failNext(method, fault)
+      expect(await press()).toEqual({ stopped: false, reason, message })
+      expect([await intentStatus(stripe, intentId), await paymentStatus(orderId)]).toEqual(['requires_payment_method', 'pending'])
+    })
+  })
+
+  it("a card save that can't be read: no answer, and the reader isn't told to stop", async () => {
+    await atTheDesk(async (stripe) => {
+      const save = await waitingSave()
+      await start(save)
+      stripe.failNext('setupIntents.retrieve', { kind: 'unreachable' })
+      expect(await press()).toEqual({ stopped: false, reason: 'no_answer', message: READER_WORDS.stopNoAnswer })
+      expect(sent(stripe, CANCEL)).toEqual([])
+    })
+  })
+
+  it('the reader is off: the order is cancelled all the same, and it says the reader was not told', async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId, intentId } = await waitingOrder()
+      await start({ orderId })
+      stripe.setReader(DESK, { status: 'offline' })
+      expect(await press()).toEqual({ stopped: false, reason: 'reader_unreachable', message: READER_WORDS.stopUnreachable })
+      expect([await intentStatus(stripe, intentId), await paymentStatus(orderId), await busy()]).toEqual(['canceled', undefined, false])
+    })
+  })
+
+  it("the order's own cancel gets no answer from Stripe: not \"stopped\", in that cancel's words, and the order waits for the 15-minute check", async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId } = await waitingOrder()
+      await start({ orderId })
+      const down = vi.spyOn(stripe.paymentIntents, 'cancel').mockRejectedValue(fakeStripeErrors.server())
+      const answer = await press()
+      expect(answer).toMatchObject({ stopped: false, reason: 'not_undone', message: expect.any(String) })
+      expect([stripe.readerDoing(DESK), await paymentStatus(orderId)]).toEqual([null, 'pending'])
+      down.mockRestore()
+      expect(await cancelOrder(orderId)).toMatchObject({ cancelled: true })
+    })
+  })
+
+  it('only the order on the reader is cancelled; another still waiting is left alone', async () => {
+    await atTheDesk(async () => {
+      const other = await waitingOrder()
+      const onReader = await waitingOrder(false, ID.member)
+      await start({ orderId: onReader.orderId })
+      await press()
+      expect([await paymentStatus(onReader.orderId), await paymentStatus(other.orderId)]).toEqual([undefined, 'pending'])
+    })
+  })
+
+  it('a payment with no order here: the reader still stops', async () => {
+    await atTheDesk(async (stripe) => {
+      const intent = await stripe.paymentIntents.create({ amount: 500, currency: 'gbp', payment_method_types: ['card_present'] })
+      await stripe.terminal.readers.processPaymentIntent(DESK, { payment_intent: intent.id })
+      expect(await press()).toEqual({ stopped: true })
+      expect(stripe.readerDoing(DESK)).toBeNull()
+    })
+  })
+
+  it('nothing on the reader, or a payment that has ended: not busy; pressed all the same, nothing goes wrong', async () => {
+    await atTheDesk(async (stripe) => {
+      expect([await busy(), await press()]).toEqual([false, { stopped: true }])
+      const { orderId } = await waitingOrder()
+      await start({ orderId })
+      await cancelOrder(orderId)
+      // The payment is cancelled; the reader still asks for it.
+      expect([stripe.readerDoing(DESK)?.status, await busy()]).toEqual(['in_progress', false])
+      expect(await press()).toEqual({ stopped: true })
+      expect(stripe.readerDoing(DESK)).toBeNull()
+    })
+  })
+
+  it("declined: not busy; a payment that can't be read: busy", async () => {
+    await atTheDesk(async (stripe) => {
+      const { orderId } = await waitingOrder()
+      await start({ orderId })
+      stripe.failNext('paymentIntents.retrieve', { kind: 'unreachable' })
+      expect(await busy()).toBe(true)
+      stripe.tapReader(DESK, { declined: 'No.' })
+      expect(await busy()).toBe(false)
+    })
+  })
+
+  it("a reader at another location, or one Stripe doesn't know: never stopped, never busy", async () => {
+    await atTheDesk(async (stripe) => {
+      stripe.addReader('tmr_elsewhere', 'tml_other', { device_type: 'stripe_s700' })
+      const { orderId, intentId } = await waitingOrder()
+      await stripe.terminal.readers.processPaymentIntent('tmr_elsewhere', { payment_intent: intentId })
+      for (const readerId of ['tmr_elsewhere', 'tmr_gone']) {
+        expect([await press(readerId), await busy(readerId)]).toEqual([{ stopped: false, reason: 'reader_not_here', message: READER_WORDS.notHere }, false])
+      }
+      expect([sent(stripe, CANCEL), stripe.readerDoing('tmr_elsewhere')?.status, await paymentStatus(orderId)]).toEqual([[], 'in_progress', 'pending'])
+    })
+  })
+
+  it("no location set: said as the missing setting it is, not as Stripe's silence", async () => {
+    await atTheDesk(async (stripe) => {
+      vi.stubEnv('TERMINAL_LOCATION_ID', '')
+      const answer = await call(stopRoute, 'POST', `terminal/readers/${DESK}/stop`, {}, { readerId: DESK })
+      expect([answer.status, answer.body.error?.code]).toEqual([500, 'INTERNAL'])
+      expect(stripe.calls).toEqual([])
+    })
+  })
+})
+
 describe('cancel says what really happened', () => {
   it('before the card: the reader stops asking, under the press\'s key, and the order is still there for its own cancel', async () => {
     await atTheDesk(async (stripe) => {
@@ -768,8 +974,10 @@ describe('time, and who may', () => {
         await call(startRoute, 'POST', `terminal/readers/${DESK}/start`, target, params, undefined, false),
         await call(statusRoute, 'GET', `terminal/readers/${DESK}/status`, target, params, undefined, false),
         await call(cancelRoute, 'POST', `terminal/readers/${DESK}/cancel`, target, params, undefined, false),
+        await call(busyRoute, 'GET', `terminal/readers/${DESK}/busy`, {}, params, undefined, false),
+        await call(stopRoute, 'POST', `terminal/readers/${DESK}/stop`, {}, params, undefined, false),
       ]
-      expect(answers.map((answer) => [answer.status, answer.body.error?.code])).toEqual(Array(4).fill([401, 'UNAUTHORISED']))
+      expect(answers.map((answer) => [answer.status, answer.body.error?.code])).toEqual(Array(6).fill([401, 'UNAUTHORISED']))
       expect(stripe.calls).toEqual([])
     })
   })

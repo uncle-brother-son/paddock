@@ -102,6 +102,76 @@ describe('cancelling a card save', () => {
   })
 })
 
+// Brief W135 item 1. The button itself was taken off the screen in a browser (briefs/W135-logs/tools/browser/run.mjs).
+describe('leaving a card save while the reader asks for the card', () => {
+  it('the reader is told to stop, nothing is saved, and a payment pressed meanwhile waits for that and then goes on', async () => {
+    const desk = await atTheDesk()
+    expect(desk.terminalStore.getSnapshot()).toMatchObject({ readerId: 'r1', waiting: false })
+    const end = desk.save()
+    await desk.asking('seti_1')
+    expect(desk.terminalStore.getSnapshot().waiting).toBe(true)
+    const left = desk.terminalStore.leaveWait()
+    const paid = desk.pay('o1')
+    await left
+    expect(await end).toEqual({ words: null, message: 'Cancelled.' })
+    await desk.asking('o1')
+    desk.reader.taken.push('o1')
+    expect(await paid).toBe('taken')
+    expect(desk.sent.filter(([name]) => name !== 'look').map(([name]) => name)).toEqual(['start', 'cancel', 'start'])
+    expect([desk.saveCardOnFile.mock.calls.length, desk.terminalStore.getSnapshot().waiting]).toEqual([0, false])
+  })
+
+  it('too late: the card is saved, and until it is, the reader is still this screen\'s', async () => {
+    const desk = await atTheDesk({ cancelled: false, reason: 'too_late', message: 'Too late.' })
+    const end = desk.save()
+    await desk.asking('seti_1')
+    await desk.terminalStore.leaveWait()
+    expect(desk.terminalStore.getSnapshot().waiting).toBe(true)
+    desk.reader.taken.push('seti_1')
+    expect(await end).toBe('pm_1')
+    expect(desk.terminalStore.getSnapshot().waiting).toBe(false)
+  })
+
+  it('no clear answer: the reader may still be asking, so it stops counting as this screen\'s (the header offers Stop the reader)', async () => {
+    const desk = await atTheDesk({ cancelled: false, reason: 'no_answer', message: 'No answer.' })
+    const end = desk.save()
+    await desk.asking('seti_1')
+    await desk.terminalStore.leaveWait()
+    expect(desk.terminalStore.getSnapshot().waiting).toBe(false)
+    desk.reader.asking = null
+    expect(await end).toMatchObject({ message: 'The card reader stopped asking for this card.' })
+  })
+
+  it('with nothing waiting, nothing is sent', async () => {
+    const desk = await atTheDesk()
+    await desk.terminalStore.leaveWait()
+    expect(desk.sent).toEqual([])
+  })
+
+  it('the button does it as it goes from the screen, only while the reader is asking', () => {
+    const button = readFileSync(path.join(appDir, 'frontend/components/SaveCardOnReaderButton.tsx'), 'utf8')
+    expect(button).toContain('if (askingForCard.current) void leaveCollectOnReader()')
+  })
+})
+
+// Brief W135 items 2 and 3, seen in the same browser run; these hold when each shows.
+describe('Stop the reader in the header, and the card save in New Order', () => {
+  const read = (file: string) => readFileSync(path.join(appDir, file), 'utf8')
+
+  it('shown only for a connected reader that is busy with something this screen did not start, in the header alone', () => {
+    const stop = read('frontend/components/StopReaderButton.tsx')
+    expect(stop).toContain("const lookAt = connectionState === 'connected' && !waiting ? readerId : null")
+    expect(stop).toContain('{lookAt && busyReader === lookAt ? (')
+    expect(stop).toContain('<DialogTitle>Stop the card reader?</DialogTitle>')
+    expect(stop).toContain("<DialogDescription>Anything it's waiting for will be cancelled.</DialogDescription>")
+    expect(read('frontend/components/DashboardLayout.tsx')).toContain('<StopReaderButton />')
+  })
+
+  it('a membership for a customer with no saved card offers the card save unless the reader takes the payment', () => {
+    expect(read('frontend/components/checkout/PaymentStep.tsx')).toContain("{hasMembership && !customer.has_saved_card && (!deferredReaderMode || state.method !== 'reader') ? (")
+  })
+})
+
 // Brief W134 item 3. The window itself was closed in a browser (briefs/W134-logs/tools/browser/run.mjs); this holds the rule it
 // closes by, and that it asks the reader first.
 describe('closing New Order while the reader asks for a card to save', () => {
