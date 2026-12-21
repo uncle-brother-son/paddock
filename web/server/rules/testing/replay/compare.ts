@@ -579,6 +579,23 @@ export const laterMembershipField = (path: string, key: string, expected: Row, a
   Object.hasOwn(LATER_MEMBERSHIP_FIELDS, key) && actual[key] === LATER_MEMBERSHIP_FIELDS[key] && ANSWER_MEMBERSHIP_PATH.test(path) && bothHave(['payment_date_change_blocked', 'is_herd'], expected, actual)
 
 /**
+ * W147: staff change a label (migration 058), so a weekly slot says its own wherever it is answered or recorded (the timetable, a
+ * slot added, and its audit row), and so does each session on the calendar. A recording made before then holds no such field. It is
+ * passed over only on a row both sides read as one of those two, and only as null: nothing recorded before had a label. (The two
+ * tables' own column is LATER_COLUMNS'.)
+ */
+export const LATER_LABEL_ROWS: Readonly<Record<'slot' | 'session', readonly string[]>> = {
+  slot: ['service_type_id', 'day_of_week', 'start_time'],
+  session: ['service_type_name', 'confirmed_booking_count', 'band_overridden'],
+}
+const SLOT_ANSWER_PATH = /^(?:\.results\[\d+\](?:\[\d+\]\.schedule_slots\[\d+\])?|\.tables\.api_idempotency\.added\[\d+\]\.response\.data|\.tables\.audit_log\.added\[\d+\]\.details\.(?:before|after))$/
+const CALENDAR_SESSION_PATH = /^\.results\[\d+\]\.sessions\[\d+\]$/
+export const laterLabelField = (path: string, key: string, expected: Row, actual: Row): boolean =>
+  key === 'label' &&
+  actual[key] === null &&
+  ((SLOT_ANSWER_PATH.test(path) && bothHave(LATER_LABEL_ROWS.slot, expected, actual)) || (CALENDAR_SESSION_PATH.test(path) && bothHave(LATER_LABEL_ROWS.session, expected, actual)))
+
+/**
  * W86c2 (brief item 2): an event's store credit refund names its event booking (`event_booking_id`), so two events in
  * one order each have their own. Every recording made before W86c2 holds null there. The new side's value is passed
  * over only on a store credit row that is a refund on both sides, held null by the recording and naming an event
@@ -618,6 +635,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
       if (!(key in a) && laterEventAnswerField(path, key, a, b)) continue
       // W110: a membership staff are shown says whether it waits for a card; W96: and why its plan can't be changed.
       if (!(key in a) && laterMembershipField(path, key, a, b)) continue
+      // W147: a weekly slot's and a calendar session's label, at none.
+      if (!(key in a) && laterLabelField(path, key, a, b)) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })
       // W53 (migration 033): one of the fourteen columns' text, the same to the penny (`0` and `0.00`).

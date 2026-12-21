@@ -214,6 +214,10 @@ const STAFF_PATTERNS: Array<{ pattern: RegExp; load: () => Promise<unknown>; par
   { pattern: /^\/api\/v1\/staff\/sessions\/(?!days\/)([^/]+)\/start-time$/, load: () => import('@/app/api/v1/staff/sessions/[sessionId]/start-time/route'), params: (m) => ({ sessionId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/catalog\/service-types\/([^/]+)\/schedule-slots$/, load: () => import('@/app/api/v1/staff/catalog/service-types/[serviceTypeId]/schedule-slots/route'), params: (m) => ({ serviceTypeId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/catalog\/schedule-slots\/([^/]+)\/remove$/, load: () => import('@/app/api/v1/staff/catalog/schedule-slots/[slotId]/remove/route'), params: (m) => ({ slotId: decodeURIComponent(m[1] ?? '') }) },
+  // W147: the staff app's thin setScheduleSlotLabel (its quote, then its press) and setSessionLabel.
+  { pattern: /^\/api\/v1\/staff\/catalog\/schedule-slots\/([^/]+)\/label\/quote$/, load: () => import('@/app/api/v1/staff/catalog/schedule-slots/[slotId]/label/quote/route'), params: (m) => ({ slotId: decodeURIComponent(m[1] ?? '') }) },
+  { pattern: /^\/api\/v1\/staff\/catalog\/schedule-slots\/([^/]+)\/label$/, load: () => import('@/app/api/v1/staff/catalog/schedule-slots/[slotId]/label/route'), params: (m) => ({ slotId: decodeURIComponent(m[1] ?? '') }) },
+  { pattern: /^\/api\/v1\/staff\/sessions\/(?!days\/)([^/]+)\/label$/, load: () => import('@/app/api/v1/staff/sessions/[sessionId]/label/route'), params: (m) => ({ sessionId: decodeURIComponent(m[1] ?? '') }) },
   // W52: the staff app's thin setEventDetails and setEventActive; getEventAttendees; and an attendee's undo and waiver
   // (`events/attendees/:attendeeId/...`: an event's own paths are `events/:eventId/...`, never `events/attendees`).
   { pattern: /^\/api\/v1\/staff\/catalog\/events\/([^/]+)\/details$/, load: () => import('@/app/api/v1/staff/catalog/events/[eventId]/details/route'), params: (m) => ({ eventId: decodeURIComponent(m[1] ?? '') }) },

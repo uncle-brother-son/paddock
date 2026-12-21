@@ -43,7 +43,7 @@ SELECT ${TIER_COLUMNS_SQL('t')}, sb.code AS band_code, sb.name AS band_name, ${t
   FROM service_type_price_tiers t
   LEFT JOIN session_bands sb ON sb.id = t.band_id
  ORDER BY t.min_people, sb.code`
-const SLOTS_SQL = 'SELECT s.id, s.service_type_id, s.day_of_week, s.start_time::text AS start_time, s.created_at, s.updated_at FROM service_type_schedule_slots s ORDER BY s.day_of_week, s.start_time'
+const SLOTS_SQL = 'SELECT s.id, s.service_type_id, s.day_of_week, s.start_time::text AS start_time, s.label, s.created_at, s.updated_at FROM service_type_schedule_slots s ORDER BY s.day_of_week, s.start_time'
 
 /** The group a tier belongs to: its service type's tiers with the same range. */
 const groupKey = (tier: Record<string, unknown>): string => `${String(tier['service_type_id'])}:${String(tier['min_people'])}:${String(tier['max_people'])}`

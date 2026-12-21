@@ -653,6 +653,9 @@ export const ADMIN_ACTIONS = [
   'session.created',
   'timetable.slot_added',
   'timetable.slot_removed',
+  // W147: a weekly slot's label with its sessions still to come, and one session's alone.
+  'timetable.labelled',
+  'session.labelled',
   'booking.checked_in',
   // W50 (the brief's names): undoing a check-in is its own action, and the prepared tick is the booking's.
   'booking.check_in_undone',
@@ -896,7 +899,8 @@ export type SessionRow = z.infer<typeof sessionRowSchema>
 export const sessionsRouteInputSchema = z.object({ startDate: londonDay, endDate: londonDay })
 export type SessionsRouteInput = z.infer<typeof sessionsRouteInputSchema>
 export const closedDateSchema = z.object({ date: londonDay, reason: z.string().nullable() })
-export const sessionsRouteOutputSchema = z.object({ sessions: adminGetSessionsForRangeOutputSchema, madeUpTo: londonDay.nullable(), closedDates: z.array(closedDateSchema) })
+// W147: and each session's own label (migration 058), which its name already includes, so staff can change it.
+export const sessionsRouteOutputSchema = z.object({ sessions: z.array(adminGetSessionsForRangeOutputSchema.element.extend({ label: z.string().nullable() })), madeUpTo: londonDay.nullable(), closedDates: z.array(closedDateSchema) })
 export type SessionsRouteOutput = z.infer<typeof sessionsRouteOutputSchema>
 
 /** `GET sessions/for-slot`: getServiceTypesForSlot. Answers adminGetServiceTypesForSlotOutputSchema. */
@@ -1037,10 +1041,10 @@ export const oneOffSessionQuoteRouteOutputSchema = z.object({
 })
 export type OneOffSessionQuoteRouteOutput = z.infer<typeof oneOffSessionQuoteRouteOutputSchema>
 
-/** `POST catalog/service-types/:serviceTypeId/schedule-slots`: addServiceTypeScheduleSlot (Manage pricing: Q50 part 2). Answers the new slot's row. */
-export const scheduleSlotAddRouteInputSchema = z.object({ serviceTypeId: z.string(), dayOfWeek: loose, startTime: loose })
+/** `POST catalog/service-types/:serviceTypeId/schedule-slots`: addServiceTypeScheduleSlot (Manage pricing: Q50 part 2). Answers the new slot's row. W147: `label`, or none when it is left out. */
+export const scheduleSlotAddRouteInputSchema = z.object({ serviceTypeId: z.string(), dayOfWeek: loose, startTime: loose, label: loose })
 export type ScheduleSlotAddRouteInput = z.infer<typeof scheduleSlotAddRouteInputSchema>
-export const scheduleSlotRowSchema = z.object({ id: z.string(), service_type_id: z.string(), day_of_week: z.number(), start_time: z.string(), created_at: z.string(), updated_at: z.string() })
+export const scheduleSlotRowSchema = z.object({ id: z.string(), service_type_id: z.string(), day_of_week: z.number(), start_time: z.string(), label: z.string().nullable(), created_at: z.string(), updated_at: z.string() })
 export type ScheduleSlotRow = z.infer<typeof scheduleSlotRowSchema>
 
 /** `POST catalog/schedule-slots/:slotId/remove`: deleteServiceTypeScheduleSlot (Manage pricing: Q50 part 2). Answers adminDeleteServiceTypeScheduleSlotOutputSchema. */

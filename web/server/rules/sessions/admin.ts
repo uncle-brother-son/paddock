@@ -58,12 +58,14 @@
 //  - Q50 part 2 (Wayne, 20 Nov): adding or removing a weekly slot needs Manage pricing. Block, unblock, start time
 //    and one-off sessions stay open to every active staff member; a band override and its reset need Manage pricing,
 //    as they did.
+//  - W147 (WQ544): a label (migration 058) is a name and nothing else, so no booking stops a change of it. A weekly slot's
+//    needs Manage pricing, and takes the slot's sessions still to come with it; one session's is open to every active
+//    staff member, as its start time is, and leaves the slot alone.
 import 'server-only'
 import type {
   AdminAction,
   AdminDeleteServiceTypeScheduleSlotOutput,
   AdminGetServiceTypesForSlotOutput,
-  AdminGetSessionsForRangeOutput,
   AdminSetSessionBandOutput,
   BlockDayQuoteRouteOutput,
   BlockDayRouteOutput,
@@ -72,18 +74,21 @@ import type {
   ScheduleSlotRow,
   SessionBandResetRouteOutput,
   SessionBlockRouteOutput,
+  SessionLabelRouteOutput,
   SessionRefusalDetails,
   SessionRow,
   SessionsRouteInput,
   SessionsRouteOutput,
   SessionStartTimeRouteOutput,
+  SlotLabelQuoteRouteOutput,
+  SlotLabelRouteOutput,
   UnblockDayQuoteRouteOutput,
   UnblockDayRouteOutput,
 } from '@/contracts'
 import type { ApiErrorCode } from '@/contracts'
 import { postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
-import { holdBandGuardShared, holdSessionDay, isUuid, lockAdminRows } from '@/server/rules/admin/locks'
+import { EVERY_ROW, holdBandGuardShared, holdSessionDay, isUuid, lockAdminRows } from '@/server/rules/admin/locks'
 import { adminRead, namedRead } from '@/server/rules/admin/read'
 import { adminRefusal, requireAdminPermission, type AdminActor } from '@/server/rules/admin/refusal'
 import { adminWrite, WRITES_ONLY_WHAT_WAS_PRESSED, type AdminWriteOptions } from '@/server/rules/admin/write'
@@ -206,6 +211,7 @@ const SESSIONS_FOR_RANGE_SQL = `
 SELECT s.id,
        s.service_type_id,
        ${SESSION_NAME_SQL} AS service_type_name,
+       s.label,
        st.booking_type,
        s.start_time,
        s.end_time,
@@ -244,7 +250,7 @@ export async function sessionsMadeUpTo(db: Queryable): Promise<string | null> {
  * show a date as closed whether or not it has sessions yet. Any active staff member.
  */
 export async function listSessions(db: Queryable, input: SessionsRouteInput, options: { actor: AdminActor }): Promise<SessionsRouteOutput> {
-  const sessions = await adminRead<AdminGetSessionsForRangeOutput[number]>(
+  const sessions = await adminRead<SessionsRouteOutput['sessions'][number]>(
     db,
     { name: 'sessions.list', needs: 'staff', sql: SESSIONS_FOR_RANGE_SQL, params: [input.startDate, input.endDate], times: ['start_time', 'end_time'] },
     options
@@ -1044,15 +1050,25 @@ export async function createOneOffSession(db: Db, serviceTypeId: unknown, startT
 // The weekly timetable
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
-const SLOT_COLUMNS_SQL = 'id, service_type_id, day_of_week, start_time::text AS start_time, created_at, updated_at'
+const SLOT_COLUMNS_SQL = 'id, service_type_id, day_of_week, start_time::text AS start_time, label, created_at, updated_at'
 const SLOT_AT_SQL = 'SELECT 1 AS there FROM service_type_schedule_slots WHERE service_type_id = $1::uuid AND day_of_week = $2 AND start_time = $3::time'
-const INSERT_SLOT_SQL = `INSERT INTO service_type_schedule_slots (service_type_id, day_of_week, start_time) VALUES ($1::uuid, $2, $3::time) RETURNING ${SLOT_COLUMNS_SQL}`
+const INSERT_SLOT_SQL = `INSERT INTO service_type_schedule_slots (service_type_id, day_of_week, start_time, label) VALUES ($1::uuid, $2, $3::time, $4) RETURNING ${SLOT_COLUMNS_SQL}`
 const SLOT_SQL = `SELECT ${SLOT_COLUMNS_SQL} FROM service_type_schedule_slots WHERE id = $1::uuid`
 const DELETE_SLOT_SQL = 'DELETE FROM service_type_schedule_slots WHERE id = $1::uuid RETURNING id'
 const SLOT_TAKEN_KEY = 'service_type_schedule_slots_service_type_id_day_of_week_sta_key'
 
 type SlotRowRaw = Omit<ScheduleSlotRow, 'created_at' | 'updated_at'> & { created_at: unknown; updated_at: unknown }
 const slotRow = (row: SlotRowRaw): ScheduleSlotRow => ({ ...row, created_at: iso(row.created_at), updated_at: iso(row.updated_at) })
+
+/** W147: migration 058's rule for a label, as both columns' checks have it: 1 to 40 characters with no space at either end, or null for none. */
+function requireLabel(action: string, label: unknown): string | null {
+  if (label === null) return null
+  // Counted as Postgres counts them, so an accent or an emoji is one.
+  const length = typeof label === 'string' ? [...label].length : 0
+  if (typeof label !== 'string' || length < 1 || length > 40) throw adminRefusal('VALIDATION', action, 'invalid_label', NEW.labelLength, { field: 'label' })
+  if (label.trim() !== label) throw adminRefusal('VALIDATION', action, 'invalid_label', NEW.labelSpaces, { field: 'label' })
+  return label
+}
 
 /**
  * addServiceTypeScheduleSlot (`POST catalog/service-types/:serviceTypeId/schedule-slots`): one weekly slot (a
@@ -1061,15 +1077,17 @@ const slotRow = (row: SlotRowRaw): ScheduleSlotRow => ({ ...row, created_at: iso
  * lock, so two adds of one slot take turns: a service type that isn't there is refused in plain words (the old
  * function showed the database's foreign key error); a slot already there is refused in the old words; the slot;
  * and a `timetable.slot_added` audit row. Wayne's Q50 part 1: it reaches only the dates the nightly job makes from
- * now on. No session is made here, and none already on the calendar is touched.
+ * now on. No session is made here, and none already on the calendar is touched. W147: with a label, or none when it is
+ * left out (a staff app from before W147 sends none).
  */
-export async function addScheduleSlot(db: Db, serviceTypeId: string, dayOfWeek: unknown, startTime: unknown, options: AdminWriteOptions): Promise<ScheduleSlotRow> {
+export async function addScheduleSlot(db: Db, serviceTypeId: string, dayOfWeek: unknown, startTime: unknown, labelled: unknown, options: AdminWriteOptions): Promise<ScheduleSlotRow> {
   const action = 'timetable.slot_added'
   const words = SESSION_ADMIN_WORDS.addServiceTypeScheduleSlot
   requireAdminPermission(options.actor, 'manage_pricing', action)
   if (!serviceTypeId) throw adminRefusal('VALIDATION', action, 'service_type_required', words.servicetypeidRequired, { field: 'serviceTypeId' })
   if (typeof dayOfWeek !== 'number' || !Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) throw adminRefusal('VALIDATION', action, 'invalid_day', words.dayofweekMustInteger060(dayOfWeek), { field: 'dayOfWeek' })
   if (typeof startTime !== 'string' || !/^\d{2}:\d{2}(:\d{2})?$/.test(startTime)) throw adminRefusal('VALIDATION', action, 'invalid_time', words.starttimeMustInHhMmOr, { field: 'startTime' })
+  const label = requireLabel(action, labelled ?? null)
   const day = dayOfWeek
   const time = startTime
   const there = (): ApiError => adminRefusal('CONFLICT', action, 'slot_already_exists', words.serviceTypeAlreadyHasSlotOn(DAY_NAMES[day], time))
@@ -1088,7 +1106,7 @@ export async function addScheduleSlot(db: Db, serviceTypeId: string, dayOfWeek: 
         },
         async change(tx) {
           if ((await tx.query(SLOT_AT_SQL, [serviceTypeId, day, time])).length > 0) throw there()
-          const [written] = await tx.query<SlotRowRaw>(INSERT_SLOT_SQL, [serviceTypeId, day, time])
+          const [written] = await tx.query<SlotRowRaw>(INSERT_SLOT_SQL, [serviceTypeId, day, time, label])
           if (!written) throw new Error('The weekly slot was not written.')
           const slot = slotRow(written)
           return { after: slot, answer: slot, entityId: slot.id }
@@ -1131,6 +1149,136 @@ export async function removeScheduleSlot(db: Db, slotId: string, options: AdminW
         const deleted = await tx.query<{ id: string }>(DELETE_SLOT_SQL, [slotId])
         if (deleted.length !== 1) throw new Error('The weekly slot was held but not removed.')
         return { after: null, answer: { deleted: true } }
+      },
+    },
+    options
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Labels (W147; migration 058)
+
+interface LabelledSession {
+  id: string
+  /** The London day it is on, for the dialog's list. */
+  date: string
+  label: string | null
+}
+/**
+ * A weekly slot's sessions still to come: its service type's, on its weekday at its time, that haven't started by London's clock,
+ * whatever made them and whatever is booked on them. The digits are read as stored (`AT TIME ZONE 'UTC'`), as migration 058 did.
+ */
+const SLOT_SESSIONS_SQL = `
+SELECT s.id, to_char(s.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date, s.label
+  FROM service_type_schedule_slots sl
+  JOIN sessions s ON s.service_type_id = sl.service_type_id
+                 AND EXTRACT(DOW FROM (s.start_time AT TIME ZONE 'UTC')) = sl.day_of_week
+                 AND (s.start_time AT TIME ZONE 'UTC')::time = sl.start_time
+ WHERE sl.id = $1::uuid
+   AND (s.start_time AT TIME ZONE 'UTC') > (now() AT TIME ZONE 'Europe/London')
+ ORDER BY s.start_time`
+const LABEL_SLOT_SQL = `UPDATE service_type_schedule_slots SET label = $2, updated_at = now() WHERE id = $1::uuid RETURNING ${SLOT_COLUMNS_SQL}`
+const LABEL_SESSIONS_SQL = 'UPDATE sessions SET label = $2, updated_at = now() WHERE id = ANY($1::uuid[]) AND label IS DISTINCT FROM $2 RETURNING id'
+const SESSION_LABEL_SQL = 'SELECT id, label FROM sessions WHERE id = $1::uuid'
+const LABEL_SESSION_SQL = 'UPDATE sessions SET label = $2, updated_at = now() WHERE id = $1::uuid RETURNING id, label'
+
+/** What a slot's new label would do to its sessions still to come: the three counts a press confirms, and the ones labelled on their own. */
+function slotLabelFigures(slot: ScheduleSlotRow, sessions: readonly LabelledSession[], label: string | null): { counts: Record<'sessions' | 'toChange' | 'ownLabels', number>; own: LabelledSession[] } {
+  const toChange = sessions.filter((session) => session.label !== label)
+  const own = toChange.filter((session) => session.label !== slot.label)
+  return { counts: { sessions: sessions.length, toChange: toChange.length, ownLabels: own.length }, own }
+}
+
+/**
+ * W147: what a weekly slot's label would change (`GET catalog/schedule-slots/:slotId/label/quote`), shown before the press. Manage
+ * pricing, and the label and the slot are refused as the press would refuse them. Changes nothing.
+ */
+export async function slotLabelQuote(db: Queryable, slotId: string, labelled: unknown, options: { actor: AdminActor }): Promise<SlotLabelQuoteRouteOutput> {
+  const action = 'timetable.labelled'
+  requireAdminPermission(options.actor, 'manage_pricing', action)
+  const label = requireLabel(action, labelled)
+  const [row] = isUuid(slotId) ? await db.query<SlotRowRaw>(SLOT_SQL, [slotId]) : []
+  if (!row) throw adminRefusal('NOT_FOUND', action, 'slot_not_found', NEW.slotGone)
+  const { counts, own } = slotLabelFigures(slotRow(row), await db.query<LabelledSession>(SLOT_SESSIONS_SQL, [slotId]), label)
+  return { ...counts, own: own.map(({ date, label: ownLabel }) => ({ date, label: ownLabel })) }
+}
+
+/**
+ * W147 (WQ544): a weekly slot's label set, changed or cleared (`POST catalog/schedule-slots/:slotId/label`), and with it the label of
+ * every session of the slot still to come, booked or not, one labelled on its own too (the dialog lists those first). Sessions that
+ * have started keep theirs. Manage pricing. One transaction:
+ *  - the slot's lock, then every band's row (the band guard, held as a band-window save holds it). The nightly job, a one-off
+ *    session and a start-time change each take that guard shared before they write, so none can put a session on the slot with the
+ *    old label while this runs: one in progress is waited for, and its session is then among those labelled;
+ *  - the sessions, locked in id order (W48 review L1) and read again under the lock;
+ *  - the figures the press sent (`seen`) must be the figures now (Q18's rule), or nothing is written;
+ *  - the slot, its sessions, and a `timetable.labelled` audit row with both as they were and as they are.
+ */
+export async function setSlotLabel(db: Db, slotId: string, labelled: unknown, seen: unknown, options: AdminWriteOptions): Promise<SlotLabelRouteOutput> {
+  const action = 'timetable.labelled'
+  requireAdminPermission(options.actor, 'manage_pricing', action)
+  const label = requireLabel(action, labelled)
+  type Labelled = { slot: ScheduleSlotRow; sessions: LabelledSession[] }
+  return adminWrite<Labelled, Labelled, SlotLabelRouteOutput>(
+    db,
+    {
+      action,
+      needs: 'manage_pricing',
+      entity: { type: 'schedule_slot', id: slotId },
+      locks: [
+        { table: 'service_type_schedule_slots', ids: [slotId] },
+        { table: 'session_bands', ids: EVERY_ROW },
+      ],
+      unchangedSince: WRITES_ONLY_WHAT_WAS_PRESSED,
+      async before(tx, held) {
+        const [row] = held.service_type_schedule_slots?.length ? await tx.query<SlotRowRaw>(SLOT_SQL, [slotId]) : []
+        if (!row) throw adminRefusal('NOT_FOUND', action, 'slot_not_found', NEW.slotGone)
+        const ids = (await tx.query<LabelledSession>(SLOT_SESSIONS_SQL, [slotId])).map((session) => session.id)
+        await lockAdminRows(tx, [{ table: 'sessions', ids }])
+        return { slot: slotRow(row), sessions: await tx.query<LabelledSession>(SLOT_SESSIONS_SQL, [slotId]) }
+      },
+      async change(tx, before) {
+        const { counts } = slotLabelFigures(before.slot, before.sessions, label)
+        if (!sameCounts(seen, counts)) throw countsChanged(action, counts)
+        const [written] = await tx.query<SlotRowRaw>(LABEL_SLOT_SQL, [slotId, label])
+        if (!written) throw new Error('The weekly slot was held but its label was not changed.')
+        const changed = await tx.query<{ id: string }>(LABEL_SESSIONS_SQL, [before.sessions.map((session) => session.id), label])
+        if (changed.length !== counts.toChange) throw new Error(`The label was to change ${counts.toChange} sessions and changed ${changed.length}.`)
+        const slot = slotRow(written)
+        return { after: { slot, sessions: before.sessions.map((session) => ({ ...session, label })) }, answer: { labelled: true, slot, sessions: counts.sessions }, details: counts }
+      },
+    },
+    options
+  )
+}
+
+/**
+ * W147 (WQ544): one session's label set, changed or cleared (`POST sessions/:sessionId/label`), for that session only: its weekly slot
+ * and the slot's other sessions keep theirs. Any active staff member, as a start-time change. Under the session's lock, with a
+ * `session.labelled` audit row. A booking on it stops nothing: a label is a name.
+ */
+export async function setSessionLabel(db: Db, sessionId: string, labelled: unknown, options: AdminWriteOptions): Promise<SessionLabelRouteOutput> {
+  const action = 'session.labelled'
+  requireAdminPermission(options.actor, 'staff', action)
+  const label = requireLabel(action, labelled)
+  type Labelled = SessionLabelRouteOutput['session']
+  return adminWrite<Labelled, Labelled, SessionLabelRouteOutput>(
+    db,
+    {
+      action,
+      needs: 'staff',
+      entity: { type: 'session', id: sessionId },
+      locks: [{ table: 'sessions', ids: [sessionId] }],
+      unchangedSince: WRITES_ONLY_WHAT_WAS_PRESSED,
+      async before(tx, held) {
+        const [row] = held.sessions?.length ? await tx.query<Labelled>(SESSION_LABEL_SQL, [sessionId]) : []
+        if (!row) throw sessionGone(action)
+        return row
+      },
+      async change(tx) {
+        const [written] = await tx.query<Labelled>(LABEL_SESSION_SQL, [sessionId, label])
+        if (!written) throw new Error('The session was held but its label was not changed.')
+        return { after: written, answer: { labelled: true, session: written } }
       },
     },
     options

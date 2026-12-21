@@ -5,6 +5,7 @@ import {
   adminGetProductsOutputSchema,
   adminGetServiceTypesOutputSchema,
   adminGetStockAdjustmentsOutputSchema,
+  scheduleSlotRowSchema,
 } from './admin'
 
 // Briefs W55 + W56 (G-plan 4.3, the "Service Types", "Products, Add-ons" and "Session Passes, Gift Card Types" rows;
@@ -37,11 +38,16 @@ export type CatalogStockHistoryRouteOutput = z.infer<typeof catalogStockHistoryR
 
 /**
  * `GET catalog/service-types`: getServiceTypes' rows, each with its stamp (the length, capacity and booking type the
- * details dialog sends back) and each tier with its size group's `range_stamp` (every tier of one group shares it).
+ * details dialog sends back) and each tier with its size group's `range_stamp` (every tier of one group shares it). W147: and
+ * each weekly slot with its label.
  */
 const serviceTypeRowSchema = adminGetServiceTypesOutputSchema.element
 export const catalogServiceTypesRouteOutputSchema = z.array(
-  serviceTypeRowSchema.extend({ stamp: z.string(), price_tiers: z.array(serviceTypeRowSchema.shape.price_tiers.element.extend({ range_stamp: z.string() })) })
+  serviceTypeRowSchema.extend({
+    stamp: z.string(),
+    price_tiers: z.array(serviceTypeRowSchema.shape.price_tiers.element.extend({ range_stamp: z.string() })),
+    schedule_slots: z.array(scheduleSlotRowSchema),
+  })
 )
 export type CatalogServiceTypesRouteOutput = z.infer<typeof catalogServiceTypesRouteOutputSchema>
 

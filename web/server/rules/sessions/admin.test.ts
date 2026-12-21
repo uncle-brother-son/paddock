@@ -206,6 +206,7 @@ describe('GET sessions (getSessionsForRange): the calendar, and the date session
       id: morning,
       service_type_id: sauna,
       service_type_name: 'Sauna',
+      label: null,
       booking_type: 'public',
       start_time: `${SAT}T10:00:00.000Z`,
       end_time: `${SAT}T11:00:00.000Z`,
@@ -1019,7 +1020,7 @@ describe('the weekly timetable (addServiceTypeScheduleSlot, deleteServiceTypeSch
     const added = await add(sauna, 2, '07:00')
     expect(added.status).toBe(200)
     const slot = added.data as { id: string; created_at: string; updated_at: string }
-    expect(added.data).toEqual({ id: slot.id, service_type_id: sauna, day_of_week: 2, start_time: '07:00:00', created_at: slot.created_at, updated_at: slot.updated_at })
+    expect(added.data).toEqual({ id: slot.id, service_type_id: sauna, day_of_week: 2, start_time: '07:00:00', label: null, created_at: slot.created_at, updated_at: slot.updated_at })
     expect((await add(sauna, 6, '18:30:00')).data).toMatchObject({ day_of_week: 6, start_time: '18:30:00' })
     const removed = await remove(slot.id)
     expect(removed.data).toEqual({ deleted: true })
@@ -1391,6 +1392,9 @@ describe('the words W51 and W51a add', () => {
     expect(NEW.dateClosed).toBe('This date is closed. Unblock the day first if you want to add a session.')
     expect(NEW.dateClosedForMove).toBe('That date is closed. Unblock the day first if you want to move a session onto it.')
     expect(MOVE_IN_FLIGHT_REASON).toBe('move_in_flight')
+    // W147: a label's two (./labels.test.ts holds when each is given).
+    expect(NEW.labelLength).toBe('A label can have 1 to 40 characters.')
+    expect(NEW.labelSpaces).toBe("A label can't start or end with a space.")
     // W51a (W51 report "Noticed" 2): the start-time refusal no longer says the booking was "just made".
     expect(SESSION_ADMIN_DIALOG_WORDS.EditSessionStartTimeDialog.session_has_bookings).toBe("This slot has a booking, so its start time can't be changed.")
     const old = JSON.stringify([SESSION_ADMIN_WORDS, SESSION_ADMIN_DIALOG_WORDS])

@@ -2432,6 +2432,8 @@ the lead before the Worker push).
 | `createOneOffSession` | `POST sessions` | any active staff | One session outside the weekly timetable, as the quote showed it |
 | `addServiceTypeScheduleSlot` | `POST catalog/service-types/:serviceTypeId/schedule-slots` | **Manage pricing** (Q50 part 2) | A weekly slot added |
 | `deleteServiceTypeScheduleSlot` | `POST catalog/schedule-slots/:slotId/remove` | **Manage pricing** (Q50 part 2) | A weekly slot removed |
+| `setScheduleSlotLabel` (W147) | `GET catalog/schedule-slots/:slotId/label/quote`, `POST catalog/schedule-slots/:slotId/label` | **Manage pricing** | A weekly slot's label, and its sessions' still to come: what it would change, then the press |
+| `setSessionLabel` (W147) | `POST sessions/:sessionId/label` | any active staff | One session's label |
 
 `generateUpcomingSessions` is deleted, not moved (GB24): no screen called it, and the nightly job is the database's
 own function.
@@ -6658,8 +6660,18 @@ staff app's too, so no screen or email adds the label itself. `sessions/session-
 service type's name any other way, but to sort by.
 
 `sessions.label` is copied from `service_type_schedule_slots.label` by the nightly job. It is a name and nothing else: the price, the
-band, credits, passes, capacity, the one-sauna rule, the type's picture and the import from Wix all go by the service type. The staff
-app can't change a label yet: migration 058's header has the two updates to run. A slot removed and added again has none.
+band, credits, passes, capacity, the one-sauna rule, the type's picture and the import from Wix all go by the service type.
+
+**Staff change it in the staff app (W147, WQ544;** `sessions/admin.ts`, "Labels"). A label is 1 to 40 characters with no space at
+either end, or none, as 058's checks have it.
+
+- **A weekly slot's** (Manage pricing) takes every session of the slot still to come with it: the same service type, weekday and time,
+  not yet started by London's clock, booked or not. Sessions that have started keep theirs. The dialog shows the figures first, and
+  lists any session labelled on its own, which the press replaces; the press is refused `changed_since` if they are no longer right.
+  It holds every band's row, as a band-window save does, so the nightly job can't make a session with the old label meanwhile.
+- **One session's** (any active staff member) is for that session only, until its slot's label is next changed.
+- **A slot added** can take a label straight away. Like the slot, it reaches only the dates the nightly job makes from then on: a slot
+  removed and added again leaves the sessions already on the calendar with the label they had.
 
 ## The order of add-ons (W124, WQ430; migration 059)
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { memberPlanChangePathOff } from '@/server/rules/memberships/membership-switch'
-import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_EVENT_ANSWER_FIELDS, LATER_MEMBERSHIP_FIELDS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
+import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_EVENT_ANSWER_FIELDS, LATER_LABEL_ROWS, LATER_MEMBERSHIP_FIELDS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
 
 // W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
 // naming its event booking), through compareRecordings itself. Each passes over only the one thing it names: anything
@@ -422,6 +422,36 @@ describe("W90d4 (WQ178, brief item 1): the event attendee list's event says whet
     expect(compareRecordings(answer(event({ needs_disclaimer: true })), answer(event({ needs_disclaimer: false })))).toEqual([
       { path: '.results[1].event.needs_disclaimer', expected: true, actual: false },
     ])
+  })
+})
+
+describe('W147: a weekly slot and a calendar session say their label (LATER_LABEL_ROWS)', () => {
+  const slot = (extra: Row = {}): Row => ({ id: 'service_type_schedule_slots#1', service_type_id: 'service_types#1', day_of_week: 2, start_time: '19:00:00', ...extra })
+  const session = (extra: Row = {}): Row => ({ id: 'sessions#1', service_type_name: 'Sauna', confirmed_booking_count: 0, band_overridden: false, ...extra })
+  /** The slot where it is answered (added; on the timetable) and kept (the press's key, the audit row, before and after); then the calendar's session. */
+  const places: Array<[string, (extra?: Row) => Recording]> = [
+    ['a slot added', (extra) => recording({}, [slot(extra)])],
+    ['the timetable', (extra) => recording({}, [[{ id: 'service_types#1', schedule_slots: [slot(extra)] }]])],
+    ["the press's kept answer", (extra) => recording({ api_idempotency: added({ key: 'k', response: { data: slot(extra) } }) })],
+    ['its audit row, after', (extra) => recording({ audit_log: added({ id: 'audit_log#1', details: { before: null, after: slot(extra) } }) })],
+    ['its audit row, before', (extra) => recording({ audit_log: added({ id: 'audit_log#1', details: { before: slot(extra), after: null } }) })],
+    ['the calendar', (extra) => recording({}, [{ sessions: [session(extra)], madeUpTo: null }])],
+  ]
+
+  it('is for these two rows and no others', () => {
+    expect(LATER_LABEL_ROWS).toEqual({ slot: ['service_type_id', 'day_of_week', 'start_time'], session: ['service_type_name', 'confirmed_booking_count', 'band_overridden'] })
+  })
+
+  it.each(places)('%s: at none, no difference; with a label, or a recording that holds one, a difference', (_where, at) => {
+    expect(compareRecordings(at(), at({ label: null }))).toEqual([])
+    expect(compareRecordings(at(), at({ label: 'Silent' }))).toHaveLength(1)
+    expect(compareRecordings(at({ label: 'Silent' }), at({ label: null }))).toHaveLength(1)
+  })
+
+  it('any other row with a label it did not have is a difference, a session anywhere but the calendar too', () => {
+    expect(compareRecordings(recording({}, [{ id: 'orders#1' }]), recording({}, [{ id: 'orders#1', label: null }]))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [session()]), recording({}, [session({ label: null })]))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [{ sessions: [{ id: 'sessions#1' }] }]), recording({}, [{ sessions: [{ id: 'sessions#1', label: null }] }]))).toHaveLength(1)
   })
 })
 

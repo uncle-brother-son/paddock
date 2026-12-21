@@ -87,6 +87,7 @@ export const SESSION_ADMIN_DIALOG_WORDS = {
  *    the booking back on it). The first is the lead's sentence; the second is the same for a day.
  *  - W51a (closed dates): `dateClosed`: a one-off session on a closed date (the lead's sentence).
  *    `dateClosedForMove`: a start-time change that would move a session onto a closed date from another date.
+ *  - W147: `labelLength`, `labelSpaces`: a label migration 058's checks would refuse (the database's own words showed).
  */
 export const SESSION_ADMIN_NEW_WORDS = {
   sessionGone: 'This session no longer exists. Reload the page and try again.',
@@ -103,6 +104,8 @@ export const SESSION_ADMIN_NEW_WORDS = {
   dayMoveInFlight: "A booking is being moved off a slot on this day and its payment isn't finished. Try again when it is.",
   dateClosed: 'This date is closed. Unblock the day first if you want to add a session.',
   dateClosedForMove: 'That date is closed. Unblock the day first if you want to move a session onto it.',
+  labelLength: 'A label can have 1 to 40 characters.',
+  labelSpaces: "A label can't start or end with a space.",
 } as const
 
 /** The reason a press is refused with when the figures it sent are no longer right (admin/stamp.ts's, for counts). */

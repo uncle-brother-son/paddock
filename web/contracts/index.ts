@@ -66,3 +66,5 @@ export * from './newsletter'
 export * from './plan-change'
 // W131: the card reader driven by the Worker (the list, start, status, cancel), last, for the same reason.
 export * from './card-reader'
+// W147: a weekly slot's or a session's label, set by staff, last, for the same reason.
+export * from './session-labels'

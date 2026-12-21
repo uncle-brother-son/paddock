@@ -776,12 +776,21 @@ describe('staff app helpers', () => {
       ['resetSessionBand', { sessionId: ID }, 'POST', `/api/v1/staff/sessions/${ID}/band/reset`, { body: {} }],
       ['setSessionStartTime', { sessionId: ID, startTime: '2026-11-21T18:00:00.000Z' }, 'POST', `/api/v1/staff/sessions/${ID}/start-time`, { body: { startTime: '2026-11-21T18:00:00.000Z' } }],
       ['deleteServiceTypeScheduleSlot', { slotId: ID }, 'POST', `/api/v1/staff/catalog/schedule-slots/${ID}/remove`, { body: {} }],
+      // W147: a weekly slot's label (its quote, with and without one, then its press), and one session's.
+      ['setScheduleSlotLabel', { slotId: ID, label: 'Silent' }, 'GET', `/api/v1/staff/catalog/schedule-slots/${ID}/label/quote`, { queryParams: { label: 'Silent' } }],
+      ['setScheduleSlotLabel', { slotId: ID, label: null }, 'GET', `/api/v1/staff/catalog/schedule-slots/${ID}/label/quote`, { queryParams: {} }],
+      ['setScheduleSlotLabel', { slotId: ID, label: 'Silent', confirmed: true, seen: { sessions: 12, toChange: 12, ownLabels: 0 } }, 'POST', `/api/v1/staff/catalog/schedule-slots/${ID}/label`, { body: { label: 'Silent', seen: { sessions: 12, toChange: 12, ownLabels: 0 } } }],
+      ['setSessionLabel', { sessionId: ID, label: 'Christmas special' }, 'POST', `/api/v1/staff/sessions/${ID}/label`, { body: { label: 'Christmas special' } }],
+      ['setSessionLabel', { sessionId: ID, label: null }, 'POST', `/api/v1/staff/sessions/${ID}/label`, { body: { label: null } }],
     ]
     /** The two that add something: a refusal comes back as data, so the dialog can tell it from no answer. */
     const creates: Array<[string, Record<string, unknown>, string, unknown]> = [
       // W68 (Q58): with the stamp of the band and price the dialog showed.
       ['createOneOffSession', { serviceTypeId: ID, startTime: '2026-11-21T07:00:00.000Z', stamp: 'one-off|shown' }, '/api/v1/staff/sessions', { serviceTypeId: ID, startTime: '2026-11-21T07:00:00.000Z', stamp: 'one-off|shown' }],
       ['addServiceTypeScheduleSlot', { serviceTypeId: ID, dayOfWeek: 2, startTime: '07:00' }, `/api/v1/staff/catalog/service-types/${ID}/schedule-slots`, { dayOfWeek: 2, startTime: '07:00' }],
+      // W147: with its label, or null for none, as its dialog always sends.
+      ['addServiceTypeScheduleSlot', { serviceTypeId: ID, dayOfWeek: 2, startTime: '07:00', label: 'Silent' }, `/api/v1/staff/catalog/service-types/${ID}/schedule-slots`, { dayOfWeek: 2, startTime: '07:00', label: 'Silent' }],
+      ['addServiceTypeScheduleSlot', { serviceTypeId: ID, dayOfWeek: 2, startTime: '07:00', label: null }, `/api/v1/staff/catalog/service-types/${ID}/schedule-slots`, { dayOfWeek: 2, startTime: '07:00', label: null }],
     ]
     const NAMES = [...new Set([...thin.map(([name]) => name), ...creates.map(([name]) => name)])]
 
@@ -814,8 +823,8 @@ describe('staff app helpers', () => {
       expect(query).not.toHaveBeenCalled()
     })
 
-    it('there are twelve, none reads the database, the legacy resource or the old staff lookups any more, and generateUpcomingSessions is gone (GB24)', () => {
-      expect(NAMES).toHaveLength(12)
+    it('there are fourteen (W147 adds two), none reads the database, the legacy resource or the old staff lookups any more, and generateUpcomingSessions is gone (GB24)', () => {
+      expect(NAMES).toHaveLength(14)
       for (const name of NAMES) {
         const source = readFileSync(path.join(appDir, `backend/paddock/${name}.ts`), 'utf8')
         expect(source, name).not.toMatch(/paddockData|paddockBackendApi2|resolveStaffId|requireStaffId|requireCanManagePricing/)
@@ -978,6 +987,67 @@ describe('staff app helpers', () => {
         expect(dialog).toContain('<Button variant="outline" size="sm" onClick={() => setOpen(true)} disabled={!canManagePricing}>')
         expect(dialog).toContain("<span title={!canManagePricing ? 'Needs the Manage pricing permission' : undefined}>")
         expect(dialog).toContain('<Button onClick={handleSubmit} disabled={submitting || !canManagePricing}>')
+      })
+    })
+
+    describe("W147 (WQ544): a weekly slot's label and one session's", () => {
+      const words = () => import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/labelWords')) as Promise<{
+        labelFromInput(text: string): string | null
+        slotLabelWords(label: string | null, counts: { sessions: number; toChange: number }): string
+        ownLabelsWords(own: Array<{ date: string; label: string | null }>): string
+      }>
+      const QUOTE = { sessions: 12, toChange: 12, ownLabels: 1, own: [{ date: '2026-12-22', label: 'Christmas special' }] }
+      const press = { slotId: ID, label: 'Silent', confirmed: true, seen: { sessions: 12, toChange: 12, ownLabels: 0 } }
+
+      it("the first call answers the Worker's figures and saves nothing; the press answers the slot; figures no longer right come back as `changed: true` with the ones read again", async () => {
+        rawRequest.mockResolvedValue(success(QUOTE))
+        expect(await (await fn('setScheduleSlotLabel'))({ params: { slotId: ID, label: 'Silent' }, user })).toEqual({ confirmed: false, ...QUOTE })
+        const slot = { id: ID, label: 'Silent' }
+        rawRequest.mockResolvedValue(success({ labelled: true, slot, sessions: 12 }))
+        expect(await (await fn('setScheduleSlotLabel'))({ params: press, user })).toEqual({ confirmed: true, slot, sessions: 12 })
+        rawRequest.mockReset()
+        rawRequest.mockResolvedValueOnce(refused('CONFLICT', 'changed_since', COUNTS_CHANGED, { counts: { sessions: 12, toChange: 12, ownLabels: 1 } })).mockResolvedValueOnce(success(QUOTE))
+        expect(await (await fn('setScheduleSlotLabel'))({ params: press, user })).toEqual({ confirmed: false, ...QUOTE, changed: true, message: COUNTS_CHANGED })
+        expect(rawRequest).toHaveBeenCalledTimes(2)
+      })
+
+      it("a refusal is thrown in the Worker's words, and no answer in words that say it may or may not have been saved", async () => {
+        const tooLong = 'A label can have 1 to 40 characters.'
+        rawRequest.mockResolvedValue(refused('VALIDATION', 'invalid_label', tooLong))
+        await expect((await fn('setScheduleSlotLabel'))({ params: press, user })).rejects.toThrow(new Error(tooLong))
+        await expect((await fn('setSessionLabel'))({ params: { sessionId: ID, label: 'x' }, user })).rejects.toThrow(new Error(tooLong))
+        rawRequest.mockRejectedValue(new Error('fetch failed'))
+        await expect((await fn('setScheduleSlotLabel'))({ params: press, user })).rejects.toThrow(new Error(NO_ANSWER))
+        await expect((await fn('setSessionLabel'))({ params: { sessionId: ID, label: 'x' }, user })).rejects.toThrow(new Error(NO_ANSWER))
+      })
+
+      it('the words: what the box holds is sent with no spaces round it, empty is none; how many future sessions will show it; the ones labelled on their own', async () => {
+        const { labelFromInput, slotLabelWords, ownLabelsWords } = await words()
+        expect([' Women Only ', '', '   '].map(labelFromInput)).toEqual(['Women Only', null, null])
+        expect(slotLabelWords('Silent', { sessions: 12, toChange: 12 })).toBe("12 future sessions will show 'Silent'.")
+        expect(slotLabelWords('Silent', { sessions: 1, toChange: 1 })).toBe("1 future session will show 'Silent'.")
+        expect(slotLabelWords(null, { sessions: 12, toChange: 3 })).toBe('12 future sessions will show no label.')
+        expect(slotLabelWords('Silent', { sessions: 12, toChange: 0 })).toBe("All of this slot's future sessions already show 'Silent'.")
+        expect(slotLabelWords('Silent', { sessions: 0, toChange: 0 })).toBe("No sessions are on the calendar for this slot yet. The ones made from now on will show 'Silent'.")
+        expect(ownLabelsWords([{ date: '2026-12-22', label: 'Christmas special' }, { date: '2026-12-29', label: null }])).toBe("22 Dec 2026 ('Christmas special'), 29 Dec 2026 (no label)")
+      })
+
+      it("the timetable shows each slot's label and edits it, greyed without Manage pricing; what will change is shown before Confirm, whose press sends those figures; a new slot takes one", () => {
+        const source = page('ServiceTypesPage.tsx')
+        expect(source).toContain('{slot.label ?? <span className="text-muted-foreground">—</span>}')
+        expect(source).toMatch(/<EditSlotLabelDialog\s+slot=\{slot\}\s+slotName=[^\n]+\s+canManagePricing=\{canManagePricing\}\s+onChanged=\{reload\}/)
+        const dialog = component('EditSlotLabelDialog.tsx')
+        expect(dialog).toContain("<span title={!canManagePricing ? 'Needs the Manage pricing permission' : undefined}>")
+        expect(dialog).toContain('aria-label="Edit label" disabled={!canManagePricing}')
+        expect(dialog).toMatch(/\{figures \? \([\s\S]*?\{slotLabelWords\(label, figures\)\}[\s\S]*?\{ownLabelsWords\(figures\.own\)\}/)
+        expect(dialog).toContain('seen: { sessions: figures.sessions, toChange: figures.toChange, ownLabels: figures.ownLabels },')
+        expect(component('NewScheduleSlotDialog.tsx')).toContain('label: labelFromInput(labelText), idempotencyKey: pressKey.current }')
+      })
+
+      it('a session offers Edit label whatever its state or bookings: after the blocked / booked choices in the menu, and its dialog always there', () => {
+        const source = component('SessionDetailDialog.tsx')
+        expect(source).toMatch(/<\/>\s+\)\}\s+\{\/\* Brief W147:[^\n]+\*\/\}\s+<DropdownMenuItem\s+onSelect=\{\(e\) => \{\s+e\.preventDefault\(\)\s+setEditLabelOpen\(true\)\s+\}\}\s+>\s+<Pencil className="w-3\.5 h-3\.5" \/>\s+Edit label\s+<\/DropdownMenuItem>\s+<\/DropdownMenuContent>/)
+        expect(source).toMatch(/\) : null\}\s+<EditSessionLabelDialog open=\{editLabelOpen\} onOpenChange=\{setEditLabelOpen\} session=\{session\} onChanged=\{onSessionChanged\} \/>/)
       })
     })
 
@@ -6103,6 +6173,9 @@ describe('staff app helpers', () => {
       'EditSessionPassTypeDialog.tsx',
       'EditGiftCardTypeDialog.tsx',
       'EditSessionStartTimeDialog.tsx',
+      // W147.
+      'EditSessionLabelDialog.tsx',
+      'EditSlotLabelDialog.tsx',
       'BlockDayDialog.tsx',
       'BlockSessionDialog.tsx',
       'UnblockDayDialog.tsx',
