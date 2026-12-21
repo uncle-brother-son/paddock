@@ -3816,9 +3816,10 @@ unchanged.
   DELETE takes no key at Stripe; "No such customer" counts as done. A record that never learnt its Stripe customer is
   found by its `supabase_customer_id` tag, only 2 minutes after the undo (Stripe's search lags). Owed for 30 days.
 - **S7, Turnstile tied to the check and the site** (`server/http/turnstile.ts`): siteverify's `action` must be the
-  widget's (`pay` on Pay, `email` on the email check) and its `hostname` one of the site's: the preview's
-  (`paddock.paddock-55d.workers.dev`), `localhost` off production, and each host in `TURNSTILE_HOSTNAMES` (commas; the
-  live domain at go-live). Cloudflare's dummy test keys answer `example.com`, so they don't pass on the preview.
+  widget's (`pay` on Pay, `email` on the email check) and its `hostname` one of the site's: `localhost` off
+  production, and each host in `TURNSTILE_HOSTNAMES` (commas; the live domain and its www). W148: no longer the
+  Worker's workers.dev host, which is switched off. Cloudflare's dummy test keys answer `example.com`, so they don't
+  pass on the live site.
 - Tests: `orders/website-order.test.ts` ("W89c2": the review's R2 to R6, the 15p and 29p cases, S6 each way),
   `orders/checkout-quote.test.ts` (S1's walk-back), `server/http/idempotency.test.ts` (S2, S3 beside the staff words,
   which are unchanged), `server/http/turnstile.test.ts` (S7), `orders/website-postgres.test.ts` (the CONFLICT words),
@@ -5564,12 +5565,12 @@ the staff app's workerContracts.ts is as it was). No new kind.
   uid, so it must not move if a host setting ever does). `lib/routes/outside.ts`'s `OWN_HOSTS` had the club's
   spelling already and is as it was.
 - **What each host answers** (the built Worker run in workerd, and `lib/seo/noindex.test.ts`): on
-  `paddock.paddock-55d.workers.dev`, on `www.thepaddockwellnessclub.co.uk` and on any other host, every page, route
+  `www.thepaddockwellnessclub.co.uk` and on any other host (W148: the Worker's workers.dev address is off), every page, route
   and static file carries `X-Robots-Tag: noindex, nofollow`, and robots.txt is `User-Agent: *` / `Disallow: /`. On
   `thepaddockwellnessclub.co.uk` alone there is no `X-Robots-Tag`, and robots.txt lets the public site be crawled
   (not `/account`, `/checkout`, `/auth`, `/waiver`; AI search crawlers by name, AI training crawlers blocked: WQ14).
-  Until the domain is put on the Worker (go-live; its DNS points elsewhere today, and `wrangler.jsonc` has no route)
-  no request for the live host reaches the Worker, so everything it answers is no-index.
+  The domain and its www are custom domains of the Worker, set in Cloudflare's dashboard since go-live (19 Dec), so
+  `wrangler.jsonc` has no route.
 - **A physical gift card takes only its type's amounts on sale** (WQ231; `orders/bag-quote.ts`, `mapBag`). The gift
   card page offers a physical card no Other amount (W93a: `otherFor`, `lib/shop/gift-card.ts`), but the bag quote and
   the order took one from any request that sent it. Now a gift card line whose `format` is `physical` and whose

@@ -39,14 +39,13 @@ describe('an address on another site (WQ232)', () => {
 // W93c (W93a noticed 2): an editor can type a link to one of the site's own pages in full. It is that page: the same
 // tab, nothing added for a screen reader, Next's <Link>.
 describe('a page of this site typed in full (W93c)', () => {
-  it('the site’s hosts: the club’s domain with and without www., and the Worker’s own', () => {
-    expect(OWN_HOSTS).toEqual(['thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'paddock.paddock-55d.workers.dev'])
+  it('the site’s hosts: the club’s domain with and without www.', () => {
+    expect(OWN_HOSTS).toEqual(['thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk'])
   })
 
   it.each([
     ['https://thepaddockwellnessclub.co.uk/shop', '/shop'],
     ['https://www.thepaddockwellnessclub.co.uk/shop', '/shop'],
-    ['https://paddock.paddock-55d.workers.dev/shop', '/shop'],
     // What it asks and the place it names are kept.
     ['https://www.thepaddockwellnessclub.co.uk/shop/t-shirt?colour=black#sizes', '/shop/t-shirt?colour=black#sizes'],
     ['https://thepaddockwellnessclub.co.uk/info/terms#refunds', '/info/terms#refunds'],
@@ -75,15 +74,14 @@ describe('a page of this site typed in full (W93c)', () => {
     'https://www.instagram.com/thepaddock',
     '//maps.example.com/place',
     // A look-alike is another site: the club's name as the start of a longer host, before an @, in the path, on
-    // another host of the domain or of workers.dev, on a port of its own, with a dot after it.
+    // another host of the domain, on a port of its own, with a dot after it. W148: the Worker's old workers.dev address.
     'https://thepaddockwellnessclub.co.uk.example.com/shop',
     'https://thepaddockwellnessclub.co.uk@example.com/shop',
     'https://example.com/thepaddockwellnessclub.co.uk/shop',
     'https://example.com/?to=https://thepaddockwellnessclub.co.uk/shop',
     'https://notthepaddockwellnessclub.co.uk/shop',
     'https://shop.thepaddockwellnessclub.co.uk/',
-    'https://abc123-paddock.paddock-55d.workers.dev/shop',
-    'https://paddock-55d.workers.dev/shop',
+    'https://paddock.paddock-55d.workers.dev/shop',
     'https://thepaddockwellnessclub.co.uk:8443/shop',
     'https://thepaddockwellnessclub.co.uk./shop',
     // Not an address a browser can read as one with a host: left as it was given.

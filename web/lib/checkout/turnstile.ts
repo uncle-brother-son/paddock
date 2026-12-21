@@ -4,7 +4,7 @@
 // token made for one is refused on the other, and a token can be redeemed once: each press asks for a fresh one.
 //
 // The site key is a build variable (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, W89a plan 10.4: Wayne sets the widget up in
-// Cloudflare with the preview's host and the live domain). Unset while not in production (`next dev`, Storybook,
+// Cloudflare with the live domain). Unset while not in production (`next dev`, Storybook,
 // tests), a stand-in hands out a token that only says so, which the Worker refuses unless it is set up to accept it:
 // it never passes anything on a built site. Unset in production, there is no token, and the page says the check
 // couldn't run.

@@ -571,6 +571,9 @@ describe('the wiring', () => {
     expect(config).toMatch(/"compatibility_date": "2026-11-03"/)
     expect(config).toMatch(/"compatibility_flags": \["nodejs_compat", "global_fetch_strictly_public", "disable_nodejs_process_v2"\]/)
     expect(config).toMatch(/"crons": \["\*\/5 \* \* \* \*"\]/)
+    // W148: no workers.dev address, which skips the domain's rate-limit rule. Said outright: with the line gone, a deploy
+    // switches it back on.
+    expect(config).toMatch(/^ {2}"workers_dev": false,\n {2}"preview_urls": false,$/m)
     expect(config).toMatch(/"server-only": "\.\/node_modules\/next\/dist\/compiled\/server-only\/empty\.js"/)
     expect(config).toMatch(/"localConnectionString": "postgres:\/\/postgres:postgres@127\.0\.0\.1:54322\/postgres"/)
     // W89f2 (brief item 3): Prettier, which react-email's render imports only for `pretty` (never passed), is an empty

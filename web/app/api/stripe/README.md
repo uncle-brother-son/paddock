@@ -7,7 +7,7 @@ each event in `stripe_webhook_events` for idempotency, then dispatches to the ma
 ## Endpoint
 
 ```
-https://paddock.paddock-55d.workers.dev/api/stripe/webhook
+https://thepaddockwellnessclub.co.uk/api/stripe/webhook
 ```
 
 ## Events to subscribe (Stripe Dashboard → Developers → Webhooks)

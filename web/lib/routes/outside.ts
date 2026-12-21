@@ -3,9 +3,9 @@
 
 /**
  * W93c: the hosts that are this site, as an editor might type a link to one of its pages in full: the club's domain,
- * with or without `www.`, and the Worker's own host.
+ * with or without `www.` (W148: no longer the Worker's workers.dev host, which is switched off).
  */
-export const OWN_HOSTS: readonly string[] = ['thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'paddock.paddock-55d.workers.dev']
+export const OWN_HOSTS: readonly string[] = ['thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk']
 
 /** An address with a host of its own: http or https, or one that starts `//` (the same scheme, another host). */
 const NAMES_A_HOST = /^(https?:|\/\/)/i

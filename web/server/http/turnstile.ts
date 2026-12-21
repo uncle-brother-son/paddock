@@ -6,8 +6,7 @@
 // adds `website_orders`, and Wayne sets the widget up first: W89a plan 10.4).
 // W89c2 (W89c review S7): the answer must also be for this check (`action`: each widget has its own, `pay` on Pay and
 // `email` on the email check, so a token from one can't be spent on the other) and for one of the site's own pages
-// (`hostname`: the preview host, `localhost` off the Worker, and the hosts in TURNSTILE_HOSTNAMES, where the live domain
-// goes at go-live).
+// (`hostname`: the hosts in TURNSTILE_HOSTNAMES, which holds the live domain, and `localhost` off the Worker).
 // W102: `contact`, the Contact page's form. W106: `newsletter`, the footer's sign-up.
 import 'server-only'
 
@@ -18,19 +17,17 @@ const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverif
 /** The widget's `action` for each check: the page gives its widget the same name (W90b). */
 export type TurnstileAction = 'pay' | 'email' | 'contact' | 'newsletter'
 
-/** The preview's host (web/CLAUDE.md), always accepted while it is the site's address. */
-export const PREVIEW_HOST = 'paddock.paddock-55d.workers.dev'
-
 /**
- * The hosts a token may come from: the preview's, `localhost` while not in production (`next dev`), and each host in
- * TURNSTILE_HOSTNAMES (commas between; the live domain, added at go-live: W89a plan 10.4).
+ * The hosts a token may come from: `localhost` while not in production (`next dev`), and each host in
+ * TURNSTILE_HOSTNAMES (commas between; the live domain and its www). Unset in production, no host passes. W148: the
+ * Worker's workers.dev host, always accepted until then, is no longer one: that address is switched off.
  */
 export function turnstileHostnames(env: { TURNSTILE_HOSTNAMES?: string | undefined; NODE_ENV?: string | undefined } = process.env): Set<string> {
   const listed = (env.TURNSTILE_HOSTNAMES ?? '')
     .split(',')
     .map((host) => host.trim().toLowerCase())
     .filter((host) => host.length > 0)
-  return new Set([PREVIEW_HOST, ...(env.NODE_ENV === 'production' ? [] : ['localhost']), ...listed])
+  return new Set([...(env.NODE_ENV === 'production' ? [] : ['localhost']), ...listed])
 }
 
 /** What a token must have been made for. */

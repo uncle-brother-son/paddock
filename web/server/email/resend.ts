@@ -10,8 +10,8 @@
 //    Resend account owner's own address until the client's domain is set up (WQ98 amended).
 //  - EMAIL_REPLY_TO: the club's address, which replies go to and Get help with this order writes to (L23).
 //  - STAFF_ORDERS_EMAIL: where the staff's "new order to fulfil" goes.
-//  - EMAIL_SITE_URL: the site's origin for links and pictures. Unset: the live domain (lib/site.ts); the preview sets
-//    its own so its links open the preview.
+//  - EMAIL_SITE_URL: the site's origin for links and pictures. Unset: the live domain (lib/site.ts); a test copy sets
+//    its own so its links open there.
 //  - LINK_SIGNING_SECRET (secret, W89c): the order's and the waivers' links. Read by the routes' own reader
 //    (server/http/link-token.ts `readLinkSecret`, W90d2), so the emails and the routes always hold the same key.
 //  - NEXT_PUBLIC_SANITY_PROJECT_ID and NEXT_PUBLIC_SANITY_DATASET (W89f2): where the cards' pictures are read. A route

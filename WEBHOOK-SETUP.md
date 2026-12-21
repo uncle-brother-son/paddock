@@ -1,6 +1,6 @@
 # Webhooks: Sanity and Stripe
 
-Both are routes of the one Worker (`web/`, https://paddock.paddock-55d.workers.dev), on the Worker's own database
+Both are routes of the one Worker (`web/`, https://thepaddockwellnessclub.co.uk), on the Worker's own database
 connection (the role `paddock_worker`, through Hyperdrive). Neither uses a Supabase key: the service-role key is read by
 nothing since W66 (`web/server/no-service-role-key.test.ts`).
 
@@ -61,7 +61,7 @@ signature; 500 the database couldn't be written (Sanity sends it again twice, 30
 
 sanity.io/manage, project `qx4gqx7t`, API, Webhooks:
 
-- **URL:** `https://paddock.paddock-55d.workers.dev/api/sanity/webhook` (the live site's address at go-live)
+- **URL:** `https://thepaddockwellnessclub.co.uk/api/sanity/webhook`
 - **Dataset:** `production`. **Trigger on:** Create, Update **and Delete**. **Drafts and versions:** off.
 - **Filter:** `_type in ["serviceType", "product", "addon", "membershipPlan", "sessionPassType", "giftCardType", "event", "productCategory"]`
 

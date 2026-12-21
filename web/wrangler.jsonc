@@ -86,7 +86,10 @@
       "simple": { "limit": 10, "period": 60 }
     }
   ],
-  "workers_dev": true,
+  // W148: the Worker answers on the club's domain only (custom domains, set in Cloudflare's dashboard). Its workers.dev
+  // address skipped the domain's own settings, the rate-limit rule among them. Keep this line: without it, and with no
+  // routes here, a deploy switches that address back on.
+  "workers_dev": false,
   "preview_urls": false,
   // W90b2 (the W90b review's S5, a belt): Cloudflare keeps each request's address in its logs. No link token is in an
   // address now (each goes after `#`, which never leaves the browser), and with this nothing after `?` is kept either.
