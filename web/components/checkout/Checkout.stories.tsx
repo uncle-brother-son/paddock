@@ -342,6 +342,85 @@ export const NewAllSectionsPhone: Story = {
   },
 }
 
+/** W144b: holds a story's first quote back until its play function lets it answer (`pricesArrive`). */
+let pricesArrive: () => void = () => {}
+let prices: Promise<void> = Promise.resolve()
+const holdPrices = () => {
+  prices = new Promise<void>((arrive) => {
+    pricesArrive = arrive
+  })
+}
+const heldBack = (answer: BagQuoteOutput) => async () => {
+  await prices
+  return answer
+}
+/** The top of the form under the phone's summary: Contact's heading. */
+const formTop = (canvas: Canvas) => canvas.getByRole('heading', { name: 'Contact' }).getBoundingClientRect().top
+
+/** W144b (WQ536): before the first prices, the open summary is the bag's own lines, the figures' places empty. */
+export const PhoneBeforeThePrices: Story = {
+  name: 'Phone, before the prices arrive (W144b)',
+  args: { ...NewAllSections.args, answer: heldBack(ALL_SECTIONS_QUOTE) },
+  globals: PHONE,
+  beforeEach: holdPrices,
+  play: async ({ canvas }) => {
+    const summary = await canvas.findByRole('complementary', { name: 'Order Summary' })
+    await expect(within(summary).getByText('Contrast Therapy')).toBeVisible()
+    await expect(within(summary).getByText('Brown - Medium - × 1')).toBeVisible()
+    await expect(within(summary).getByText('Subtotal')).toBeVisible()
+    // As it reads on the screen (`innerText` leaves out the room kept for each figure).
+    await expect(summary.innerText).not.toContain('£')
+  },
+}
+
+/** W144b (WQ536): the prices fill the summary in place: the form under it stays where it was. A tap works before them. */
+export const PhonePricesArrive: Story = {
+  name: 'Phone, the prices arrive and the form stays put (W144b)',
+  args: PhoneBeforeThePrices.args,
+  globals: PHONE,
+  beforeEach: holdPrices,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { name: 'Contact' })
+    const before = formTop(canvas)
+    const bar = canvas.getByRole('button', { name: /Order Summary/ })
+    await expect(bar).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(bar)
+    await expect(bar).toHaveAttribute('aria-expanded', 'false')
+    await expect(formTop(canvas)).toBeLessThan(before)
+    await userEvent.click(bar)
+    await expect(bar).toHaveAttribute('aria-expanded', 'true')
+    await expect(formTop(canvas)).toBe(before)
+    pricesArrive()
+    await waitFor(() => expect(bar).toHaveTextContent('£193'))
+    await expect(formTop(canvas)).toBe(before)
+  },
+}
+
+/**
+ * W144b: a member's too, on a 375px phone: the room for their credit rows, and for "2 credits" at the line's right (the
+ * words beside it wrap where they will), is there before the prices.
+ */
+export const PhoneMemberPricesArrive: Story = {
+  name: 'Phone, a member, the prices arrive and the form stays put (W144b)',
+  args: {
+    bag: MEMBER_SESSION_BAG,
+    quote: MEMBER_SESSION_QUOTE,
+    answer: heldBack(MEMBER_SESSION_QUOTE),
+    accounts: [{ status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'membership'] } }],
+  },
+  globals: { viewport: { value: 'w375', isRotated: false }, theme: 'dark' },
+  beforeEach: holdPrices,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { name: 'Contact' })
+    const before = formTop(canvas)
+    pricesArrive()
+    const summary = canvas.getByRole('complementary', { name: 'Order Summary' })
+    await waitFor(() => expect(within(summary).getByText('Session credits')).toBeVisible())
+    await expect(within(summary).getByText('2 credits')).toBeVisible()
+    await expect(formTop(canvas)).toBe(before)
+  },
+}
+
 /**
  * W90c2 (WQ156): each Confirm tick's link opens its own popup, as Figma draws them (Health & Safety 1292:41504, Event
  * Waiver 1301:42398, Terms & Conditions 1301:42862): one document, no tabs. The Health & Safety one shows that info

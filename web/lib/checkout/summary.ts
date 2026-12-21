@@ -11,7 +11,15 @@ import { CHECKOUT_COPY as COPY } from './words'
 // session, a second booking that day) stay in the bag and are not in the checkout (backend log 2).
 
 /** One SummaryItem: the name, its muted lines, the figure at its right, and the picture the bag line kept. */
-export type SummaryItemView = { lineId: string; title: string; lines: string[]; price: string; picture: BagPicture | null }
+export type SummaryItemView = {
+  lineId: string
+  title: string
+  lines: string[]
+  price: string
+  /** W144b: before the first quote, about how wide the figure will be: its place is kept empty at that width, never shown. */
+  priceRoom?: string
+  picture: BagPicture | null
+}
 
 /** A price line ("Subtotal £188", "Discount: WELCOME10 −£4.50") and the total. */
 export type SummaryRow = { key: string; label: string; value: string }
@@ -119,6 +127,57 @@ export function summaryItems(items: readonly BagItem[], quote: BagQuoteOutput): 
     if (!answer || answer.leftOut) return []
     return [{ ...base, lines: item.show.note ? [item.show.note] : [], price: pounds(answer.price) }]
   })
+}
+
+/** A line whose words only the quote knows: empty, at a line's height (a no-break space). */
+const EMPTY_LINE = '\u00a0'
+
+/** What the page knows of a signed-in customer that says credits may be used: they have had a membership, or a pass. */
+export type CreditsHeld = { membership: boolean; passes: boolean }
+
+/**
+ * W144b (WQ536): the order summary before the first quote has answered, from the bag alone, so a phone's open summary
+ * has its room from the first drawing and the form beneath doesn't move down when the prices arrive. The same rows as
+ * `summaryItems` and `summaryTotals` make, with what the bag knows (names, pictures, when, how many) and nothing
+ * where the Worker hasn't spoken: no figure, no "£", and an empty line where only the quote has the words (an add-on's
+ * name) or where a row can only be expected (the credits, the postage), so nothing is said that the quote may not say.
+ */
+export function waitingSummary(items: readonly BagItem[], held: CreditsHeld): { items: SummaryItemView[]; totals: SummaryTotals } {
+  const buyingCredits = items.some((item) => item.kind === 'membership' || item.kind === 'session_pass')
+  /** A public session, booked by someone with credits held or in this bag: its place is likely on a credit. */
+  const onCredit = (item: BagItem): boolean => item.kind === 'booking' && item.show.session?.view !== 'private' && (buyingCredits || held.membership || held.passes)
+  // Add-on credits come with a membership already held, or a yearly one bought here (Herd from day one, WQ141).
+  const addOnCredits = held.membership || items.some((item) => item.kind === 'membership' && item.billing === 'yearly')
+  // The figures are only as wide as these, so the words beside them wrap where they will once the Worker's are in.
+  const roomOf = (item: BagItem): string => {
+    if (item.kind === 'gift_card') return pounds(item.amount)
+    if (item.kind !== 'booking' || !onCredit(item)) return pounds('10.00')
+    const onAddOns = addOnCredits ? item.addOns.reduce((sum, addOn) => sum + addOn.quantity, 0) : 0
+    const paysToo = item.people > 1 || (item.addOns.length > 0 && !addOnCredits)
+    return lineFigure({ credits: 1 + onAddOns, money: paysToo ? '10.00' : '0.00' })
+  }
+  const linesOf = (item: BagItem): string[] => {
+    const when = item.show.startsAt ? whenLine(item.show.startsAt) : EMPTY_LINE
+    if (item.kind === 'booking') {
+      const seats = onCredit(item) ? [`${when} - ${COPY.people(item.people)}`, EMPTY_LINE] : [when, COPY.people(item.people)]
+      return [...seats, ...item.addOns.map(() => EMPTY_LINE)]
+    }
+    if (item.kind === 'event') return [when, COPY.people(item.places)]
+    if (item.kind === 'product') return [[item.show.detail, `× ${item.quantity}`].filter(Boolean).join(' - ')]
+    if (item.kind === 'gift_card') return [item.format === 'digital' ? 'Digital' : 'Physical', ...(item.recipient ? [`To: ${item.recipient.name} (${item.recipient.email})`] : [])]
+    if (item.kind === 'membership') return [...(item.show.detail ? [item.show.detail] : []), BILLING[item.billing]]
+    return item.show.note ? [item.show.note] : []
+  }
+  const empty = (key: string): SummaryRow => ({ key, label: EMPTY_LINE, value: '' })
+  const rows: SummaryRow[] = []
+  if (items.some(onCredit)) rows.push(empty('session-credits'))
+  if (addOnCredits && items.some((item) => item.kind === 'booking' && item.addOns.length > 0)) rows.push(empty('add-on-credits'))
+  rows.push({ key: 'subtotal', label: 'Subtotal', value: '' })
+  if (items.some((item) => item.kind === 'product' || (item.kind === 'gift_card' && item.format === 'physical'))) rows.push(empty('postage'))
+  return {
+    items: items.map((item) => ({ lineId: item.lineId, title: item.show.name, lines: linesOf(item), price: '', priceRoom: roomOf(item), picture: item.show.picture })),
+    totals: { rows, total: '' },
+  }
 }
 
 /**

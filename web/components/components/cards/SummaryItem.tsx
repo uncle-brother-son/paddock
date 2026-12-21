@@ -7,7 +7,8 @@ const SUMMARY_PICTURE_SIZES = '48px'
  * Figma "SummaryItem" (04 Components, 956:15641): one line of the order summary. The picture, 48 by 60 with 4px
  * corners on Object/Product BG (empty when the line has none); the name in Label 12 and each further line in Copy 12,
  * muted, 8px apart; the Worker's figure at the right in Label 12, never wrapped. No controls: the bag changes the
- * lines (W90a). The picture is the line's own, from the page that added it; it says nothing a screen reader needs.
+ * lines (W90a). W144b: before the first quote the figure's place is empty at about its width, so no words beside it wrap
+ * anew when it comes. The picture is the line's own, from the page that added it; it says nothing a screen reader needs.
  */
 export function SummaryItem({ item }: { item: SummaryItemView }) {
   return (
@@ -26,7 +27,7 @@ export function SummaryItem({ item }: { item: SummaryItemView }) {
           </p>
         ))}
       </div>
-      <p className="shrink-0 text-label-12 whitespace-nowrap text-text-primary">{item.price}</p>
+      <p className="shrink-0 text-label-12 whitespace-nowrap text-text-primary">{item.price || (item.priceRoom ? <span className="invisible">{item.priceRoom}</span> : null)}</p>
     </li>
   )
 }

@@ -19,7 +19,7 @@ import {
   WITH_MEMBERSHIP_BAG,
   WITH_MEMBERSHIP_QUOTE,
 } from '@/components/checkout/sample-checkout'
-import { sessionLine } from '@/components/modules/bag/sample-bag'
+import { giftLine, membershipLine, sessionLine } from '@/components/modules/bag/sample-bag'
 import { buyerOwes, checkoutFields } from '@/server/rules/orders/checkout-quote'
 import { fieldWords } from '@/server/rules/orders/checkout-words'
 
@@ -29,7 +29,7 @@ import { checkoutInput, NO_FIELDS, NO_PERSON, partyFor, type CheckoutFields } fr
 import { offerValue } from './offers'
 import { orderBody } from './place-order'
 import { amountFor, stepperPounds, stepperWords } from './store-credit'
-import { summaryItems, summaryTotals } from './summary'
+import { summaryItems, summaryTotals, waitingSummary } from './summary'
 import { usesStandIn } from './turnstile'
 import { CHECKOUT_COPY as COPY } from './words'
 
@@ -201,6 +201,54 @@ describe('the order summary (Figma OrderSummary and SummaryItem): every figure t
   it('leaves out a line the Worker left out', () => {
     const quote = { ...ALL_SECTIONS_QUOTE, products: ALL_SECTIONS_QUOTE.products.map((line) => ({ ...line, leftOut: true })) }
     expect(summaryItems(ALL_SECTIONS_BAG, quote).map((item) => item.title)).not.toContain('The Paddock T-Shirt')
+  })
+})
+
+describe('the order summary before the first quote (W144b, WQ536): the bag’s own lines, and room for what is to come', () => {
+  const EMPTY = '\u00a0'
+  const NOTHING_HELD = { membership: false, passes: false }
+  const TOWEL = [{ addOn: 'towel-one', quantity: 1 }]
+  /** How many lines each item has, and how many price rows: the summary's height, but for words that wrap. */
+  const shape = (summary: { items: { lines: string[] }[]; totals: { rows: unknown[] } }) => [summary.items.map((item) => item.lines.length), summary.totals.rows.length]
+
+  it('says what the bag knows, and no figure anywhere', () => {
+    const waiting = waitingSummary(ALL_SECTIONS_BAG, NOTHING_HELD)
+    expect(waiting.items.map((item) => [item.title, ...item.lines, item.price])).toEqual([
+      ['Contrast Therapy', '08:00 - Thursday 12 November', '2 people', EMPTY, ''],
+      ['Aufguss Session with Henry', '16:00 - Sunday 27 December', '2 people', ''],
+      ['The Paddock T-Shirt', 'Brown - Medium - × 1', ''],
+      ['Gift Card', 'Digital', 'To: Sam (sam@gmail.com)', ''],
+    ])
+    expect(waiting.totals).toEqual({ rows: [{ key: 'subtotal', label: 'Subtotal', value: '' }, { key: 'postage', label: EMPTY, value: '' }], total: '' })
+  })
+
+  it('has as many lines and rows as the quote then fills', () => {
+    const filled = (bag: Parameters<typeof summaryItems>[0], quote: Parameters<typeof summaryItems>[1]) => shape({ items: summaryItems(bag, quote), totals: summaryTotals(quote) })
+    expect(shape(waitingSummary(ALL_SECTIONS_BAG, NOTHING_HELD))).toEqual(filled(ALL_SECTIONS_BAG, ALL_SECTIONS_QUOTE))
+    expect(shape(waitingSummary(WITH_MEMBERSHIP_BAG, NOTHING_HELD))).toEqual(filled(WITH_MEMBERSHIP_BAG, WITH_MEMBERSHIP_QUOTE))
+    expect(shape(waitingSummary(MEMBER_SESSION_BAG, { membership: true, passes: false }))).toEqual(filled(MEMBER_SESSION_BAG, MEMBER_SESSION_QUOTE))
+    expect(shape(waitingSummary(MAX_PUBLIC_BAG, { membership: true, passes: false }))).toEqual(filled(MAX_PUBLIC_BAG, MAX_PUBLIC_QUOTE))
+  })
+
+  it('keeps room for credits only where they may be used, and for each figure at about its width', () => {
+    const rows = (...args: Parameters<typeof waitingSummary>) => waitingSummary(...args).totals.rows.map((row) => row.key)
+    const room = (...args: Parameters<typeof waitingSummary>) => waitingSummary(...args).items.map((item) => item.priceRoom)
+    expect(rows([sessionLine(1, [])], NOTHING_HELD)).toEqual(['subtotal'])
+    expect(rows([sessionLine(1, [])], { membership: false, passes: true })).toEqual(['session-credits', 'subtotal'])
+    expect(rows([membershipLine], { membership: true, passes: true })).toEqual(['subtotal'])
+    // A monthly membership bought here has no add-on credits yet; a yearly one has (WQ141).
+    expect(rows([membershipLine, sessionLine(1, TOWEL)], NOTHING_HELD)).toEqual(['session-credits', 'subtotal'])
+    expect(rows([{ ...membershipLine, billing: 'yearly' } as typeof membershipLine, sessionLine(1, TOWEL)], NOTHING_HELD)).toEqual(['session-credits', 'add-on-credits', 'subtotal'])
+    // A private booking is never on a credit.
+    const session = sessionLine(4, [])
+    const hired = { ...session, show: { ...session.show, session: { ...session.show.session!, view: 'private' as const } } }
+    expect(rows([hired], { membership: true, passes: true })).toEqual(['subtotal'])
+    expect(rows([giftLine('physical')], NOTHING_HELD)).toEqual(['subtotal', 'postage'])
+    expect(rows([giftLine('digital')], NOTHING_HELD)).toEqual(['subtotal'])
+
+    expect(room([sessionLine(2, TOWEL), giftLine('digital')], NOTHING_HELD)).toEqual(['£10', '£60'])
+    expect(room([sessionLine(1, []), sessionLine(1, TOWEL), sessionLine(3, TOWEL)], { membership: true, passes: false })).toEqual(['1 credit', '2 credits', '2 credits + £10'])
+    expect(room([sessionLine(1, TOWEL)], { membership: false, passes: true })).toEqual(['1 credit + £10'])
   })
 })
 

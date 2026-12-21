@@ -37,7 +37,7 @@ import type { CardFieldChange, CardFieldName, PaymentSeam, WalletKind, WalletShe
 import { checkoutPress, orderBody, orderLines, type PaymentAsked, type PressDeps, type PressResult, type SettledAttempt } from '@/lib/checkout/place-order'
 import { shownFor, type Kept } from '@/lib/checkout/refusals'
 import { STRIPE_SEAM } from '@/lib/checkout/stripe'
-import { summaryItems, summaryTotals } from '@/lib/checkout/summary'
+import { summaryItems, summaryTotals, waitingSummary } from '@/lib/checkout/summary'
 import { tokenAhead } from '@/lib/checkout/turnstile'
 import { cardSaveOnly, recurringFor, walletFor, WALLETS, walletsOffered, wayToPay, type WalletsSaid } from '@/lib/checkout/wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as PAY } from '@/lib/checkout/words'
@@ -1036,7 +1036,11 @@ export function Checkout({
   }
   if (!knowsWho) return <div data-theme="dark" className="flex-1 bg-surface-primary" />
 
-  const summary = quote ? { items: summaryItems(items, quote), totals: summaryTotals(quote) } : { items: [], totals: { rows: [], total: '' } }
+  // W144b (WQ536): until the first quote answers, the phone's summary is drawn from the bag, its figures empty, so the
+  // form under it doesn't move when they arrive.
+  const summary = quote
+    ? { items: summaryItems(items, quote), totals: summaryTotals(quote) }
+    : waitingSummary(items, { membership: me?.sections.includes('membership') ?? false, passes: me?.sections.includes('passes') ?? false })
   const addressTyped = fields.address.line1.trim() !== '' && fields.address.city.trim() !== '' && fields.address.postcode.trim() !== ''
 
   return (
@@ -1044,13 +1048,13 @@ export function Checkout({
       <h1 className="sr-only">{COPY.pageTitle}</h1>
       {/* The header lies over the top of the page (fixed, see-through): its own height first, 57px on a phone (16px
           round the 25px Bag) and 73 from 768px (24px round it), as Figma's checkout frames draw it. */}
-      {!wide && quote ? (
+      {!wide ? (
         <div className="pt-[57px]" inert={locked}>
           <OrderSummary device="mobile" items={summary.items} totals={summary.totals} codes={codes} open={summaryOpen} onToggle={() => setSummaryOpen((open) => !open)} />
         </div>
       ) : null}
       {/* From 768px the room under the header is each column's own (W90a3), so the summary keeps it as it sticks. */}
-      <Grid className={`items-start pb-120 ${wide ? '' : quote ? 'pt-32' : 'pt-[57px]'}`}>
+      <Grid className={`items-start pb-120 ${wide ? '' : 'pt-32'}`}>
         <div className={`col-span-6 flex flex-col gap-64 md:col-span-11 md:col-start-3 ${wide ? DESKTOP_TOP : ''}`}>
           {/* W90b (backend log 17): while the order is being placed and paid the sections above Pay can't be changed
               (what was sent is what is being paid for). They are drawn as they were: only what they take is held. */}
