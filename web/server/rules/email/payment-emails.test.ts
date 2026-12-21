@@ -386,6 +386,24 @@ describe('W104 item 1: a renewal Stripe took', () => {
     })
   })
 
+  it('W142 (WQ524): a £0 plan’s renewal is recorded, with no receipt; a receipt whose next payment is £0 says no next payment', async () => {
+    await run('renewed-free-plan', async (stripe) => {
+      await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1', [ID.plan])
+      renews(stripe)
+      expect(await post(taken(stripe, { amountPaid: 0 }))).toBe(200)
+      expect(await db.query('SELECT next_renewal_date::text AS next FROM customer_memberships WHERE id = $1', [ID.membership])).toEqual([{ next: '2027-01-10' }])
+      expect(await owed()).toEqual([])
+    })
+    await run('renewed-next-free', async (stripe) => {
+      renews(stripe)
+      expect(await post(taken(stripe))).toBe(200)
+      await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1', [ID.plan])
+      const lines = linesOf(await emailOf('membership_renewed'))
+      expect(lines).toEqual(expect.arrayContaining(['Hi Mo, thank you. We’ve taken £40 for your Core membership.']))
+      expect(lines.filter((line) => line === 'Your next payment:' || line.startsWith('£0'))).toEqual([])
+    })
+  })
+
   it('none to a closed account, whether it closed before the renewal or before the email went', async () => {
     await run('renewed-closed-before', async (stripe) => {
       await db.query(CLOSE_ACCOUNT_SQL, [ID.member])

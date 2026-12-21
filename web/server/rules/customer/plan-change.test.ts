@@ -345,6 +345,23 @@ describe('the emails (WQ283)', () => {
     }, (seedDb) => seedDb.query('UPDATE customer_memberships SET is_herd = false WHERE id = $1::uuid', [ID.membership]))
   })
 
+  it('W142 (WQ524): a plan that takes £0 has no next payment to tell of, done or undone', async () => {
+    await onMo(async () => {
+      await changePlanAsShown('yearlingAll')
+      await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1::uuid', [PLAN.yearlingAll])
+      const done = await emailOf('membership_plan_changed')
+      expect(done.flat).toContain('£20, the difference for the days left until your next payment.')
+      for (const words of ['Your next payment:', '£0 on']) expect(done.flat).not.toContain(words)
+    })
+    await onMo(async () => {
+      await undoPlan((await changePlanAsShown('champion', 'yearly')).data?.changeId as string)
+      await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1::uuid', [PLAN.foal])
+      const undone = await emailOf('membership_plan_change_undone')
+      expect(undone.flat).toContain('You’re staying on Foal - Core (monthly).')
+      for (const words of ['Your next payment:', '£0 on']) expect(undone.flat).not.toContain(words)
+    })
+  })
+
   it('undone, then another chosen: only the one that stands is told of', async () => {
     await onMo(
       async () => {

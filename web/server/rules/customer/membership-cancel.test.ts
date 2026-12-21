@@ -1044,6 +1044,26 @@ describe('the emails (drafts: no membership email is drawn)', () => {
     )
   })
 
+  it('W142 (WQ524): a £0 plan inside its minimum term: no payments to make, and kept, no next payment', async () => {
+    await onMo(
+      async () => {
+        await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = (SELECT plan_id FROM customer_memberships WHERE id = $1)', [ID.membership])
+        const cancelKey = crypto.randomUUID()
+        expect((await cancelAsShown({ key: cancelKey })).status).toBe(200)
+        expect((await outbox())[0]?.details).toEqual({ membership: { endsOn: '2026-12-25', lastDay: '2026-12-24', payments: [{ on: '2026-11-25', amount: '0.00' }] } })
+        const ending = linesOf((await emailOf(scheduledKey(cancelKey))).text)
+        expect(ending).toContain('There are no more payments to make.')
+        expect(ending.filter((line) => line.includes('£0'))).toEqual([])
+        const keepKey = crypto.randomUUID()
+        expect((await keep({ key: keepKey })).status).toBe(200)
+        const kept = linesOf((await emailOf(undoneKey(keepKey))).text)
+        expect(kept).toContain('Hi Mo, your Core membership is no longer set to end. It carries on as before.')
+        expect(kept.filter((line) => line === 'Your next payment:' || line.includes('£0'))).toEqual([])
+      },
+      dated('2026-10-25', '2026-11-25')
+    )
+  })
+
   it("W40's rule writes none itself (only a caller's `written` hook does: the website's presses and, WQ211, staff's routes); a customer with no address gets none from either, and the change still goes", async () => {
     await onMo(async (stripe) => {
       const staff = { actor: { channel: 'staff' as const, id: ID.staff, canIssueRefunds: true }, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe }

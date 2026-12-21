@@ -1285,7 +1285,9 @@ async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: 
   const words = GENERIC_WORDS.membershipCancel
   const endsOn = yearDayLine(facts.endsOn)
   const intro = words.endingIntro(greeting(m.first_name), m.name, endsOn)
-  const first = facts.payments[0]
+  // W142 (WQ524): a £0 payment (a staff plan's) takes nothing, so it isn't one to make.
+  const payments = facts.payments.filter((payment) => someMoney(payment.amount))
+  const first = payments[0]
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
@@ -1295,7 +1297,7 @@ async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: 
       {
         label: words.whatHappensNow,
         lines: [
-          first ? words.paymentsLeft(facts.payments.length, pounds(first.amount), daysLine(facts.payments.map((payment) => payment.on))) : words.noMorePayments,
+          first ? words.paymentsLeft(payments.length, pounds(first.amount), daysLine(payments.map((payment) => payment.on))) : words.noMorePayments,
           words.creditsUntil,
           words.bookingsFrom(dayMonthLine(facts.endsOn)),
           words.changeYourMind,
@@ -1325,7 +1327,8 @@ async function membershipCancelUndone(db: Queryable, row: OutboxRow, config: Ema
     preview: intro,
     title: words.keptTitle,
     paragraphs: [intro],
-    sections: m.next_renewal_date && m.price ? [{ label: words.nextPayment, lines: [words.paymentOn(pounds(m.price), yearDayLine(m.next_renewal_date))] }] : [],
+    // W142 (WQ524): none at £0 (a staff plan), which takes nothing.
+    sections: m.next_renewal_date && m.price && someMoney(m.price) ? [{ label: words.nextPayment, lines: [words.paymentOn(pounds(m.price), yearDayLine(m.next_renewal_date))] }] : [],
     button: { label: words.button, href: `${config.site}/account/membership` },
   }
   return { kind: 'email', email: { to: row.recipient, subject: words.keptSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }

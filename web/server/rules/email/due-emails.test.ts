@@ -309,6 +309,14 @@ describe('item 2: a yearly membership about to renew', () => {
     })
   })
 
+  it('W142 (WQ524): none for a £0 plan, which takes nothing', async () => {
+    await run('renewal-free-plan', async () => {
+      await yearly('2026-11-17')
+      await db.query('UPDATE membership_plans SET price_yearly = 0 WHERE id = $1', [ID.plan])
+      expect(await made(await one('membership_renewal_soon'))).toEqual({ kind: 'skip', reason: 'nothing_to_take' })
+    })
+  })
+
   it('says the plan, the amount, the day and the card, and opens the membership; ended when it no longer holds', async () => {
     await run('renewal-words', async () => {
       await yearly('2026-11-17')

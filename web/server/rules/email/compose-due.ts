@@ -237,6 +237,12 @@ async function memberOf(db: Queryable, row: OutboxRow): Promise<{ m: MemberRow; 
   return { m, to: row.recipient }
 }
 
+/**
+ * W142 (WQ524): what its next payment takes, or null when it takes nothing: a £0 plan (a staff plan) has no payment to
+ * tell of, so no email says "£0 on" a day or "What we'll take: £0".
+ */
+const priceToTake = (m: MemberRow): string | null => (m.price !== null && someMoney(m.price) ? m.price : null)
+
 const PRICE_WITH_STRIPE: Composed = { kind: 'wait', why: 'The membership’s new price is still with Stripe: the email waits until Stripe has answered.' }
 const priceWithStripe = async (db: Queryable, membershipId: string | null): Promise<boolean> => (await openSteps(db)).some((step) => step.membershipId === membershipId && step.kind === 'price')
 
@@ -249,8 +255,9 @@ async function membershipRenewed(db: Queryable, row: OutboxRow, config: EmailCon
   const { m, to } = found
   const words = DUE_WORDS.renewed
   const intro = words.intro(greeting(m.first_name), pounds(facts.amount), m.name)
-  // The next payment only while there is one, and only the one after the days this paid for.
-  const next = m.subscription_status === 'active' && !m.ends_first && m.renewal_ahead && m.next_renewal_date && m.price ? DUE_WORDS.renewalSoon.paymentOn(pounds(m.price), yearDayLine(m.next_renewal_date)) : null
+  // The next payment only while there is one (W142: none at £0), and only the one after the days this paid for.
+  const price = priceToTake(m)
+  const next = m.subscription_status === 'active' && !m.ends_first && m.renewal_ahead && m.next_renewal_date && price ? DUE_WORDS.renewalSoon.paymentOn(pounds(price), yearDayLine(m.next_renewal_date)) : null
   return made(to, words.subject, {
     site: config.site,
     preview: intro,
@@ -278,6 +285,9 @@ async function membershipRenewalSoon(db: Queryable, row: OutboxRow, config: Emai
   if (!facts) return skip('no_row')
   const { m, to } = found
   if (m.subscription_status !== 'active' || m.ends_first || m.billing_frequency !== 'yearly' || !m.price) return skip('not_renewing')
+  // W142: a £0 renewal takes nothing, so there is nothing to warn of.
+  const price = priceToTake(m)
+  if (!price) return skip('nothing_to_take')
   if (m.next_renewal_date !== facts.on) return skip('date_changed')
   if (!m.renewal_ahead) return skip('too_late')
   if (await priceWithStripe(db, row.subject_id)) return PRICE_WITH_STRIPE
@@ -291,7 +301,7 @@ async function membershipRenewalSoon(db: Queryable, row: OutboxRow, config: Emai
     title: words.title,
     paragraphs: [intro],
     sections: [
-      { label: words.whatWeWillTake, lines: [words.paymentOn(pounds(m.price), day), card ? words.from(card) : words.fromSaved] },
+      { label: words.whatWeWillTake, lines: [words.paymentOn(pounds(price), day), card ? words.from(card) : words.fromSaved] },
       { label: words.toChange, lines: [words.howTo] },
     ],
     button: { label: words.button, href: `${config.site}/account/membership` },
@@ -441,12 +451,13 @@ async function planChangeOf(db: Queryable, row: OutboxRow): Promise<{ m: MemberR
   return { ...found, c, from: named(c.from_name, c.from_billing), into: named(c.to_name, c.to_billing) }
 }
 
-/** What comes next, when it is known: a first payment here (a member from Wix), or the next renewal. */
+/** What comes next, when it is known: a first payment here (a member from Wix), or the next renewal. W142: none at £0. */
 function nextPaymentSection(m: MemberRow, c: PlanChangeRow): NonNullable<GenericEmailProps['sections']> {
   const words = DUE_WORDS.planChange
-  if (!m.price || m.ends_first || m.subscription_status === 'cancelled') return []
-  const ahead = m.renewal_ahead && m.next_renewal_date ? DUE_WORDS.renewalSoon.paymentOn(pounds(m.price), yearDayLine(m.next_renewal_date)) : null
-  if (c.before_first_payment) return [{ label: words.firstPayment, lines: ahead ? [ahead, ...(c.waiting ? [words.needsCard] : [])] : [words.firstPaymentWithCard(pounds(m.price))] }]
+  const price = priceToTake(m)
+  if (!price || m.ends_first || m.subscription_status === 'cancelled') return []
+  const ahead = m.renewal_ahead && m.next_renewal_date ? DUE_WORDS.renewalSoon.paymentOn(pounds(price), yearDayLine(m.next_renewal_date)) : null
+  if (c.before_first_payment) return [{ label: words.firstPayment, lines: ahead ? [ahead, ...(c.waiting ? [words.needsCard] : [])] : [words.firstPaymentWithCard(pounds(price))] }]
   return ahead && m.subscription_status === 'active' ? [{ label: words.nextPayment, lines: [ahead] }] : []
 }
 
