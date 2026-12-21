@@ -27,9 +27,9 @@ const PLACE = {
 
 /**
  * The room between a run-in heading and the first word after it: Figma's Homepage mobile (1678:6640) leaves it with
- * spaces typed before the words, which come to about 24px there.
+ * spaces typed before the words, which come to about 24px there. From 768px only (W145).
  */
-const RUN_IN_GAP = 'mr-24'
+const RUN_IN_GAP = 'md:mr-24'
 
 /** How wide the picture is drawn from 768px: 8 of the grid's 24 columns (small), or 9 (big). */
 const MEDIA_SIZES = { small: '33vw', big: '38vw' } as const
@@ -43,10 +43,12 @@ type TextMediaStickyProps = TextMediaStickyContent & {
  * TextMediaSticky (W80; Figma "TextMediaSticky", 1340:41787): words that stay in place while a taller picture or
  * video (4 by 5; Figma "Media") scrolls past beside them, with 120px above and below (80px below 768px).
  * - Size=small: a heading in Label 12, text in H2 and a button (Button, Type=secondary), 40px apart.
- * - Size=big: the text in H1 and, 80px under it, the button. The heading (Label 12) runs in at the start of the
- *   text's first line and the text goes on after it, then wraps under it at the text's whole width, as Figma's
- *   Homepage mobile draws it (1678:6640; WQ89, Wayne, 27 Nov), on every screen. It is a real run-in (LeadText's
- *   `runIn`), never spaces typed into the words, and still the section's h2.
+ * - Size=big, below 768px (W145; WQ540, Wayne, 21 Dec; Figma's CopyWrapper, 1340:41785 and 1627:12126): the same
+ *   three, 40px apart, with the text in H1.
+ * - Size=big, from 768px: the text in H1 and, 80px under it, the button. The heading (Label 12) runs in at the start of
+ *   the text's first line and the text goes on after it, then wraps under it at the text's whole width (WQ89, Wayne,
+ *   27 Nov). It is a real run-in: the heading stands before the text and is floated to the left, its capitals level
+ *   with the text's, with no spaces typed into the words. It is one h2 at every width, read before the text.
  * The button is optional (WQ79), and so is each other part.
  *
  * From 768px the words and the picture share a row, and the words stick: they start level with the picture's top
@@ -60,10 +62,11 @@ export function TextMediaSticky({ heading, text, button, media, size, flip, them
   const headingId = useId()
   const place = PLACE[size][flip ? 'yes' : 'no']
   const big = size === 'big'
-  // Size=big: the heading runs in at the start of the text's first line (WQ89). With no text it stands alone.
+  // Size=big: from 768px the heading runs in at the start of the text's first line (WQ89); below, it is above the text
+  // (W145). With no text it stands alone.
   const runIn = big && text.length > 0
   const headingElement = heading ? (
-    <h2 id={headingId} data-text-media="heading" className={`text-label-12 text-text-primary ${runIn ? `float-left ${RUN_IN_GAP}` : ''}`}>
+    <h2 id={headingId} data-text-media="heading" className={`text-label-12 text-text-primary ${runIn ? `md:float-left ${RUN_IN_GAP}` : ''}`}>
       {heading}
     </h2>
   ) : null
@@ -79,9 +82,18 @@ export function TextMediaSticky({ heading, text, button, media, size, flip, them
     >
       <Grid className="gap-y-80">
         <div className={`md:row-start-1 ${place.copy}`}>
-          <div data-text-media="copy" className={`flex flex-col items-start md:motion-safe:sticky md:top-[max(80px,var(--header-room))] ${big ? 'gap-80' : 'gap-40'}`}>
-            {headingElement && !runIn ? headingElement : null}
-            <LeadText paragraphs={text} size={big ? 'h1' : 'h2'} {...(runIn ? { runIn: headingElement } : {})} />
+          <div data-text-media="copy" className={`flex flex-col items-start md:motion-safe:sticky md:top-[max(80px,var(--header-room))] gap-40 ${big ? 'md:gap-80' : ''}`}>
+            {runIn ? (
+              <div className="flex flex-col gap-40 md:block">
+                {headingElement}
+                <LeadText paragraphs={text} size="h1" />
+              </div>
+            ) : (
+              <>
+                {headingElement}
+                <LeadText paragraphs={text} />
+              </>
+            )}
             {button ? <ModuleButtonLink button={button} subject={heading} /> : null}
           </div>
         </div>

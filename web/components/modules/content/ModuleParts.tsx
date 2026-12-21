@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react'
-
 import { ButtonLabel, SMALL_PRIMARY_BUTTON, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
 import { TextLink } from '@/components/ui/TextLink'
@@ -36,18 +34,12 @@ const TEXT_SIZE = { h1: 'text-h1', h2: 'text-h2', 'copy-14': 'text-copy-14' } as
  * WQ89 (Wayne, 27 Nov): paragraphs and links only. A link is a TextLink in the paragraph's own type (`size="text"`):
  * underlined, Text/Muted Primary, Text/Primary on hover and keyboard focus.
  *
- * `runIn`: a heading that runs in at the start of the first line (TextMediaSticky's big size, as Figma's Homepage
- * mobile draws it, 1678:6640). It is the first thing inside, floated to the left with its capitals level with the
- * text's, so the first line's words start after it and the lines below run the text's whole width. It is the real
- * heading, read before the text; no space is typed into the words for it.
- *
  * `size="copy-14"` (W119): TextList's text, which Figma sets in Copy 14, its paragraphs apart as Facilities' are.
  */
-export function LeadText({ paragraphs, size = 'h2', runIn, className }: { paragraphs: Paragraph[]; size?: keyof typeof TEXT_SIZE; runIn?: ReactNode; className?: string }) {
+export function LeadText({ paragraphs, size = 'h2', className }: { paragraphs: Paragraph[]; size?: keyof typeof TEXT_SIZE; className?: string }) {
   if (paragraphs.length === 0) return null
   return (
     <div data-module-text="" className={`${TEXT_SIZE[size]} text-text-primary [&>p+p]:mt-8 ${className ?? ''}`}>
-      {runIn}
       {paragraphs.map((paragraph) => (
         <p key={paragraph.key}>
           <ParagraphWords paragraph={paragraph} />

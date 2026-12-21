@@ -36,7 +36,7 @@ const parts = (canvasElement: HTMLElement) => {
 
 type Place = { left: number; width: number }
 
-/** Figma's Homepage mobile (1678:6640) leaves room for the heading with spaces: about 24px after its last letter. */
+/** From 768px, the room between the heading and the first word (Figma left it with spaces: about 24px after its last letter). */
 const RUN_IN_GAP_PX = 24
 
 /** Where each line of a text starts: the box of its first letter, line by line, top to bottom. */
@@ -62,7 +62,9 @@ const linesOf = (text: HTMLElement): DOMRect[] => {
  * - From 768px they share a row, each starting at the section's padding.
  * - Below, the words come first and the picture 80px under them; with Size=big and Flip=yes the picture comes first.
  * - Size=small: the heading in Label 12, 40px under it the text in H2, 40px under that the button.
- * - Size=big: the text in H1 and, 80px under it, the button; the heading runs in at the start of its first line (WQ89).
+ * - Size=big, below 768px: the same, 40px apart, with the text in H1 (W145).
+ * - Size=big, from 768px: the text in H1 and, 80px under it, the button; the heading runs in at the start of its first
+ *   line (WQ89).
  */
 const variant = (globals: typeof DESKTOP, size: 'small' | 'big', flip: boolean, copyAt: Place, mediaAt: Place): Story => ({
   globals,
@@ -84,17 +86,24 @@ const variant = (globals: typeof DESKTOP, size: 'small' | 'big', flip: boolean, 
     } else {
       // Figma's Font/Size/28 with the headers' letter spacing: the H1 style (24px below 768px).
       await expect([getComputedStyle(text).fontSize, getComputedStyle(text).letterSpacing]).toEqual([desktop ? '28px' : '24px', '0.6px'])
-      await expect(near(box(button).top - box(text).bottom)).toBe(80)
-      // WQ89: the heading (Label 12) runs in at the start of the first line, its capitals level with the text's; the
-      // first word comes 24px after it, and the next line starts at the text's own left edge.
       await expect(getComputedStyle(heading).fontSize).toBe('12px')
-      await expect(canvas.getByRole('heading', { level: 2, name: 'Header' })).toBe(heading)
-      await expect([near(box(heading).left), near(box(heading).top)]).toEqual([near(box(text).left), near(box(text).top)])
+      // One heading at every width: nothing is drawn twice for a screen reader.
+      await expect(canvas.getAllByRole('heading')).toEqual([heading])
       const lines = linesOf(text)
-      await expect(near(lines[0]!.left - box(heading).right)).toBe(RUN_IN_GAP_PX)
       await expect(near(lines[1]!.left)).toBe(near(box(text).left))
+      if (desktop) {
+        // WQ89: the heading (Label 12) runs in at the start of the first line, its capitals level with the text's; the
+        // first word comes 24px after it, and the next line starts at the text's own left edge.
+        await expect(near(box(button).top - box(text).bottom)).toBe(80)
+        await expect([near(box(heading).left), near(box(heading).top)]).toEqual([near(box(text).left), near(box(text).top)])
+        await expect(near(lines[0]!.left - box(heading).right)).toBe(RUN_IN_GAP_PX)
+      } else {
+        // W145 (Figma's CopyWrapper): the heading on its own line above the text, then the button, 40px apart.
+        await expect([near(box(text).top - box(heading).bottom), near(box(button).top - box(text).bottom)]).toEqual([40, 40])
+        await expect([near(box(heading).left), near(lines[0]!.left)]).toEqual([near(box(text).left), near(box(text).left)])
+      }
     }
-    const first = size === 'small' ? heading : text
+    const first = size === 'big' && desktop ? text : heading
     if (desktop) {
       // One row: the words and the picture both start at the section's padding.
       await expect([near(box(first).top - box(section).top), near(box(media).top - box(section).top), near(box(section).bottom - box(media).bottom)]).toEqual([padding, padding, padding])
@@ -182,8 +191,8 @@ export const TheWordsStick: Story = {
 }
 
 /**
- * WQ89: Figma's Homepage mobile (1678:6640) with its own words. The heading runs in where Figma's 24 typed spaces
- * leave room for it; the words here have none.
+ * The Homepage's own words on a phone. W145 (WQ540): the heading is above the text, as Figma's component draws it since
+ * 21 Dec, and no longer runs in.
  */
 export const HomepageMobile: Story = {
   name: 'Size=big, as on the Homepage (mobile)',
@@ -199,16 +208,24 @@ export const HomepageMobile: Story = {
     await fontsIn(heading, text)
     await expect(canvas.getByRole('heading', { level: 2, name: 'Contrast Therapy' })).toBe(heading)
     await expect(text.querySelector('p')!.textContent!.startsWith('The Paddock')).toBe(true)
-    // Figma: the heading at 16 (128.5 wide in the browser, 129 in Figma), "The" at 168 (16 and 24 spaces, 152px), then
-    // five more lines from the text's left edge, "Wellness" starting the second: six lines, as drawn.
     const lines = linesOf(text)
     await expect(near(box(heading).left)).toBe(16)
-    await expect(Math.abs(lines[0]!.left - 168)).toBeLessThan(1)
-    await expect(lines.slice(1).map((line) => Math.round(line.left))).toEqual([16, 16, 16, 16, 16])
-    const second = document.elementFromPoint(lines[1]!.left + 2, lines[1]!.top + lines[1]!.height / 2)
-    await expect(second?.closest('p')).toBe(text.querySelector('p'))
-    const range = document.caretPositionFromPoint(lines[1]!.left + 1, lines[1]!.top + lines[1]!.height / 2)
-    await expect(range?.offsetNode.textContent?.slice(range.offset, range.offset + 8)).toBe('Wellness')
+    await expect(near(box(text).top - box(heading).bottom)).toBe(40)
+    await expect(new Set(lines.map((line) => Math.round(line.left)))).toEqual(new Set([16]))
+  },
+}
+
+/** With no text, Size=big's heading stands alone at every width, the button under it. */
+export const BigWithNoText: Story = {
+  name: 'Size=big, no text',
+  globals: MOBILE,
+  args: { size: 'big', text: [] },
+  play: async ({ canvas, canvasElement }) => {
+    const { heading, text, button } = parts(canvasElement)
+    await fontsIn(heading)
+    await expect(text).toBeNull()
+    await expect(canvas.getAllByRole('heading')).toEqual([heading])
+    await expect(near(box(button).top - box(heading).bottom)).toBe(40)
   },
 }
 
