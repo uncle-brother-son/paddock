@@ -159,6 +159,23 @@ describe('whose, which plans, and the switch', () => {
     })
   })
 
+  it('W143b: on a plan with no Sanity page (a staff plan) the member’s own quote and press are refused as plan_unavailable, in the website’s words; another’s is still not found; the desk changes it as before', async () => {
+    await onMo(async (stripe) => {
+      // A website plan: the member's own quote, as before.
+      expect((await quotePlan('yearlingAll', 'monthly', mine())).status).toBe(200)
+      await db.query('UPDATE membership_plans SET sanity_plan_id = NULL WHERE id = $1::uuid', [PLAN.foal])
+      for (const answer of [await quotePlan(null, 'monthly', mine()), await quotePlan('yearlingAll', 'monthly', mine()), await pressPlan('yearlingAll', UPGRADE, 'monthly', mine())]) {
+        expect([refusalOf(answer), answer.error?.message, answer.error?.details?.message]).toEqual([[409, 'CONFLICT', 'plan_unavailable'], planChangeRefusalWords('plan_unavailable'), planChangeRefusalWords('plan_unavailable')])
+      }
+      expect(refusalOf(await quotePlan('yearlingAll', 'monthly', { ...mine(), login: SAM }))).toEqual([404, 'NOT_FOUND', 'membership_not_found'])
+      expect([writes(stripe), await changeRows(db)]).toEqual([[], []])
+      // The desk (Retool): unchanged.
+      expect((await quotePlan('yearlingAll')).status).toBe(200)
+      expect((await changePlanAsShown('yearlingAll')).status).toBe(200)
+      expect((await membershipNow(db)).plan).toBe('Yearling - All-Access')
+    })
+  })
+
   it('W143: a renewal that takes £0 (a staff plan) is no next payment on the page; a paid one, as before', async () => {
     await onMo(async (stripe) => {
       const paid = (await page(stripe))?.nextPayment

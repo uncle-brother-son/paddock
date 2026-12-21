@@ -442,6 +442,20 @@ async function orderCardLeft(db: Queryable, orderId: string): Promise<{ order: C
 /** E2: a refund starts only on an order that is paid, or part refunded. A payment still open is `pending`. */
 const REFUNDABLE_STATUSES: ReadonlySet<string> = new Set(['paid', 'partially_refunded'])
 
+/** Lines refunded from somewhere else (an event's attendee list, a booking): never money to refund from the order's lines. */
+const REFUNDED_ELSEWHERE: ReadonlySet<string> = new Set(['event', 'booking'])
+
+/**
+ * W143b (Wayne): an open line with nothing left to refund (a £0 staff plan's) is blocked with the words the press would
+ * get (`nothing_to_refund`), so the dialog says why it can't go; but only when no other line on the order has money to
+ * refund here (a £0 plan sold on its own). Beside paid lines it stays as before: ticked with them, it goes with them.
+ */
+function nothingToRefundBlock(order: Pick<OrderRow, 'date_change'>, line: LineRow, lines: readonly LineRow[]): { reason: string; message: string } | null {
+  if (line.refunded_at !== null || lineRefundable(line) > 0) return null
+  if (lines.some((other) => other.refunded_at === null && !REFUNDED_ELSEWHERE.has(other.item_type) && lineRefundable(other) > 0)) return null
+  return { reason: 'nothing_to_refund', message: NEW_WORDS.nothingToRefund(sellsMembership(order, line)) }
+}
+
 async function figuresFrom(db: Queryable, order: OrderRow, lines: readonly LineRow[]): Promise<OrderRefundFigures> {
   const card = await orderCardLeft(db, order.id)
   const lineFigures: OrderRefundLineFigures[] = []
@@ -458,7 +472,7 @@ async function figuresFrom(db: Queryable, order: OrderRow, lines: readonly LineR
       cardRefunded: amountOf(line.card_refunded_amount),
       refundable: open ? lineRefundable(line) : 0,
       refunded: !open,
-      blocked: open ? await lineBlock(db, order, line) : null,
+      blocked: open ? ((await lineBlock(db, order, line)) ?? nothingToRefundBlock(order, line, lines)) : null,
       ...(membership ? { membership: { creditSessionsTaken: membership.creditSessionsTaken, futureCreditBookings: membership.futureCreditBookings } } : {}),
       ...(membership && card?.membership ? { ownCardLeft: card.membership.left } : {}),
     })

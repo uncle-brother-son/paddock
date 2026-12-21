@@ -95,11 +95,22 @@ async function factsFor(q: Queryable, membershipId: string, action: Action, acto
   return facts
 }
 
+/**
+ * W143b: on the website, a membership on a plan with no Sanity page (a staff plan) can't be changed: the website's plans are
+ * the public ones at full price, and staff change a staff plan at the desk (the staff channel is unchanged). The quote and the
+ * press refuse it, after the membership is found to be the customer's own. Undoing a change still to come is not refused.
+ */
+function hiddenPlanRefusal(facts: PlanChangeFacts, action: Action, actor: PlanChangeActor): ApiError | null {
+  return actor.channel === 'customer' && !facts.plan_on_website ? refuse(action, 'plan_unavailable', 'the plan of the membership has no Sanity page') : null
+}
+
 // --- The quote
 
 /** The plans, and what `target` would do. Read only; Stripe isn't asked. */
 export async function planChangeQuote(db: Queryable, membershipId: string, target: PlanChangeTarget | null, options: Pick<PlanChangeOptions, 'actor' | 'words'>): Promise<PlanChangeQuote> {
   const facts = await factsFor(db, membershipId, 'plan_change_quote', options.actor)
+  const hidden = hiddenPlanRefusal(facts, 'plan_change_quote', options.actor)
+  if (hidden) throw hidden
   return quoteOf(db, facts, await plansOnSale(db, options.actor.channel), target, options.words ?? staffWords)
 }
 
@@ -112,6 +123,8 @@ interface Decided {
 
 async function decide(q: Queryable, membershipId: string, input: PlanChangeInput, options: PlanChangeOptions): Promise<Decided> {
   const facts = await factsFor(q, membershipId, 'plan_change', options.actor)
+  const hidden = hiddenPlanRefusal(facts, 'plan_change', options.actor)
+  if (hidden) throw hidden
   const standing = await standingRefusal(q, facts)
   if (standing) throw refuse('plan_change', standing)
   const plans = await plansOnSale(q, options.actor.channel)

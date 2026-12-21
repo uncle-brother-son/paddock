@@ -486,7 +486,8 @@ describe('the membership line (brief W29 items 1, 2 and 4)', () => {
       const [line] = await linesOf(orderId, 'membership')
       // The £0 plan's sale, as W142's run made it: the line took nothing.
       await db.query('UPDATE order_line_items SET line_total = 0 WHERE id = $1', [line as string])
-      expect((await figures(orderId)).lines[0]).toMatchObject({ refundable: 0, blocked: null })
+      // What the figures say of it is W143b's test, below.
+      expect((await figures(orderId)).lines[0]).toMatchObject({ refundable: 0 })
       const creditBefore = await storeCredit()
       const none = await refund(orderId, [line as string], 'credit')
       expect([none.status, none.body.error?.details?.reason, none.body.error?.details?.message]).toEqual([409, 'nothing_to_refund', "There's nothing to refund on this order. To end the membership, use Cancel Membership."])
@@ -505,6 +506,46 @@ describe('the membership line (brief W29 items 1, 2 and 4)', () => {
       const soapNone = await refund(soapOrder, [soapLine as string], 'credit')
       expect([soapNone.status, soapNone.body.error?.details?.reason, soapNone.body.error?.details?.message]).toEqual([409, 'nothing_to_refund', "There's nothing to refund on this order."])
       expect(NEW_WORDS.nothingToRefund(false)).toBe("There's nothing to refund on this order.")
+    })
+  })
+
+  it("W143b (Wayne): the figures block a £0 line with the press's words when nothing else on the order has money to refund; beside a paid line nothing is blocked, and the two go together exactly as before", async () => {
+    await onASeed(async (stripe) => {
+      // A £0 plan sold on its own: the dialog shows why, under the line.
+      const alone = await placed({ ...monthly, payment: card })
+      const [line] = await linesOf(alone, 'membership')
+      await db.query('UPDATE order_line_items SET line_total = 0 WHERE id = $1', [line as string])
+      const membershipWords = "There's nothing to refund on this order. To end the membership, use Cancel Membership."
+      expect((await figures(alone)).lines).toEqual([expect.objectContaining({ lineItemId: line, refundable: 0, refunded: false, blocked: { reason: 'nothing_to_refund', message: membershipWords } })])
+      expect((await figures(alone)).blocked).toBeNull()
+      // A £0 line with no membership: the first sentence alone.
+      const freeSoap = await placed({ products: [soap], payment: card })
+      const [freeSoapLine] = await linesOf(freeSoap)
+      await db.query('UPDATE order_line_items SET line_total = 0 WHERE id = $1', [freeSoapLine as string])
+      expect((await figures(freeSoap)).lines[0]?.blocked).toEqual({ reason: 'nothing_to_refund', message: "There's nothing to refund on this order." })
+
+      // Beside a paid line: nothing blocked, and both ticked go together as before (the £0 membership ended with them).
+      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled' WHERE id = $1", [(await membership()).id])
+      const mixed = await placed({ ...monthly, products: [soap], payment: card })
+      const [mixedMembership] = await linesOf(mixed, 'membership')
+      const [mixedSoap] = await linesOf(mixed, 'product')
+      await db.query('UPDATE order_line_items SET line_total = 0 WHERE id = $1', [mixedMembership as string])
+      const shown = await figures(mixed)
+      expect(shown.lines.map((one) => [one.itemType, one.refundable, one.blocked]).sort()).toEqual([
+        ['membership', 0, null],
+        ['product', 24, null],
+      ])
+      const creditBefore = await storeCredit()
+      const both = await refund(mixed, [mixedMembership as string, mixedSoap as string], 'credit')
+      expect(both.body.error ?? null).toBeNull()
+      expect(both.body.data).toMatchObject({ refundedAmount: 24, refundMethod: 'credit', storeCreditRefundedAmount: 24 })
+      expect(await storeCredit()).toBe(creditBefore + 24)
+      expect(await membership()).toMatchObject({ status: 'cancelled', addons: 0 })
+      expect((await lineRows(mixed)).map((row) => [row.item_type, row.refunded, row.refund_method]).sort()).toEqual([
+        ['membership', true, 'credit'],
+        ['product', true, 'credit'],
+      ])
+      expect(refundsSent(stripe)).toEqual([])
     })
   })
 })

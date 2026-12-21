@@ -77,6 +77,8 @@ export interface PlanChangeFacts {
   plan_name: string
   plan_level: string | null
   plan_active: boolean
+  /** W143b: the plan has a Sanity page (a staff plan has none): the website changes only such a plan. */
+  plan_on_website: boolean
   is_unlimited: boolean
   sessions_included: number | null
   addons_included: number | null
@@ -122,7 +124,7 @@ SELECT cm.id, cm.customer_id, cm.plan_id, CASE WHEN cm.billing_frequency = 'year
          .map(([name, sql]) => `${sql} AS ${name}`)
          .join(', ')},
        cm.is_herd, cm.herd_override, ${HERD_FROM_SQL('cm')}::text AS herd_from, ${BEFORE_FIRST_PAYMENT_SQL('cm')} AS before_first_payment,
-       mp.name AS plan_name, mp.level AS plan_level, mp.active AS plan_active, mp.is_unlimited, mp.sessions_included, mp.addons_included,
+       mp.name AS plan_name, mp.level AS plan_level, mp.active AS plan_active, (mp.sanity_plan_id IS NOT NULL) AS plan_on_website, mp.is_unlimited, mp.sessions_included, mp.addons_included,
        ${PRICE_OF('mp', 'cm.billing_frequency')} AS price,
        CASE WHEN cm.billing_frequency = 'yearly' THEN mp.stripe_price_id_yearly ELSE mp.stripe_price_id END AS price_id,
        c.stripe_customer_id, c.saved_payment_method_id, c.saved_card_brand, c.saved_card_last4,

@@ -6677,11 +6677,15 @@ plan can't have:
 
 - **An order refund that comes to £0 is refused as `nothing_to_refund`** (`orders/refund-lines.ts`), never `figures_changed`, which
   is only for figures that changed since staff were shown them. On an order that sold a membership the words say to end it with
-  Cancel Membership. Nothing moves.
+  Cancel Membership. Nothing moves. W143b (Wayne): the refund figures block such a line with the same reason and words, so the
+  staff dialog says why, but only when no other open line on the order has money to refund here (a £0 plan sold on its own).
+  Beside paid lines nothing is blocked, and a £0 line ticked with them goes with them, as before.
 - **The account read gives no `nextPayment` when the renewal takes £0** (`customer/account-memberships.ts`), so the Membership
   page has no "Next payment" row and the Dashboard no "Renews on" line. The Cancel membership popup leaves £0 payments out of its
   words (`lib/account/membership-cancel.ts`); the cancel still sends the quote's payments back as they came (R7).
 - **"Your saved card is about to expire" goes only to a member whose next renewal takes money** (`PAYMENTS_TO_COME_SQL`,
   `email/due-emails.ts`; a renewal with no price kept still counts).
 - **Change plan is offered only on a plan with a Sanity page** (`offers.changePlan`, `customer/account-memberships.ts`). Staff
-  change a staff plan at the desk.
+  change a staff plan at the desk. W143b: the customer's own quote and press refuse it too (`plan_unavailable`,
+  `hiddenPlanRefusal` in `memberships/plan-change.ts`), after the membership is found to be theirs; the desk's routes and
+  the customer's undo are unchanged.
