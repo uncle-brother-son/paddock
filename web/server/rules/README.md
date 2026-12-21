@@ -6669,3 +6669,19 @@ about a new private session. A rank is compared letter by letter (`COLLATE "C"`)
 depends on the database's language. An add-on with no rank comes last, by name.
 
 Products are dragged the same way, for the shop's Featured order, but that order is read from Sanity by the website: no row keeps it.
+
+## £0 plans: what is said of them (W142, W143)
+
+A staff plan can take £0 a month and has no Sanity page. Nothing tells of a £0 payment, and the customer isn't offered what a staff
+plan can't have:
+
+- **An order refund that comes to £0 is refused as `nothing_to_refund`** (`orders/refund-lines.ts`), never `figures_changed`, which
+  is only for figures that changed since staff were shown them. On an order that sold a membership the words say to end it with
+  Cancel Membership. Nothing moves.
+- **The account read gives no `nextPayment` when the renewal takes £0** (`customer/account-memberships.ts`), so the Membership
+  page has no "Next payment" row and the Dashboard no "Renews on" line. The Cancel membership popup leaves £0 payments out of its
+  words (`lib/account/membership-cancel.ts`); the cancel still sends the quote's payments back as they came (R7).
+- **"Your saved card is about to expire" goes only to a member whose next renewal takes money** (`PAYMENTS_TO_COME_SQL`,
+  `email/due-emails.ts`; a renewal with no price kept still counts).
+- **Change plan is offered only on a plan with a Sanity page** (`offers.changePlan`, `customer/account-memberships.ts`). Staff
+  change a staff plan at the desk.

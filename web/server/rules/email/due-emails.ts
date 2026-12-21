@@ -28,6 +28,7 @@
 import 'server-only'
 import type { Db } from '@/server/db'
 import { MEMBERSHIP_NOT_UNPAID_SQL, PASS_NOT_UNPAID_SQL } from '@/server/rules/customer/sign-in'
+import { RENEWAL_PRICE_SQL } from '@/server/rules/memberships/renews-on-sql'
 import { POSTED_ORDER_SQL } from '@/server/rules/orders/ready-to-collect'
 import { EMAIL_GIVEN, KIND_LIVE } from './sql'
 import { WIX_EMAILS } from './wix-emails'
@@ -112,9 +113,13 @@ SELECT 'membership_renewal_soon:' || m.id || ':' || ${ISO_DAY('m.next_renewal_da
    AND ${REACHABLE} AND ${KIND_LIVE('membership_renewal_soon')}
 ${ONCE}`
 
-/** A member (`c`) with a payment still to come: a live membership that Stripe will charge again. */
+/**
+ * A member (`c`) with a payment still to come: a live membership that Stripe will charge again. W143: not one whose next
+ * renewal takes nothing (a £0 staff plan's): its card needn't work for it. A renewal with no price kept counts, as before.
+ */
 export const PAYMENTS_TO_COME_SQL = `EXISTS (SELECT 1 FROM customer_memberships m
-     WHERE m.customer_id = c.id AND m.subscription_status IN ('active', 'past_due') AND m.stripe_subscription_id IS NOT NULL AND NOT ${ENDS_FIRST})`
+     WHERE m.customer_id = c.id AND m.subscription_status IN ('active', 'past_due') AND m.stripe_subscription_id IS NOT NULL AND NOT ${ENDS_FIRST}
+       AND COALESCE(${RENEWAL_PRICE_SQL('m')}::numeric > 0, true))`
 
 const CARD_EXPIRING_SQL = `
 WITH cards AS (

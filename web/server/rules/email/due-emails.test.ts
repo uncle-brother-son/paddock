@@ -373,6 +373,21 @@ describe('item 3: a member’s saved card about to expire', () => {
     })
   })
 
+  it('W143: none to a member whose next payment takes nothing (a £0 staff plan), queued or written; a paid member is unchanged', async () => {
+    await run('card-free-plan', async () => {
+      await cardExpires(12, 2026)
+      await db.query('UPDATE membership_plans SET price_monthly = 0, price_yearly = 0 WHERE id = $1', [ID.plan])
+      expect(await queue('card_expiring')).toEqual([])
+      await db.query('UPDATE membership_plans SET price_monthly = 45, price_yearly = 400 WHERE id = $1', [ID.plan])
+      const key = await one('card_expiring')
+      expect(key).toBe(`card_expiring:${ID.member}:visa-4444-2026-12`)
+      expect((await made(key)).kind).toBe('email')
+      // Queued while the plan took money, then made £0 before it was written.
+      await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1', [ID.plan])
+      expect(await made(key)).toEqual({ kind: 'skip', reason: 'no_payments_to_come' })
+    })
+  })
+
   it('names the card and its month, with Update card; ended once the card has been replaced, or has no payment to come', async () => {
     await run('card-words', async () => {
       await cardExpires(12, 2026)

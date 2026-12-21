@@ -648,8 +648,14 @@ async function refundR1(tx: Tx, orderId: string, input: RefundOrderInput, option
   if (typeof confirmed !== 'number' || !Number.isFinite(confirmed)) {
     throw orderRefundRefusal('VALIDATION', 'amount_not_confirmed', NEW_WORDS.amountNotConfirmed, 'refund', { field: 'confirmed', figures: await figuresFrom(tx, order, await tx.query<LineRow>(ORDER_LINES_SQL, [orderId])) })
   }
-  if (overHalfPenny(confirmed, total) || overHalfPenny(total, confirmed) || !(total > 0)) {
+  if (overHalfPenny(confirmed, total) || overHalfPenny(total, confirmed)) {
     throw orderRefundRefusal('CONFLICT', 'figures_changed', NEW_WORDS.figuresChanged, 'refund', { figures: await figuresFrom(tx, order, await tx.query<LineRow>(ORDER_LINES_SQL, [orderId])) })
+  }
+  // W143: the lines come to £0 as staff were shown (a £0 staff plan's): still refused, with its own reason and words.
+  // On an order that sold a membership the words say how it ends instead (Cancel Membership).
+  if (!(total > 0)) {
+    const soldMembership = (await tx.query<LineRow>(ORDER_LINES_SQL, [orderId])).some((line) => sellsMembership(order, line))
+    throw orderRefundRefusal('CONFLICT', 'nothing_to_refund', NEW_WORDS.nothingToRefund(soldMembership))
   }
 
   // Where it goes. Card money can only go back through the payment that took it (Wayne's Q40).

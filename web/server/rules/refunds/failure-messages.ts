@@ -147,6 +147,9 @@ export const ORDER_REFUND_NEW_WORDS = {
   amountNotConfirmed: 'Check the refund figures and confirm again.',
   /** Q18's words (E-plan 4.7), for an order. */
   figuresChanged: 'The figures on this order have just changed. Check them and confirm again.',
+  /** W143: the lines chosen come to £0 (a £0 staff plan's); on an order that sold a membership, how to end it. */
+  nothingToRefund: (soldMembership: boolean): string =>
+    soldMembership ? "There's nothing to refund on this order. To end the membership, use Cancel Membership." : "There's nothing to refund on this order.",
   /** Q42: cash can only be handed back for cash paid on the order. */
   noCashLeft: "No cash paid on this order is left to hand back, so it can't be handed back in cash.",
   onlyCashLeft: (limit: number): string => `Only ${money(limit)} of the cash paid on this order can be handed back. Check the amount and confirm again.`,
@@ -241,6 +244,8 @@ export const ORDER_REFUND_NEW_REASONS = [
   'membership_payment_not_recorded',
   'amount_not_confirmed',
   'figures_changed',
+  // W143, in place of W28's `figures_changed` for a refund that comes to £0.
+  'nothing_to_refund',
   'no_cash_left',
   'more_than_cash_left',
   'refund_not_saved',

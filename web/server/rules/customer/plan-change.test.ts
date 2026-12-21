@@ -150,6 +150,33 @@ describe('whose, which plans, and the switch', () => {
       (seedDb) => seedDb.query(set, [ID.membership])
     )
   })
+
+  it('W143: a plan with no Sanity page (a staff plan) offers no Change plan on the page; a website plan does, as before', async () => {
+    await onMo(async (stripe) => {
+      expect((await page(stripe))?.offers).toEqual({ cancel: true, changePlan: true })
+      await db.query('UPDATE membership_plans SET sanity_plan_id = NULL WHERE id = $1::uuid', [PLAN.foal])
+      expect((await page(stripe))?.offers).toEqual({ cancel: true })
+    })
+  })
+
+  it('W143: a renewal that takes £0 (a staff plan) is no next payment on the page; a paid one, as before', async () => {
+    await onMo(async (stripe) => {
+      const paid = (await page(stripe))?.nextPayment
+      expect(paid).toEqual({ amount: expect.stringMatching(/^[1-9]\d*\.\d\d$/), on: expect.any(String) })
+      await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1::uuid', [PLAN.foal])
+      expect((await page(stripe))?.nextPayment).toBeNull()
+    })
+    // A change booked in for the renewal, to a plan that takes £0: that renewal takes nothing either.
+    await onMo(
+      async (stripe) => {
+        await changePlanAsShown('foal', 'monthly', mine())
+        expect((await page(stripe))?.nextPayment).toEqual({ amount: expect.stringMatching(/^[1-9]\d*\.\d\d$/), on: expect.any(String) })
+        await db.query('UPDATE membership_plans SET price_monthly = 0 WHERE id = $1::uuid', [PLAN.foal])
+        expect((await page(stripe))?.nextPayment).toBeNull()
+      },
+      (seedDb, stripe) => onPlan(seedDb, stripe, 'yearlingAll')
+    )
+  })
 })
 
 describe('the press', () => {

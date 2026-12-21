@@ -543,6 +543,8 @@ export const ACCOUNT_MEMBERSHIP_CANCEL_COPY = {
    */
   endsAfterPayments: (day: string, count: number, amount: string, days: string): string =>
     `Your membership will end on ${day}. You have ${count} more payment${count === 1 ? '' : 's'} of ${amount} to make, on ${days}.`,
+  /** W143, not drawn: inside the minimum term, but every payment left takes £0 (a staff plan): the email's words since W142. */
+  endsWithNoMorePayments: (day: string): string => `Your membership will end on ${day}. There are no more payments to make.`,
   /** Not drawn: payments of different amounts (the Worker gives one price for them all today). */
   endsAfterPaymentsEach: (day: string, count: number, payments: string): string => `Your membership will end on ${day}. You have ${count} more payments to make: ${payments}.`,
   /** One of them: "£40 on 25 November 2026". */

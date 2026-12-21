@@ -121,6 +121,38 @@ describe('the popup (Cancel membership 1170:12340, 1177:20580)', () => {
     })
   })
 
+  it('W143: a £0 plan (a staff plan) inside its minimum term: no £0 payment in the words, which the cancel still sends back as it came; a paid member’s popup is unchanged', () => {
+    const free: CustomerMembershipCancelQuote = { ...MEMBERSHIP_QUOTE_IN_TERM, paymentsLeft: [{ on: '2026-11-12', amount: '0.00' }] }
+    const view = membershipQuoteView(free)
+    expect(wordsOf(view)).toEqual({
+      question: 'Your membership will end on 12 December 2026. There are no more payments to make.',
+      rows: [
+        ['Membership ends', '12 December 2026'],
+        ['Payments left', 'None'],
+        ['Credits', 'Usable until the end date'],
+      ],
+      note: 'Bookings from 12 December will need paying for or cancelling. You can change your mind any time before then.',
+    })
+    expect(view.kind === 'cancellable' ? view.confirmed : null).toEqual({ endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '0.00' }] })
+    // Paid: word for word as G20's test above has it.
+    expect(wordsOf(membershipQuoteView(MEMBERSHIP_QUOTE_IN_TERM))).toEqual({
+      question: 'Your membership will end on 12 December 2026. You have 1 more payment of £45 to make, on 12 November 2026.',
+      rows: [
+        ['Membership ends', '12 December 2026'],
+        ['Payments left', '1 payment of £45'],
+        ['Credits', 'Usable until the end date'],
+      ],
+      note: 'You’re still within your 2-month minimum term, so this payment is still due. Bookings from 12 December will need paying for or cancelling. You can change your mind any time before then.',
+    })
+    // A paid payment beside a £0 one: only the paid one is said.
+    const mixed = wordsOf(membershipQuoteView({ ...MEMBERSHIP_QUOTE_TWO_PAYMENTS, paymentsLeft: [{ on: '2026-11-15', amount: '45.00' }, { on: '2026-12-15', amount: '0.00' }] }))
+    expect([mixed.question, mixed.rows?.[1], mixed.note]).toEqual([
+      'Your membership will end on 25 December 2026. You have 1 more payment of £45 to make, on 15 November 2026.',
+      ['Payments left', '1 payment of £45'],
+      'You’re still within your 2-month minimum term, so this payment is still due. Bookings from 25 December will need paying for or cancelling. You can change your mind any time before then.',
+    ])
+  })
+
   it('W96 (W111): ending today (a member from Wix past their payment day), it doesn’t say they can change their mind before then; a change of plan still to come is said to go', () => {
     const note = (quote: CustomerMembershipCancelQuote) => wordsOf(membershipQuoteView(customerMembershipCancelQuoteSchema.parse(quote))).note
     expect(note({ ...MEMBERSHIP_QUOTE, endsToday: true })).toBe('Your 2-month minimum term is complete, so there are no more payments. Bookings from 12 November will need paying for or cancelling.')

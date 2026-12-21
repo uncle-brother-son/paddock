@@ -25,7 +25,8 @@
 //   ended on the day its line was refunded.
 // - The next payment: the plan's price for the billing (renewals are charged at it: a promo takes off the first
 //   payment only, and a price change moves every member at their next renewal, W57), on `next_renewal_date`. W96: with a
-//   change of plan waiting for that renewal, the plan and billing it changes to (memberships/renews-on-sql.ts).
+//   change of plan waiting for that renewal, the plan and billing it changes to (memberships/renews-on-sql.ts). W143:
+//   none when that renewal takes nothing (a £0 staff plan's), so no page says "Next payment: £0".
 // - A failed payment (G7, WQ194): the unpaid renewal's day (`next_renewal_date` stays on it until it is paid); what is
 //   still to pay and the next try from Stripe (two reads: the subscription, then its newest invoice), and the bookings
 //   its credits paid for that now wait for a payment (`membership_mark_payment_failed` flagged them).
@@ -66,6 +67,7 @@ SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
        to_char(rl.refunded_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') AS refunded_on,
        ${LONDON_NOW_SQL}::date::text AS today,
        mp.is_unlimited, COALESCE(mp.addons_included, 0) AS addons_included, m.addon_credits_remaining, m.bonus_addon_credits,
+       (mp.sanity_plan_id IS NOT NULL) AS on_website,
        m.is_herd, (m.herd_override IS NULL) AS herd_by_rule, ${HERD_FROM_SQL('m')}::text AS herd_from,
        ${RENEWAL_PRICE_SQL('m')} AS price, ${SCHEDULED_CHANGE_SQL('m')} AS scheduled_plan,
        c.saved_card_brand, c.saved_card_last4, ${WAITING_SQL('m')} AS waiting, ${CARD_BEING_SET_UP_SQL('m')} AS setting_up,
@@ -125,6 +127,8 @@ interface MembershipFacts {
   addons_included: number
   addon_credits_remaining: number
   bonus_addon_credits: number
+  /** W143: the plan has a Sanity page (a staff plan has none). */
+  on_website: boolean
   is_herd: boolean
   herd_by_rule: boolean
   herd_from: string | null
@@ -260,9 +264,13 @@ function minimumTermComplete(row: MembershipFacts): boolean {
   return membershipEnd({ startDate: row.start_date, nextRenewalDate: row.next_renewal_date, billingFrequency: row.billing_frequency }).endDate === row.next_renewal_date
 }
 
-/** W96: whether Change plan is offered: running, with a day to pay next and no end set. Anything passing is the quote's to say. */
+/**
+ * W96: whether Change plan is offered: running, with a day to pay next and no end set. Anything passing is the quote's to say.
+ * W143: never on a plan with no Sanity page (a staff plan): the list a customer is offered is the website's plans at full
+ * price. Staff change it at the desk.
+ */
 const planChangeOffered = (row: MembershipFacts): boolean =>
-  row.last_day === null && row.next_renewal_date !== null && (row.subscription_status === 'active' || (row.waiting && row.subscription_status === 'past_due'))
+  row.on_website && row.last_day === null && row.next_renewal_date !== null && (row.subscription_status === 'active' || (row.waiting && row.subscription_status === 'past_due'))
 
 function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null, planChanges: boolean): CustomerMembership {
   const status = statusOf(row)
@@ -277,7 +285,8 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null, planC
   // W92c2a (the W92c2 review's should-fix 7): an unlimited plan's card has no `creditsResetOn`, but its period's own
   // add-on credits still reset with the period (WQ201): the day, for the add-on credits.
   const unlimitedResetsOn = running && running.unlimited && running.from <= row.today && (endsOn === null || running.until < endsOn) ? running.until : null
-  const nextRenews = row.next_renewal_date !== null && row.price !== null && (endsOn === null || row.next_renewal_date < endsOn)
+  // W143: a renewal that takes nothing (a £0 staff plan's) is no payment to tell of.
+  const nextRenews = row.next_renewal_date !== null && row.price !== null && Number(row.price) > 0 && (endsOn === null || row.next_renewal_date < endsOn)
   return {
     membershipId: row.id,
     name: row.name,

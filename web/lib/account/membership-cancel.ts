@@ -9,7 +9,7 @@ import {
 import { dayMonthLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
-import { listed } from './bookings'
+import { listed, someMoney } from './bookings'
 import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as WORDS } from './words'
 import type { AccountWrite, AccountWrites } from './writes'
 
@@ -47,13 +47,23 @@ function oneAmount(payments: readonly CustomerMembershipPaymentLeft[]): string |
 }
 
 /**
+ * W143: the payments that take some money. A £0 one (a staff plan's) is no payment to make, so the words leave it out;
+ * `confirmed` still sends the Worker's list back as it came (R7).
+ */
+const paymentsToMake = (quote: CustomerMembershipCancelQuote): readonly CustomerMembershipPaymentLeft[] => quote.paymentsLeft.filter((payment) => someMoney(payment.amount))
+
+/** W143: payments are left inside the minimum term, but none takes any money. */
+const onlyFreePayments = (quote: CustomerMembershipCancelQuote): boolean => quote.paymentsLeft.length > 0 && paymentsToMake(quote).length === 0
+
+/**
  * The question: drawn, "Your membership will end on 12 November 2026, at the end of your current month." (no more
  * payments); not drawn, a yearly membership's; G20 (the lead's draft), "Your membership will end on 25 December 2026. You
  * have 1 more payment of £40 to make, on 25 November 2026."
  */
 function questionOf(quote: CustomerMembershipCancelQuote, endsOn: string): string {
   const day = yearDayLine(endsOn)
-  const payments = quote.paymentsLeft
+  const payments = paymentsToMake(quote)
+  if (onlyFreePayments(quote)) return WORDS.endsWithNoMorePayments(day)
   if (payments.length === 0) return quote.billing === 'yearly' ? WORDS.endsThisYear(day) : WORDS.endsThisMonth(day)
   const amount = oneAmount(payments)
   if (amount !== null) return WORDS.endsAfterPayments(day, payments.length, pounds(amount), listed(payments.map((payment) => yearDayLine(payment.on))))
@@ -75,8 +85,9 @@ function paymentsLeftWords(payments: readonly CustomerMembershipPaymentLeft[]): 
  */
 function noteOf(quote: CustomerMembershipCancelQuote, endsOn: string): string {
   const term = quote.minimumTerm
-  const count = quote.paymentsLeft.length
-  const first = count > 0 ? (term ? WORDS.termNotComplete(term.months, count) : null) : term?.complete ? WORDS.termComplete(term.months) : WORDS.noMorePayments
+  const count = paymentsToMake(quote).length
+  // W143: with only £0 payments left the question has said there are none to make: nothing of the term here.
+  const first = onlyFreePayments(quote) ? null : count > 0 ? (term ? WORDS.termNotComplete(term.months, count) : null) : term?.complete ? WORDS.termComplete(term.months) : WORDS.noMorePayments
   return [...(first ? [first] : []), ...(quote.dropsPlanChange ? [WORDS.planChangeDropped] : []), WORDS.bookingsFrom(dayMonthLine(endsOn)), ...(quote.endsToday ? [] : [WORDS.changeYourMind])].join(' ')
 }
 
@@ -89,7 +100,7 @@ export function membershipQuoteView(quote: CustomerMembershipCancelQuote): Membe
     question: questionOf(quote, endsOn),
     rows: [
       { key: 'ends', label: WORDS.membershipEnds, value: yearDayLine(endsOn) },
-      { key: 'payments', label: WORDS.paymentsLeft, value: paymentsLeftWords(quote.paymentsLeft) },
+      { key: 'payments', label: WORDS.paymentsLeft, value: paymentsLeftWords(paymentsToMake(quote)) },
       { key: 'credits', label: WORDS.credits, value: WORDS.usableUntilEnd },
     ],
     note: noteOf(quote, endsOn),

@@ -479,6 +479,34 @@ describe('the membership line (brief W29 items 1, 2 and 4)', () => {
       expect(cancelsSent(stripe)).toEqual([])
     })
   })
+
+  it('W143: a refund that comes to £0 (a £0 staff plan) is refused as nothing to refund, saying how to end the membership; "figures changed" only for a real change; nothing moves', async () => {
+    await onASeed(async (stripe) => {
+      const orderId = await placed({ ...monthly, payment: card })
+      const [line] = await linesOf(orderId, 'membership')
+      // The £0 plan's sale, as W142's run made it: the line took nothing.
+      await db.query('UPDATE order_line_items SET line_total = 0 WHERE id = $1', [line as string])
+      expect((await figures(orderId)).lines[0]).toMatchObject({ refundable: 0, blocked: null })
+      const creditBefore = await storeCredit()
+      const none = await refund(orderId, [line as string], 'credit')
+      expect([none.status, none.body.error?.details?.reason, none.body.error?.details?.message]).toEqual([409, 'nothing_to_refund', "There's nothing to refund on this order. To end the membership, use Cancel Membership."])
+      expect(none.body.error?.details?.figures).toBeUndefined()
+      // Staff were shown £40 and it is now £0: the figures did change.
+      const changed = await post('refunds', orderId, { lineItemIds: [line], refundMethod: 'credit', confirmed: { amount: 40 } })
+      expect([changed.status, changed.body.error?.details?.reason, changed.body.error?.details?.message]).toEqual([409, 'figures_changed', NEW_WORDS.figuresChanged])
+      expect(await membership()).toMatchObject({ status: 'active' })
+      expect(await storeCredit()).toBe(creditBefore)
+      expect([refundsSent(stripe), cancelsSent(stripe)]).toEqual([[], []])
+
+      // An order with no membership line: the first sentence alone.
+      const soapOrder = await placed({ products: [soap], payment: card })
+      const [soapLine] = await linesOf(soapOrder)
+      await db.query('UPDATE order_line_items SET line_total = 0 WHERE id = $1', [soapLine as string])
+      const soapNone = await refund(soapOrder, [soapLine as string], 'credit')
+      expect([soapNone.status, soapNone.body.error?.details?.reason, soapNone.body.error?.details?.message]).toEqual([409, 'nothing_to_refund', "There's nothing to refund on this order."])
+      expect(NEW_WORDS.nothingToRefund(false)).toBe("There's nothing to refund on this order.")
+    })
+  })
 })
 
 describe("W53 (Wayne's Q40; the W28 QA's step G note): card money is recorded on the line its payment took", () => {
