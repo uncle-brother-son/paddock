@@ -147,7 +147,7 @@ export type CheckoutProps = {
   orders?: Partial<PressDeps>
   /** W90b2 (S3): how long Pay waits for the quote (`QUOTE_WAIT_MS`), or a story's shorter wait. */
   quoteWaitMs?: number
-  /** A story's fields as typed, Pay as pressed (the problems shown), the phone summary open, Contact's step. */
+  /** A story's fields as typed, Pay as pressed (the problems shown), the phone summary open or shut at first (open unless a story says: W144, Wayne), Contact's step. */
   initial?: Partial<CheckoutFields>
   checked?: boolean
   summaryOpen?: boolean
@@ -221,7 +221,7 @@ export function Checkout({
   quoteWaitMs = QUOTE_WAIT_MS,
   initial,
   checked: checkedAtFirst = false,
-  summaryOpen: openAtFirst = false,
+  summaryOpen: openAtFirst = true,
   contactStart = 'guest',
   bagReady = false,
 }: CheckoutProps) {

@@ -93,6 +93,7 @@ type Frame = {
   quoteWaitMs?: number
   initial?: Partial<CheckoutFields>
   checked?: boolean
+  /** Left out: the page's own start, open (W144). */
   summaryOpen?: boolean
   contactStart?: CheckoutProps['contactStart']
   /** W90a3: run Lenis, as the site does for a visitor without reduced motion. */
@@ -129,7 +130,7 @@ const fakes = (): Faked => {
 /** W90b2: moves the story's sign-in on to its next state (`accounts`), as a sign-in or a log-out does. */
 let nextAccount: () => void = () => {}
 
-function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, codeRight = false, extraWaivers = {}, details = BOB }: Frame) {
+function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, codeRight = false, extraWaivers = {}, details = BOB }: Frame) {
   const [made] = useState(() => {
     // The story's bag, once: a paid order's lines then leave it, as on the site (W90b2).
     bagStore.setState({ items: bag })
@@ -206,10 +207,10 @@ function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, ini
         orders={made.orders}
         bagReady
         checked={checked}
-        summaryOpen={summaryOpen}
         contactStart={contactStart}
         {...(quoteWaitMs === undefined ? {} : { quoteWaitMs })}
         {...(initial ? { initial } : {})}
+        {...(summaryOpen === undefined ? {} : { summaryOpen })}
       />
     </main>
   )
@@ -316,7 +317,10 @@ export const NewAllSectionsSticky: Story = {
   },
 }
 
-/** Figma "New (all sections)", phone (968:11283): the ORDER SUMMARY bar under the header, the sections beneath it. */
+/**
+ * Figma "New (all sections)", phone (968:11283): the ORDER SUMMARY bar under the header, the sections beneath it. W144
+ * (Wayne, 21 Dec): the summary is open at first; a tap closes it, and another opens it again.
+ */
 export const NewAllSectionsPhone: Story = {
   name: 'New (all sections), phone',
   args: NewAllSections.args,
@@ -327,11 +331,14 @@ export const NewAllSectionsPhone: Story = {
     await canvas.findByRole('textbox', { name: 'Card number' })
     await expect(canvasElement.querySelectorAll('input:not([type="radio"], [type="checkbox"])').length).toBeGreaterThan(9)
     await expect(zoomedInto(canvasElement)).toEqual([])
-    await expect(bar).toHaveAttribute('aria-expanded', 'false')
     await expect(bar).toHaveTextContent('£193')
-    await userEvent.click(bar)
     await expect(bar).toHaveAttribute('aria-expanded', 'true')
     await expect(canvas.getByText('Contrast Therapy', { selector: 'p' })).toBeVisible()
+    await userEvent.click(bar)
+    await expect(bar).toHaveAttribute('aria-expanded', 'false')
+    await expect(canvas.queryByText('Contrast Therapy', { selector: 'p' })).toBeNull()
+    await userEvent.click(bar)
+    await expect(bar).toHaveAttribute('aria-expanded', 'true')
   },
 }
 
