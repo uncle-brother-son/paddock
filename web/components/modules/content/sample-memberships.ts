@@ -99,8 +99,24 @@ export const SAMPLE_NOTE: RichText = [
 ]
 
 export const SAMPLE_PASS_DOCUMENTS: SessionPassCard[] = [
-  { id: 'card-5', name: '5 Session', line: 'Session Pass', corePass: 'pass-5-core', allAccessPass: 'pass-5-all' },
-  { id: 'card-10', name: '10 Session', line: 'Session Pass', corePass: 'pass-10-core', allAccessPass: 'pass-10-all' },
+  { id: 'card-5', name: '5 Session', line: 'Session Pass', corePass: 'pass-5-core', allAccessPass: 'pass-5-all', benefits: [] },
+  { id: 'card-10', name: '10 Session', line: 'Session Pass', corePass: 'pass-10-core', allAccessPass: 'pass-10-all', benefits: [] },
+]
+
+/**
+ * W141 (WQ521): the same cards, 5 Session with two lines of its own (one marked for Yearly only, as a line copied from
+ * a Membership card might be: a pass lists it all the same) and an empty one (left out); 10 Session with none.
+ */
+export const SAMPLE_PASS_DOCUMENTS_WITH_LINES: SessionPassCard[] = [
+  {
+    ...(SAMPLE_PASS_DOCUMENTS[0] as SessionPassCard),
+    benefits: [
+      { key: 'b1', text: 'Book online or at the desk', showFor: 'both' },
+      { key: 'b2', text: '  ', showFor: 'both' },
+      { key: 'b3', text: 'Share it with a friend', showFor: 'yearly' },
+    ],
+  },
+  SAMPLE_PASS_DOCUMENTS[1] as SessionPassCard,
 ]
 
 const pass = (sanityId: string, level: ShopPass['level'], price: string, sessions: number, expiryMonths: number): ShopPass => ({ sanityId, level, price, sessions, expiryMonths })
@@ -109,6 +125,9 @@ const pass = (sanityId: string, level: ShopPass['level'], price: string, session
 export const SAMPLE_PASSES: ShopPass[] = [pass('pass-10-all', 'all_access', '175.00', 10, 6), pass('pass-10-core', 'core', '135.00', 10, 6), pass('pass-5-all', 'all_access', '90.00', 5, 3), pass('pass-5-core', 'core', '70.00', 5, 3)]
 
 export const SAMPLE_PASS_CARDS: PassCardView[] = passCards({ cards: SAMPLE_PASS_DOCUMENTS, passes: SAMPLE_PASSES })
+
+/** W141 (WQ521): 5 Session with its own two lines under "Valid for", 10 Session with none. */
+export const SAMPLE_PASS_CARDS_WITH_LINES: PassCardView[] = passCards({ cards: SAMPLE_PASS_DOCUMENTS_WITH_LINES, passes: SAMPLE_PASSES })
 
 /** A card whose two passes last differently: its "Valid for" line follows the pass that is chosen. */
 export const SAMPLE_PASS_CARDS_TWO_LENGTHS: PassCardView[] = passCards({

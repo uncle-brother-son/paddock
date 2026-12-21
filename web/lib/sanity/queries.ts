@@ -356,11 +356,15 @@ export const MEMBERSHIP_CARDS_QUERY = `*[_type == "membershipCard" && ${PUBLISHE
   "herdBenefits": ${benefitsAt('herdBenefits')}
 }`
 
-/** W81 (WQ84): the Session Pass cards, in their order, each with its two passes by their document ids. */
+/**
+ * W81 (WQ84): the Session Pass cards, in their order, each with its two passes by their document ids. W141 (WQ521):
+ * and its benefits, read as a Membership card's (a pass has no billing, so the site lists them all).
+ */
 export const SESSION_PASS_CARDS_QUERY = `*[_type == "sessionPassCard" && ${PUBLISHED} && defined(name)] | ${CARD_ORDER}{
   "id": _id, name, line,
   "corePass": corePass->_id,
-  "allAccessPass": allAccessPass->_id
+  "allAccessPass": allAccessPass->_id,
+  "benefits": ${benefitsAt('benefits')}
 }`
 
 /**

@@ -3,7 +3,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { painted } from '@/components/ui/story-kit'
 
-import { SAMPLE_PASS_CARDS, SAMPLE_PASS_CARDS_TWO_LENGTHS, SAMPLE_PASS_CARDS_WITH_PICTURES, SAMPLE_PASS_PICTURES } from './sample-memberships'
+import { SAMPLE_PASS_CARDS, SAMPLE_PASS_CARDS_TWO_LENGTHS, SAMPLE_PASS_CARDS_WITH_LINES, SAMPLE_PASS_CARDS_WITH_PICTURES, SAMPLE_PASS_PICTURES } from './sample-memberships'
 import { SessionPasses } from './SessionPasses'
 import { box, DESKTOP, fontsIn, inDark, MOBILE, near } from './story-parts'
 
@@ -90,6 +90,38 @@ export const ValidFor: Story = {
     await userEvent.keyboard('{ArrowUp}')
     await expect(within(ten()).getByRole('radio', { name: 'Core Off-Peak and Core times £135' })).toBeChecked()
     await expect(said(ten()).ticked).toEqual(['Valid for 6 months'])
+  },
+}
+
+/**
+ * W141 (WQ521): a card's own lines from Sanity, under "Valid for N months" in the one ticked list, drawn as a
+ * Membership card's (the same FeatureItem, 12px apart). A line with no words is left out; one marked Yearly only is
+ * listed (a pass has no billing). A card with none (10 Session) is as it was: "Valid for" alone. The Device=desktop
+ * stories above are the cards with no lines, as they have always been drawn.
+ */
+export const WithLines: Story = {
+  name: 'A card with its own lines, and one without',
+  globals: DESKTOP,
+  args: { cards: SAMPLE_PASS_CARDS_WITH_LINES },
+  play: async ({ canvasElement }) => {
+    const { cards } = parts(canvasElement)
+    await expect(cards.map((card) => said(card).ticked)).toEqual([['Valid for 3 months', 'Book online or at the desk', 'Share it with a friend'], ['Valid for 6 months']])
+    // One list, under the button: "Valid for" first, the card's lines after it, 12px apart.
+    const five = cards[0]!
+    await expect(five.querySelectorAll('[data-plan-card="included"]')).toHaveLength(1)
+    const items = [...five.querySelectorAll<HTMLElement>('[data-plan-card="included"] > [data-feature-item]')]
+    await expect(items).toHaveLength(3)
+    await expect(items.slice(1).map((item, index) => near(box(item).top - box(items[index]!).bottom))).toEqual([12, 12])
+    // Each line is drawn as "Valid for" is: a tick, then Copy 14.
+    for (const item of items) {
+      await expect(item.querySelector('svg')).not.toBeNull()
+      await expect(getComputedStyle(item.lastElementChild!).fontSize).toBe(getComputedStyle(items[0]!.lastElementChild!).fontSize)
+    }
+    // The lines stay when the other pass is chosen; only "Valid for" follows it.
+    await userEvent.click(within(five).getByText('All-Access'))
+    await expect(said(five).ticked).toEqual(['Valid for 3 months', 'Book online or at the desk', 'Share it with a friend'])
+    // The row's cards are as tall as each other, the longer list included.
+    await expect(near(box(cards[1]!).height)).toBe(near(box(five).height))
   },
 }
 

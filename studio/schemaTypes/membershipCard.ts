@@ -26,6 +26,8 @@ export const planBenefit = defineType({
       description: 'Both: always listed. Monthly only or Yearly only: listed while that billing is chosen on the site',
       options: { list: SHOW_FOR, layout: 'radio', direction: 'horizontal' },
       initialValue: 'both',
+      // W141: a Session Pass card lists its lines too (sessionPassCard.ts), but a pass has no billing: every line shows.
+      hidden: ({ document }) => document?._type === 'sessionPassCard',
     }),
   ],
   preview: {

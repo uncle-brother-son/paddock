@@ -138,7 +138,14 @@ export const HERD_BENEFITS_TITLE = 'Herd benefits'
  */
 export type PassOffer = { level: OfferLevel; pass: string; name: string; description: string; price: string; validFor: string; picture: CardPicture | null }
 
-export type PassCardView = { id: string; name: string; line: string | null; offers: PassOffer[] }
+/**
+ * A Session Pass card as the site shows it. W141 (WQ521): `benefits`, the card's own ticked lines, listed under its
+ * "Valid for" line in Sanity's order, each whatever its "Show for" says (a pass has no billing); none: only that line.
+ */
+export type PassCardView = { id: string; name: string; line: string | null; offers: PassOffer[]; benefits: PassBenefit[] }
+
+/** One of a Session Pass card's ticked lines (W141). */
+export type PassBenefit = { key: string; text: string }
 
 /** W80a's expiry as a card writes it: "Valid for 3 months". */
 export const validForLine = (months: number): string => `Valid for ${months} ${months === 1 ? 'month' : 'months'}`
@@ -157,7 +164,9 @@ export function passCards({ cards, passes, pictures = {} }: { cards: readonly Se
       if (!pass || pass.level !== SHOP_LEVEL[level]) return []
       return [{ level, pass: pass.sanityId, ...OFFER_WORDS[level], price: pounds(pass.price), validFor: validForLine(pass.expiryMonths), picture: pictureIn(pictures, pass.sanityId) }]
     })
-    return offers.length === 0 ? [] : [{ id: card.id, name: card.name.trim(), line: words(card.line), offers }]
+    // W141: a line with no words is left out, as a Membership card's is.
+    const benefits = card.benefits.flatMap((benefit): PassBenefit[] => (benefit.text.trim() ? [{ key: benefit.key, text: benefit.text.trim() }] : []))
+    return offers.length === 0 ? [] : [{ id: card.id, name: card.name.trim(), line: words(card.line), offers, benefits }]
   })
 }
 

@@ -219,8 +219,33 @@ describe('the Session Pass cards the site shows', () => {
           { level: 'core', pass: 'pass-5-core', name: 'Core', description: 'Off-Peak and Core times', price: '£70', validFor: 'Valid for 3 months', picture: null },
           { level: 'allAccess', pass: 'pass-5-all', name: 'All-Access', description: 'Every session, including Peak', price: '£90', validFor: 'Valid for 3 months', picture: null },
         ],
+        benefits: [
+          { key: 'p1', text: 'Book online or at the desk' },
+          { key: 'p2', text: 'Share it with a friend' },
+        ],
       },
     ])
+  })
+
+  // W141 (WQ521): a Session Pass card's own ticked lines, read as a Membership card's benefits (Sanity's answer: a line
+  // with no words isn't read, one of spaces is). A pass has no billing, so every line is listed, whatever its Show for.
+  it('W141 (WQ521): its own lines in their order, each trimmed, every Show for; one of spaces left out; a card with none has none', () => {
+    expect(PASS_CARDS.map((card) => card.benefits.map((benefit) => [benefit.key, benefit.showFor]))).toEqual([
+      [
+        ['p1', 'both'],
+        ['p2', 'yearly'],
+        ['p3', 'both'],
+      ],
+      [],
+    ])
+    expect(reads.sessionPassCards.query).toContain('"benefits": coalesce(benefits[defined(text)]{"key": _key, text, "showFor": select(showFor in ["monthly", "yearly"] => showFor, "both")}, [])')
+    const lines = (benefits: SessionPassCard['benefits']) => passCards({ cards: [{ ...PASS_CARDS[0]!, benefits }], passes: PASSES })[0]!.benefits
+    expect(lines([{ key: 'a', text: '  Padded  ', showFor: 'monthly' }])).toEqual([{ key: 'a', text: 'Padded' }])
+    expect(lines([])).toEqual([])
+    // The card's lines don't depend on which passes are on sale; a card not shown has none to show.
+    expect(passCards({ cards: PASS_CARDS, passes: [PASSES[1]!] })[0]!.benefits.map((benefit) => benefit.key)).toEqual(['p1', 'p2'])
+    // SessionPasses draws them after "Valid for", in the one list.
+    expect(source('components/modules/content/SessionPasses.tsx')).toContain("features={[...(chosen ? [{ key: 'valid', text: chosen.validFor }] : []), ...card.benefits]}")
   })
 
   // W90d4 (WQ183): a pass's line in the bag and the checkout's summary shows its pass type's first Sanity picture. The
@@ -407,10 +432,14 @@ describe('the Studio', () => {
     expect(desk.match(/defaultOrdering\(\[\{field: 'order', direction: 'asc'\}\]\)/g)).toHaveLength(4)
   })
 
-  it('a Membership has its name, line, two plans, benefits, Herd benefits and order; a Session Pass its name, line, two passes and order', () => {
+  it('a Membership has its name, line, two plans, benefits, Herd benefits and order; a Session Pass its name, line, two passes, benefits (W141) and order', () => {
     const fields = (file: string) => [...studioFile(file).matchAll(/defineField\(\{\s*name: '([a-zA-Z]+)'/g)].map((match) => match[1])
     expect(fields('schemaTypes/membershipCard.ts')).toEqual(['text', 'showFor', 'name', 'line', 'corePlan', 'allAccessPlan', 'benefits', 'herdBenefits', 'order'])
-    expect(fields('schemaTypes/sessionPassCard.ts')).toEqual(['name', 'line', 'corePass', 'allAccessPass', 'order'])
+    expect(fields('schemaTypes/sessionPassCard.ts')).toEqual(['name', 'line', 'corePass', 'allAccessPass', 'benefits', 'order'])
+    // W141 (WQ521): the pass's list is the Membership card's: the same Benefit lines (so the same field type, limits and
+    // checks), whose Show for a pass card hides (it has no billing).
+    expect(studioFile('schemaTypes/sessionPassCard.ts')).toMatch(/name: 'benefits',\s+title: 'Benefits',\s+type: 'array',\s+description: '[^']+',\s+of: \[defineArrayMember\(\{ type: 'planBenefit' \}\)\],\s+\}\)/)
+    expect(studioFile('schemaTypes/membershipCard.ts')).toContain("hidden: ({ document }) => document?._type === 'sessionPassCard',")
     const membership = studioFile('schemaTypes/membershipCard.ts')
     expect(membership.match(/to: \[\{ type: 'membershipPlan' \}\]/g)).toHaveLength(2)
     expect(studioFile('schemaTypes/sessionPassCard.ts').match(/to: \[\{ type: 'sessionPassType' \}\]/g)).toHaveLength(2)

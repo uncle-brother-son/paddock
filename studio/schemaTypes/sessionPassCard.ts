@@ -1,11 +1,12 @@
-import { defineField, defineType } from 'sanity'
+import { defineArrayMember, defineField, defineType } from 'sanity'
 import { TagIcon } from '@sanity/icons'
 import { cardPlansLine, checkCardPlans, type Reference } from '../lib/checks'
 
 /**
  * A Session Pass card (W81; WQ84): website only. It groups a size's two passes (5 Session - Core and 5 Session -
- * All-Access) under one name. Prices, how long a pass lasts ("Valid for 3 months") and whether it is on sale are
- * never here: the site reads them from the database by each pass. The Worker's Sanity webhook does not read this type.
+ * All-Access) under one name, with (W141) a ticked list of its own. Prices, how long a pass lasts ("Valid for 3
+ * months") and whether it is on sale are never here: the site reads them from the database by each pass. The Worker's
+ * Sanity webhook does not read this type.
  */
 export const sessionPassCard = defineType({
   name: 'sessionPassCard',
@@ -30,6 +31,15 @@ export const sessionPassCard = defineType({
       description: 'The pass sold as "All-Access" on this card. Leave empty and the card does not offer All-Access',
       validation: (rule) =>
         rule.custom((value, context) => checkCardPlans((context.document as { corePass?: Reference } | undefined)?.corePass, value as Reference | undefined, 'pass')),
+    }),
+    // W141 (WQ521): the Membership card's list (the same Benefit lines), drawn under "Valid for 3 months". A pass has
+    // no Monthly or Yearly, so a line's "Show for" is hidden here and every line is listed.
+    defineField({
+      name: 'benefits',
+      title: 'Benefits',
+      type: 'array',
+      description: 'The ticked list under the button, after "Valid for [n] months". Leave empty and only that line is shown',
+      of: [defineArrayMember({ type: 'planBenefit' })],
     }),
     defineField({
       name: 'order',

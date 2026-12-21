@@ -614,8 +614,11 @@ export const membershipCardsSchema = z.array(
 )
 export type MembershipCard = z.infer<typeof membershipCardsSchema>[number]
 
-/** W81 (WQ84): the Session Pass cards in their order, each with its two passes' document ids (null as a plan's). */
-export const sessionPassCardsSchema = z.array(z.object({ id: z.string(), name: z.string(), line: text, corePass: text, allAccessPass: text }))
+/**
+ * W81 (WQ84): the Session Pass cards in their order, each with its two passes' document ids (null as a plan's).
+ * W141 (WQ521): and its benefits, as a Membership card's.
+ */
+export const sessionPassCardsSchema = z.array(z.object({ id: z.string(), name: z.string(), line: text, corePass: text, allAccessPass: text, benefits: z.array(cardBenefitSchema) }))
 export type SessionPassCard = z.infer<typeof sessionPassCardsSchema>[number]
 
 /** W111: a document as sitemap.xml asks about it: its address, if it has one, and when it last changed. */

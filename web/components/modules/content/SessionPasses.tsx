@@ -26,9 +26,10 @@ type SessionPassesProps = SessionPassesContent & {
 /**
  * SessionPasses (W81; Figma "SessionPasses", 05 Modules > Content, 1842:48611; WQ84): the Session Pass cards
  * (MembershipPlanCard) in Sanity's order, laid out by PlanCardRow, with 120px above and below (80px below 768px).
- * Each has its line, its name, an OfferSelector for Core and for All-Access with its price, Add to bag, and one
- * ticked line, "Valid for N months": how long the pass that is chosen lasts, from the Worker's read. Core is chosen
- * at first on each card. With no card the module draws nothing.
+ * Each has its line, its name, an OfferSelector for Core and for All-Access with its price, Add to bag, and a ticked
+ * list: first "Valid for N months", how long the pass that is chosen lasts, from the Worker's read; then (W141,
+ * WQ521) the card's own lines from Sanity, in the Membership cards' style; with none, that one line. Core is chosen at
+ * first on each card. With no card the module draws nothing.
  *
  * Add to bag goes to `addToBag()` with the pass chosen (its Sanity document id): never a price. W90d4 (WQ183): the
  * line keeps the pass type's first Sanity picture, when it has one, for its box in the bag and the checkout's summary
@@ -74,7 +75,7 @@ export function SessionPasses({ heading, cards, theme, sectionId, onAdd = addToB
                   onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: bagPicture(chosen.picture), href: thisPage() })
                   track('add_to_cart', withValue([planItem('pass', card, { id: chosen.pass, level: chosen.level, price: chosen.price })]))
                 }}
-                features={chosen ? [{ key: 'valid', text: chosen.validFor }] : []}
+                features={[...(chosen ? [{ key: 'valid', text: chosen.validFor }] : []), ...card.benefits]}
               />
             ),
           }
