@@ -288,8 +288,8 @@ describe('the credits route: what a press that goes through writes', () => {
         { credit_type: 'session', amount: -1, reason: 'Added one too many', staff_id: ID.staff },
       ])
       expect(after.audit).toEqual([
-        { action: 'membership.credits_adjusted', actor_id: ID.staff, details: { creditType: 'session', amount: 2, reason: 'Goodwill after a cold sauna', before: 4, after: 6, periodId: ID.creditPeriod, used: 0, adjustmentId: expect.any(String) } },
-        { action: 'membership.credits_adjusted', actor_id: ID.staff, details: { creditType: 'session', amount: -1, reason: 'Added one too many', before: 6, after: 5, periodId: ID.creditPeriod, used: 0, adjustmentId: expect.any(String) } },
+        { action: 'membership.credits_adjusted', actor_id: ID.staff, details: { creditType: 'session', amount: 2, reason: 'Goodwill after a cold sauna', before: 4, after: 6, periodId: ID.creditPeriod, used: 0, adjustmentId: expect.any(String), email: 'queued' } },
+        { action: 'membership.credits_adjusted', actor_id: ID.staff, details: { creditType: 'session', amount: -1, reason: 'Added one too many', before: 6, after: 5, periodId: ID.creditPeriod, used: 0, adjustmentId: expect.any(String), email: 'queued' } },
       ])
       // Each audit row names its own adjustment row.
       const ids = (await db.query<{ id: string }>('SELECT id::text AS id FROM membership_credit_adjustments WHERE membership_id = $1 ORDER BY created_at, id', [ID.membership])).map((row) => row.id)
@@ -311,8 +311,8 @@ describe('the credits route: what a press that goes through writes', () => {
         { credit_type: 'addon', amount: -1, reason: 'One too many', staff_id: ID.staff },
       ])
       expect(after.audit.map((row) => row.details)).toEqual([
-        { creditType: 'addon', amount: 3, reason: 'Goodwill', before: 2, after: 5, bonus: { before: 0, after: 3 }, adjustmentId: expect.any(String) },
-        { creditType: 'addon', amount: -1, reason: 'One too many', before: 5, after: 4, bonus: { before: 3, after: 2 }, adjustmentId: expect.any(String) },
+        { creditType: 'addon', amount: 3, reason: 'Goodwill', before: 2, after: 5, bonus: { before: 0, after: 3 }, adjustmentId: expect.any(String), email: 'queued' },
+        { creditType: 'addon', amount: -1, reason: 'One too many', before: 5, after: 4, bonus: { before: 3, after: 2 }, adjustmentId: expect.any(String), email: 'queued' },
       ])
     })
   })
@@ -333,6 +333,7 @@ describe('the credits route: what a press that goes through writes', () => {
         after: 1,
         bonus: { before: 1, after: 0 },
         adjustmentId: expect.any(String),
+        email: 'queued',
       })
     })
   })

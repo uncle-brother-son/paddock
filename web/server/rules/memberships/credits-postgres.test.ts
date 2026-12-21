@@ -203,7 +203,7 @@ describe('a credit booking against an adjustment (FB7)', () => {
       (db) => placeOrder(db, creditOrder(customer, sessionId, membership), orderBy()),
       'membership_credit_periods'
     )
-    expect(result.held).toMatchObject({ answered: { period: { credits_allocated: 0, credits_used: 0 } } })
+    expect(result.held).toMatchObject({ answered: { output: { period: { credits_allocated: 0, credits_used: 0 } } } })
     expect(result.waiter).toMatchObject({ refused: 'insufficient_membership_credit' })
     expect([await allocated(period), await used(period), await ordersFor(customer)]).toEqual([0, 0, 0])
     expect(await adjustments(membership)).toEqual([-1])
@@ -271,8 +271,8 @@ describe('two adjustments at once (FB7)', () => {
       (db) => adjustMembershipCredits(db, membership, reasoned('session', 2), by()),
       'membership_credit_periods'
     )
-    expect(result.held).toMatchObject({ answered: { period: { credits_allocated: 5 } } })
-    expect(result.waiter).toMatchObject({ answered: { period: { credits_allocated: 7 } } })
+    expect(result.held).toMatchObject({ answered: { output: { period: { credits_allocated: 5 } } } })
+    expect(result.waiter).toMatchObject({ answered: { output: { period: { credits_allocated: 7 } } } })
     expect(await allocated(period)).toBe(7)
     expect(await adjustments(membership)).toEqual([1, 2])
     expect((await auditOf(membership, 'membership.credits_adjusted')).map((row) => [row['before'], row['after']])).toEqual([
@@ -297,7 +297,7 @@ describe('two adjustments at once (FB7)', () => {
       'customer_memberships'
     )
     // W92c2 (WQ201): the answer names the bonus too (none here, so the −2 came from the period's own).
-    expect(result.held).toEqual({ answered: { addon_credits_remaining: 1, bonus_addon_credits: 0 } })
+    expect(result.held).toMatchObject({ answered: { output: { addon_credits_remaining: 1, bonus_addon_credits: 0 } } })
     expect(result.waiter).toEqual({ refused: 'addon_below_zero', message: MEMBERSHIP_CREDIT_NEW_WORDS.addonBelowZero(-1) })
     expect(await addonLeft(membership)).toBe(1)
     expect(await adjustments(membership)).toEqual([-2])
@@ -312,7 +312,7 @@ describe('two adjustments at once (FB7)', () => {
     )
     expect(result.held).toHaveProperty('answered')
     // W92c2 (WQ201; Wayne, 4 Dec): staff's +1 is a bonus credit; the period's own 2 are as they were.
-    expect(result.waiter).toEqual({ answered: { addon_credits_remaining: 2, bonus_addon_credits: 1 } })
+    expect(result.waiter).toMatchObject({ answered: { output: { addon_credits_remaining: 2, bonus_addon_credits: 1 } } })
     expect([await allocated(period), await addonLeft(membership)]).toEqual([5, 2])
   })
 })
@@ -326,7 +326,7 @@ describe('an add-on credit against an adjustment, and Herd', () => {
       (db) => placeOrder(db, towelOnCredit(customer, sessionId, membership), orderBy()),
       'customer_memberships'
     )
-    expect(result.held).toEqual({ answered: { addon_credits_remaining: 0, bonus_addon_credits: 0 } })
+    expect(result.held).toMatchObject({ answered: { output: { addon_credits_remaining: 0, bonus_addon_credits: 0 } } })
     expect(result.waiter).toMatchObject({ refused: 'insufficient_addon_membership_credit' })
     expect([await addonLeft(membership), await ordersFor(customer)]).toEqual([0, 0])
   })

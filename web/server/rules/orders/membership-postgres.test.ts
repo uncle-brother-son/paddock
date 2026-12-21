@@ -408,7 +408,7 @@ describe("W92c2a (WQ203): T2 carries a replaced membership's bonus add-on credit
     const staff = await holding(second, () =>
       adjustMembershipCredits(second, old, { amount: -1, creditType: 'addon', reason: 'W92c2a race' }, { actor: { type: 'staff', id: staffId, canIssueRefunds: true }, requestId: 'w92c2a-race' })
     )
-    expect(staff.result).toEqual({ addon_credits_remaining: 0, bonus_addon_credits: 1 })
+    expect(staff.result).toMatchObject({ output: { addon_credits_remaining: 0, bonus_addon_credits: 1 } })
     const finalising = finaliseReaderOrder(first, stripe, orderId, asSystem)
     const waiter = await blockedBy(staff.pid)
     expect(await waitingOn(pg, waiter)).toEqual(['customer_memberships'])

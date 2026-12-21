@@ -5,6 +5,7 @@
 // Every one is ended with nothing sent when it is no longer so: the account closed, the membership ended, the date moved,
 // the pass or the gift card spent, voided or extended. A member's price still on its way to Stripe waits (`wait`).
 // W96: a change of plan's three are made here too, from the change's own row (plan-change-emails.ts writes theirs).
+// W149: and the one about credits staff added or removed (credit-emails.ts writes it).
 // A guest's waiver reminder is compose.ts's (`waiverStillToSign`), beside the reminder it is made like; the club's own
 // emails are compose-club.ts's.
 import 'server-only'
@@ -24,6 +25,7 @@ import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
 import { CLUB_ADDRESS, SHARED_WORDS } from '@/lib/email/parts'
 import { pounds } from '@/lib/shop/money'
 import { cardWords, greeting, linkMissing, momentLine, rendered, sessionName, someMoney, type Composed, type EmailConfig } from './compose-parts'
+import { MEMBERSHIP_ENDED_SQL } from './credit-emails'
 import { ALL_POSTED_SQL, PAYMENTS_TO_COME_SQL } from './due-emails'
 import type { OutboxRow } from './outbox'
 
@@ -106,6 +108,24 @@ export const DUE_WORDS = {
     undoneIntro: (name: string, to: string, current: string) => `Hi ${name}, your change to ${to} won’t go ahead. You’re staying on ${current}.`,
     paid: { monthly: (plan: string) => `${plan} (monthly)`, yearly: (plan: string) => `${plan} (yearly)` },
     receipt: 'View your receipt',
+    button: 'View your membership',
+  },
+  credits: {
+    subject: 'Your Paddock credits have been updated',
+    title: 'Your credits have been updated',
+    session: (count: number) => (count === 1 ? '1 session credit' : `${count} session credits`),
+    addOn: (count: number) => (count === 1 ? '1 add-on credit' : `${count} add-on credits`),
+    added: (name: string, credits: string, plan: string) => `Hi ${name}, we’ve added ${credits} to your ${plan} membership.`,
+    removed: (name: string, credits: string, plan: string) => `Hi ${name}, we’ve removed ${credits} from your ${plan} membership.`,
+    youNowHave: 'What you have now:',
+    unlimited: 'Unlimited sessions',
+    noSessions: 'No sessions left',
+    sessionsLeft: (left: number) => (left === 1 ? '1 session left' : `${left} sessions left`),
+    noAddOns: 'No add-on credits left',
+    addOnsLeft: (left: number) => (left === 1 ? '1 add-on credit left' : `${left} add-on credits left`),
+    addOnsLocked: (left: number) => `${left === 1 ? '1 add-on credit' : `${left} add-on credits`}, unlocked when you join the Herd`,
+    whenTheyRenew: 'When they renew:',
+    renewOn: (day: string) => `Your monthly credits renew on ${day}.`,
     button: 'View your membership',
   },
   herd: {
@@ -537,6 +557,53 @@ async function planChangeUndone(db: Queryable, row: OutboxRow, config: EmailConf
   })
 }
 
+// --- W149: credits staff added or removed
+
+/**
+ * What a membership has now: this month's sessions, its add-on credits (staff's bonus ones with the month's own), and the day after
+ * the last it can use them. `renews`: another month of credits starts that day.
+ */
+const CREDITS_NOW_SQL = `
+SELECT ${MEMBERSHIP_ENDED_SQL} AS ended, mcc.is_unlimited, mcc.credits_remaining AS sessions, (m.addon_credits_remaining + m.bonus_addon_credits) AS addons,
+       (LEAST(mcc.period_end, m.cancel_effective_date) + 1)::text AS until,
+       (m.subscription_status = 'active' AND (m.cancel_effective_date IS NULL OR m.cancel_effective_date > mcc.period_end)) AS renews
+  FROM customer_memberships m
+  LEFT JOIN membership_current_credits mcc ON mcc.membership_id = m.id
+ WHERE m.id = $1::uuid`
+
+/** Credits staff added or removed by hand, and what the member has now. The reason staff typed is their own, and isn't said. */
+async function creditsAdjusted(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const found = await memberOf(db, row)
+  const facts = row.details.creditsAdjusted
+  if (!('m' in found)) return found
+  if (!facts) return skip('no_row')
+  const { m, to } = found
+  const [now] = await db.query<{ ended: boolean; is_unlimited: boolean | null; sessions: number | null; addons: number; until: string | null; renews: boolean | null }>(CREDITS_NOW_SQL, [row.subject_id])
+  if (!now) return skip('membership_gone')
+  if (now.ended) return skip('membership_ended')
+  const words = DUE_WORDS.credits
+  const count = Math.abs(facts.amount)
+  const intro = (facts.amount > 0 ? words.added : words.removed)(greeting(m.first_name), facts.creditType === 'addon' ? words.addOn(count) : words.session(count), m.name)
+  // Credits that won't renew (the membership is ending, or a payment is owed) are told of with the day they go.
+  const sessions = now.is_unlimited
+    ? [words.unlimited]
+    : now.sessions === null || !now.until
+      ? []
+      : [now.sessions === 0 ? words.noSessions : now.renews ? words.sessionsLeft(now.sessions) : DUE_WORDS.planChange.sessions(now.sessions, yearDayLine(now.until))]
+  const addOns =
+    now.addons > 0 ? [m.is_herd ? words.addOnsLeft(now.addons) : words.addOnsLocked(now.addons)] : facts.creditType === 'addon' || (m.is_herd && m.addons_included > 0) ? [words.noAddOns] : []
+  const lines = [...sessions, ...addOns]
+  const renewing = now.renews && now.until && (now.is_unlimited === false || m.addons_included > 0)
+  return made(to, words.subject, {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [...(lines.length > 0 ? [{ label: words.youNowHave, lines }] : []), ...(renewing && now.until ? [{ label: words.whenTheyRenew, lines: [words.renewOn(yearDayLine(now.until))] }] : [])],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  })
+}
+
 /** Item 6: a membership in the Herd, once: its add-on credits can be spent. */
 async function herdJoined(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   const found = await memberOf(db, row)
@@ -805,6 +872,7 @@ export const DUE_COMPOSERS = {
   membership_plan_changed: planChanged,
   membership_plan_change_scheduled: planChangeScheduled,
   membership_plan_change_undone: planChangeUndone,
+  membership_credits_adjusted: creditsAdjusted,
   herd_joined: herdJoined,
   refund_confirmation: refundConfirmation,
   store_credit_added: storeCreditAdded,

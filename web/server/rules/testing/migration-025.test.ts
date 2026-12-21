@@ -119,7 +119,7 @@ describe('migration 025 (brief W37 item 4): add-on credits never below zero', ()
     expect(below).toBeInstanceOf(ApiError)
     expect((below as ApiError).message).toBe('Adjustment rejected: the membership would be left with minus 3 add-on credit(s), below zero.')
     // W92c2 (WQ201): the answer names the bonus too (none here: the −2 came from the period's own).
-    expect(await adjustMembershipCredits(db, membership, { creditType: 'addon', amount: -2, reason: 'Migration test' }, by())).toEqual({ addon_credits_remaining: 0, bonus_addon_credits: 0 })
+    expect(await adjustMembershipCredits(db, membership, { creditType: 'addon', amount: -2, reason: 'Migration test' }, by())).toMatchObject({ output: { addon_credits_remaining: 0, bonus_addon_credits: 0 } })
   })
 
   it('on a database that already has a balance below zero the migration fails and changes nothing (so the lead checks for 0 first)', async () => {

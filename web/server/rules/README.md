@@ -295,6 +295,11 @@ audit row, behind a press key, and has no switch kind (lead call L3): there is n
   locks, in their own statement. Session credits move the period's allocation **from what is there** and are refused
   below what is used; add-on credits are refused below zero (FB10; migration 025 is the database's backstop). The
   `membership_credit_adjustments` row and a `membership.credits_adjusted` audit row go in the same transaction (FB8).
+  W149 (WQ557): so does the member's email, `membership_credits_adjusted`, one for each adjustment (`email/credit-emails.ts`),
+  unless staff took "Email the customer" off (`emailCustomer` false; left out, it is on). The route sends it after commit. The audit
+  row's `email` says how it went: `queued`, `not_asked`, or why none was written (`account_closed`, `no_address`,
+  `membership_ended`, `kind_not_live` before migration 061). It says what changed and what the member has now, read as it is sent,
+  never the reason nor who pressed. Tests: `email/credit-emails.test.ts`, `testing/migration-061.test.ts`.
 - `GET memberships/:id/credit-adjustments` (getMembershipCreditAdjustments): the history, newest first. Any active
   staff member.
 - `POST memberships/:id/herd` (setMembershipHerd). Issue refunds. Under the membership's lock: true or false sets the

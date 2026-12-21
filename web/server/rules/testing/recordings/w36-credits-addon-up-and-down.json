@@ -100,6 +100,7 @@
               "after": 3,
               "before": 0
             },
+            "email": "queued",
             "amount": 3,
             "before": 2,
             "reason": "Goodwill after a cold sauna",
@@ -122,6 +123,7 @@
               "after": 2,
               "before": 3
             },
+            "email": "queued",
             "amount": -1,
             "before": 5,
             "reason": "Added one too many",
@@ -145,6 +147,59 @@
           ]
         }
       ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "membership_credits_adjusted:membership_credit_adjustments#1",
+          "kind": "membership_credits_adjusted",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-000000000010",
+          "recipient": "mo@example.com",
+          "details": {
+            "creditsAdjusted": {
+              "amount": 3,
+              "creditType": "addon"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "membership_credits_adjusted:membership_credit_adjustments#2",
+          "kind": "membership_credits_adjusted",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-000000000010",
+          "recipient": "mo@example.com",
+          "details": {
+            "creditsAdjusted": {
+              "amount": -1,
+              "creditType": "addon"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
       "removed": [],
       "tied": 0
     },

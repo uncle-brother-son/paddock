@@ -5,6 +5,7 @@ import type { Db } from '@/server/db'
 import { fixtures, insert } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { DOWN_056, SQL_056 } from './migration-056'
+import { DOWN_061 } from './migration-061'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W96: migration 056, members change plan. Written but NOT applied to live; the lead applies it, after 055, before the
@@ -85,6 +86,8 @@ describe('migration 056 (brief W96): members change plan', () => {
   it('the saved schema carries it; its Down takes it away; applied again it is the saved schema', async () => {
     const fresh = await startRealPostgres()
     try {
+      // 061's kind of email comes after 056's: taken out of the saved schema first.
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_061))
       const saved = await catalog(fresh)
       expect(await catalog()).toEqual(saved)
       await runDown()

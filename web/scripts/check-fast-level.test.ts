@@ -426,6 +426,9 @@ describe('what Level 2 checks', () => {
     const script = readFileSync(path.join(WEB, 'scripts/check-fast.mjs'), 'utf8')
     expect(script).toContain("const libTests = level === 2 ? globSync('lib/**/*.test.ts', { cwd: WEB }).sort() : []")
     expect(script).toContain('const unitTests = unitTestsToRun(changes, libTests)')
+    // W149: the web folder's type check goes by its script, which sets the memory it needs.
+    expect(script).toContain("run('tsc: web', WEB, 'npm', ['run', 'typecheck'])")
+    expect(JSON.parse(readFileSync(path.join(WEB, 'package.json'), 'utf8')).scripts.typecheck).toBe('NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit')
   })
 
   it('lint: the scripts that are still there, each from its own folder', () => {

@@ -172,6 +172,7 @@
           "details": {
             "used": 1,
             "after": 1,
+            "email": "queued",
             "amount": -3,
             "before": 4,
             "reason": "Goodwill after a cold sauna",
@@ -234,7 +235,10 @@
           "special_requests": null,
           "guests_over_18_confirmed_at": null,
           "part_refunded_amount": "0.00",
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "wix_booking_id": null,
+          "paid_elsewhere": null,
+          "wix_overlap": false
         }
       ],
       "changed": [],
@@ -251,6 +255,29 @@
           "subject_id": "orders#1",
           "recipient": "mo@example.com",
           "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "membership_credits_adjusted:membership_credit_adjustments#1",
+          "kind": "membership_credits_adjusted",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-000000000010",
+          "recipient": "mo@example.com",
+          "details": {
+            "creditsAdjusted": {
+              "amount": -3,
+              "creditType": "session"
+            }
+          },
           "attempts": 0,
           "last_error": null,
           "next_attempt_at": "<set>",

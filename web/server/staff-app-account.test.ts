@@ -65,6 +65,15 @@ describe("the staff app's step F wrappers (brief W37 item 5)", () => {
       expect(await call({ creditType: 'addon', idempotencyKey: KEY })).toEqual({ adjusted: true, addon_credits_remaining: 5 })
     })
 
+    it('W149: passes on the "Email the customer" tick, on or off, as it is given', async () => {
+      for (const emailCustomer of [true, false]) {
+        rawRequest.mockClear()
+        rawRequest.mockResolvedValue(success({ addon_credits_remaining: 5 }))
+        await call({ emailCustomer, idempotencyKey: KEY })
+        expect(sent().body).toEqual({ creditType: 'session', amount: 2, reason: 'Goodwill', emailCustomer })
+      }
+    })
+
     it('with no key from the screen it makes one of its own, a new one each call (never none: the route refuses a press without one)', async () => {
       rawRequest.mockResolvedValue(success({ addon_credits_remaining: 5 }))
       await call()
@@ -250,7 +259,14 @@ describe("the staff app's screens (brief W37 item 5), read as source", () => {
   it('MembershipCreditDialog: a press key kept after no answer or a throw, closing blocked while a press runs, the profile reloaded on close', () => {
     const dialog = source('frontend/components/MembershipCreditDialog.tsx')
     expect(dialog).toContain('pressKey.current ??= crypto.randomUUID()')
-    expect(dialog).toContain('{ membershipId: membership.id, creditType, amount: parsed, reason: reason.trim(), idempotencyKey: pressKey.current }')
+    expect(dialog).toContain('{ membershipId: membership.id, creditType, amount: parsed, reason: reason.trim(), emailCustomer, idempotencyKey: pressKey.current }')
+    // W149: "Email the customer", on at first and again after an adjustment goes through. Closing leaves it as it is, as it does the
+    // amount and the reason: a form opened again never has the tick back on by itself.
+    expect(dialog).toContain('const [emailCustomer, setEmailCustomer] = useState(true)')
+    expect(dialog.match(/setEmailCustomer\(true\)/g)).toHaveLength(1)
+    expect(dialog).toMatch(/setAmount\(''\)\s+setReason\(''\)\s+setEmailCustomer\(true\)/)
+    expect(dialog).toContain('checked={emailCustomer} disabled={saving}')
+    expect(dialog).toContain('Email the customer')
     expect(dialog).toMatch(/if \(!result \|\| result\.noAnswer\) \{\s+reloadOnClose\.current = true\s+setNoAnswerMessage\(result\?\.message \?\? NO_ANSWER_MESSAGE\)\s+return\s+\}\s+pressKey\.current = null/)
     const thrown = dialog.slice(dialog.indexOf('} catch (err) {', dialog.indexOf('async function handleSubmit')), dialog.indexOf('} finally {', dialog.indexOf('async function handleSubmit')))
     expect(thrown).toContain('reloadOnClose.current = true')

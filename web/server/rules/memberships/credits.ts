@@ -7,6 +7,7 @@ import type { AdjustMembershipCreditsInput, AdjustMembershipCreditsOutput, Membe
 import { audit } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { accountRefusal, type AccountOptions } from '@/server/rules/account/refusal'
+import { creditsAdjustedKey, queueCreditsAdjustedEmail, type CreditsEmail } from '@/server/rules/email/credit-emails'
 import { HERD_NOT_FOUND_MESSAGE, ISSUE_REFUNDS_NEEDED_MESSAGE, MEMBERSHIP_CREDIT_NEW_WORDS, MEMBERSHIP_CREDIT_WORDS } from './failure-messages'
 
 export const CREDIT_TYPES = ['session', 'addon'] as const
@@ -69,10 +70,12 @@ async function readCreditFacts(tx: Tx, membershipId: string): Promise<CreditFact
  *  - add-on: the membership's balance moved by the amount, refused below zero (FB10). W92c2 (WQ201; Wayne, 4 Dec
  *    2026): staff's add-on credits are bonus: +N adds to the bonus (kept until spent, never reset by a new period); −N
  *    takes from the bonus first, then from the period's own. The balance, before and after, is both together;
- *  - the adjustment row (membership_credit_adjustments) and a `membership.credits_adjusted` audit row.
+ *  - the adjustment row (membership_credit_adjustments) and a `membership.credits_adjusted` audit row;
+ *  - W149 (WQ557): the member's email, unless staff took the tick off (`emailCustomer` false; left out, it is on). The audit row's
+ *    `email` says whether it was written, or why not. `emails`: its key, for the route to send once this has committed.
  * The route's press key stops a repeated press adding twice (FB9). No upper limit (lead call L14).
  */
-export async function adjustMembershipCredits(db: Db, membershipId: string, input: AdjustMembershipCreditsInput, options: AccountOptions): Promise<AdjustMembershipCreditsOutput> {
+export async function adjustMembershipCredits(db: Db, membershipId: string, input: AdjustMembershipCreditsInput, options: AccountOptions): Promise<{ output: AdjustMembershipCreditsOutput; emails: string[] }> {
   if (!options.actor.canIssueRefunds) throw accountRefusal('FORBIDDEN', 'credits', 'permission_denied', MEMBERSHIP_CREDIT_WORDS.permissionDenied)
   const { amount } = input
   if (typeof amount !== 'number' || !Number.isInteger(amount) || amount === 0) {
@@ -140,6 +143,7 @@ export async function adjustMembershipCredits(db: Db, membershipId: string, inpu
       [membershipId, options.actor.id, amount, creditType, reason]
     )
     if (!adjustment) throw new Error(`The adjustment of membership ${membershipId} wasn't recorded.`)
+    const email: CreditsEmail = input.emailCustomer === false ? 'not_asked' : await queueCreditsAdjustedEmail(tx, adjustment.id, membershipId, { creditType, amount })
     await audit.record(tx, {
       actorType: options.actor.type,
       actorId: options.actor.id,
@@ -157,9 +161,10 @@ export async function adjustMembershipCredits(db: Db, membershipId: string, inpu
         ...(periodId ? { periodId, used: facts.credits_used ?? 0 } : {}),
         // W92c2: of an add-on adjustment's balance, the bonus before and after it.
         ...(bonus ? { bonus } : {}),
+        email,
       },
     })
-    return output
+    return { output, emails: email === 'queued' ? [creditsAdjustedKey(adjustment.id)] : [] }
   })
 }
 

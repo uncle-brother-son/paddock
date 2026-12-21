@@ -54,6 +54,8 @@
 //    schedule). Those, and every other email about a membership or pass from Wix, wait unclaimed until Wayne turns them on.
 //  - W96: a change of plan owes the member one email, written in the change's own transaction (plan-change-emails.ts): made,
 //    scheduled, or a scheduled one undone. Migration 056 lets the table hold the three.
+//  - W149 (WQ557): credits staff add or remove owe the member `membership_credits_adjusted`, unless staff took the tick off,
+//    written in the adjustment's own transaction (credit-emails.ts). Migration 061 lets the table hold the kind.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -75,6 +77,7 @@ import type { ConfirmedFacts, EventMovedFacts, MovedFacts } from './change-email
 import type { ReminderFacts } from './reminders'
 import type { AccountClosedFacts } from './close-emails'
 import type { CardExpiringFacts, ExpiryFacts, ExtensionFacts, PaymentDateFacts, PriceChangeFacts, RefundFacts, RenewalSoonFacts, StoreCreditFacts } from './due-emails'
+import type { CreditsAdjustedFacts } from './credit-emails'
 import type { MembershipCancelFacts } from './membership-emails'
 import type { BookingsToPayFacts, PaymentFailedFacts, RenewedFacts } from './payment-emails'
 import type { PlanChangeEmailFacts } from './plan-change-emails'
@@ -147,6 +150,8 @@ export const EMAIL_KINDS = [
   'membership_plan_changed',
   'membership_plan_change_scheduled',
   'membership_plan_change_undone',
+  // W149: migration 061 adds this one, last.
+  'membership_credits_adjusted',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -219,6 +224,8 @@ export interface OutboxRow {
     cardReminder?: CardReminderFacts
     /** W96: the change of plan one of its three is about. */
     planChange?: PlanChangeEmailFacts
+    /** W149: the credits staff added or removed. */
+    creditsAdjusted?: CreditsAdjustedFacts
   }
   attempts: number
   created_at: string
@@ -563,6 +570,7 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   membership_plan_changed: 'the customer’s change of plan email',
   membership_plan_change_scheduled: 'the customer’s change of plan is booked in email',
   membership_plan_change_undone: 'the customer’s change of plan is off email',
+  membership_credits_adjusted: 'the customer’s credits updated email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

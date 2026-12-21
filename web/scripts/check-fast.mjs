@@ -69,7 +69,8 @@ if (lint.web.length > 0) run(`lint: ${lint.web.length} changed in web`, WEB, 'np
 if (lint.studio.length > 0) run(`lint: ${lint.studio.length} changed in studio`, STUDIO, 'npx', ['eslint', '--max-warnings=0', ...lint.studio])
 
 // tsc has no notion of a changed file: a changed type can break a file that didn't change, so the whole folder is read.
-if (changedFiles.some((file) => file.startsWith('web/'))) run('tsc: web', WEB, 'npx', ['tsc', '--noEmit'])
+// The web folder's goes by its script, which gives it the memory it needs (W149: run bare, it runs out).
+if (changedFiles.some((file) => file.startsWith('web/'))) run('tsc: web', WEB, 'npm', ['run', 'typecheck'])
 if (changedFiles.some((file) => file.startsWith('studio/'))) run('tsc: studio', STUDIO, 'npx', ['tsc', '--noEmit'])
 
 // Level 2: every test under lib/, changed or not, and the changed tests elsewhere (check-fast-level.mjs says why).

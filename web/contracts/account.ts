@@ -218,6 +218,8 @@ export const adjustMembershipCreditsInputSchema = z.object({
   creditType: z.string(),
   amount: z.unknown().optional(),
   reason: looseText,
+  /** W149 (WQ557): the dialog's "Email the customer". Left out, it is on. */
+  emailCustomer: z.boolean().optional(),
 })
 export type AdjustMembershipCreditsInput = z.infer<typeof adjustMembershipCreditsInputSchema>
 export const adjustMembershipCreditsRouteInputSchema = adjustMembershipCreditsInputSchema.extend(membershipInPath)
