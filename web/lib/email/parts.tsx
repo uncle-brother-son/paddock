@@ -153,8 +153,14 @@ export function NamedLines({ name, lines }: { name: string; lines: string[] }) {
   )
 }
 
-/** "Before you arrive:" and its points (Copy 14, a bullet each, 4 between). */
-export function BeforeYouArrive({ points, top }: { points: string[]; top: number }) {
+/** W141 (WQ521): a point that starts with a label in bold ("Arrival:"), then its words. */
+export type ArrivalPoint = { label: string; text: string }
+
+/**
+ * "Before you arrive:" and its points (Copy 14, a bullet each, 4 between). W141: a point may start with its label in
+ * bold, 700 as the generic email's bold words are (most mail clients show a fallback font, which has no medium).
+ */
+export function BeforeYouArrive({ points, top }: { points: ReadonlyArray<string | ArrivalPoint>; top: number }) {
   return (
     <Block top={top}>
       <SectionTitle>{SHARED_WORDS.beforeYouArrive}</SectionTitle>
@@ -163,7 +169,16 @@ export function BeforeYouArrive({ points, top }: { points: string[]; top: number
           {points.map((point, index) => (
             <tr key={index}>
               <td style={{ ...TEXT.copy14, width: '21px', verticalAlign: 'top', paddingTop: index === 0 ? 0 : '4px', textAlign: 'center' }}>•</td>
-              <td style={{ ...TEXT.copy14, verticalAlign: 'top', paddingTop: index === 0 ? 0 : '4px' }}>{point}</td>
+              <td style={{ ...TEXT.copy14, verticalAlign: 'top', paddingTop: index === 0 ? 0 : '4px' }}>
+                {typeof point === 'string' ? (
+                  point
+                ) : (
+                  <>
+                    <strong style={{ fontWeight: 700 }}>{point.label}</strong>
+                    {` ${point.text}`}
+                  </>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

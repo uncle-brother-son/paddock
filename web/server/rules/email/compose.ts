@@ -656,12 +656,9 @@ export function orderConfirmationProps(
   ]
   // W103: with no card's details known (cash, or an older card payment), what paid, as the confirmation page says it.
   const card = cardWords(order.card) ?? (order.paidBy === 'card' ? CARD_WORDS.cardPaid : order.paidBy === 'cash' ? CARD_WORDS.cashPaid : null)
-  // W90d4 (WQ178): an event's guest counts only when their place is asked for a waiver: one asked for none (the
-  // event's disclaimer switched off, no waiver of its own) is emailed no link, so the line would not be true for them.
-  const asked = (a: { waiverSigned: boolean | null; eventWaiverSigned: boolean | null }) => a.waiverSigned !== null || a.eventWaiverSigned !== null
-  const guests =
-    order.bookings.some((b) => b.seats.some((seat) => !seat.holder && seat.email)) || order.events.some((e) => e.attendees.some((a) => !a.holder && a.email && !a.cancelled && asked(a)))
-  const visits = order.bookings.length > 0 ? ORDER_CONFIRMATION_WORDS.sessionPoints : order.events.length > 0 ? ORDER_CONFIRMATION_WORDS.eventPoints : null
+  // W141 (WQ521): a session's points (an event's with no session); Guest waivers is one of them for every booking, so
+  // whether a guest was emailed a link no longer changes them.
+  const visit = order.bookings.length > 0 ? 'session' : order.events.length > 0 ? 'event' : null
   return {
     site: links.site,
     orderNumber: head.orderNumber,
@@ -673,7 +670,7 @@ export function orderConfirmationProps(
     cards,
     priceLines,
     total: { note: card && someMoney(totals.totalPaid) ? `(${card})` : null, value: pounds(totals.totalPaid) },
-    beforeYouArrive: visits ? [...visits, ...(guests ? [ORDER_CONFIRMATION_WORDS.guestsPoint] : [])] : null,
+    visit,
   }
 }
 

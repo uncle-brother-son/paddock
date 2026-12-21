@@ -25,7 +25,7 @@ const confirmation = () =>
       cards: [{ title: 'Contrast Therapy', tag: 'Upcoming', subline: '08:00 - Thursday 12 November - 60 min', rows: [{ name: 'Your place', note: '(Waiver accepted)', value: '1 credit' }], actions: [{ label: 'Add to calendar', href: `${site}/x` }] }],
       priceLines: [{ name: 'Subtotal', value: '£168' }],
       total: { note: '(Visa •••• 1234)', value: '£161' },
-      beforeYouArrive: [...ORDER_CONFIRMATION_WORDS.sessionPoints],
+      visit: 'session',
     })
   )
 const invite = () => render(createElement(GuestWaiverInviteEmail, { site, guestFirstName: 'Jim', bookedBy: 'Bob Test', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl: `${site}/waiver#l`, eventWaiver: false }))
@@ -63,7 +63,7 @@ describe('the checkout emails in mail clients (W89f item 4)', () => {
       expect(at.every((index) => index >= 0)).toBe(true)
       expect(at).toEqual([...at].sort((a, b) => a - b))
     }
-    inOrder((await confirmation()).replaceAll('&amp;', '&'), ['Thanks for your order', 'Here’s everything in your order.', 'We’ll email you tracking details', 'View your order', 'Order number: PAD-10482', 'Contrast Therapy', 'Subtotal', 'Total paid', 'Download receipt', 'Get help with this order', 'Before you arrive:', 'Find us at:', CLUB_ADDRESS, SHARED_WORDS.help])
+    inOrder((await confirmation()).replaceAll('&amp;', '&'), ['Thanks for your order', 'Here’s everything in your order.', 'We’ll email you tracking details', 'View your order', 'Order number: PAD-10482', 'Contrast Therapy', 'Subtotal', 'Total paid', 'Download receipt', 'Get help with this order', 'Before you arrive:', 'Make a day of it', 'Find us at:', CLUB_ADDRESS, SHARED_WORDS.help])
     inOrder(await invite(), ['Sign your waiver', 'Hi Jim, Bob Test has booked you into a session at the Paddock.', 'Your session:', 'Contrast Therapy', 'Everyone needs to sign a waiver before their session. It only takes a minute.', 'Sign waiver', 'Before you arrive:', 'Find us at:', SHARED_WORDS.help])
     inOrder((await signed()).replace(/<!-- -->/g, ''), ['Your waiver is signed', 'Thanks Jim, you’re all set for your session at the Paddock.', 'Your session:', 'You can view the waiver you signed', '>here</a><span data-skip-in-text="true">.</span>', 'Add to calendar', 'Before you arrive:', 'Find us at:'])
     expect(await invite()).toContain(`href="${CLUB_MAP_URL.replaceAll('&', '&amp;')}"`)

@@ -2,7 +2,9 @@
 // confirmation" (desktop 1194:48829, mobile 1205:26393). In Figma's order: the title and intro; the tracking line only
 // when something is posted; View your order; the order number; a PurchaseCard for each thing bought (sessions, events,
 // products, gift cards, a membership, a pass); the totals; Download receipt and Get help with this order; "Before you
-// arrive" and "Find us" only with a session or an event (the guests' waiver point only with guests); the help line.
+// arrive", "Make a day of it" and "Find us" only with a session or an event; the help line. W141 (WQ521): "Before you
+// arrive" is the client's (each point's label in bold, Guest waivers on every booking) and "Make a day of it" is new,
+// in the email's own section and paragraph styles (Figma draws neither).
 // Never a gift card's code (L12): a gift card's card says only where it was sent.
 //
 // The template is given everything as words (compose.ts makes them from the order read, order-view.ts); it works
@@ -11,10 +13,34 @@
 // (server/rules/email/pictures.ts); a session or a pass, or a picture Sanity didn't give in time, leaves the box empty, as
 // Figma draws it for a session.
 // W89f2 (WQ147): the card (`PurchaseCardBlock`) is also the membership welcome's (generic-email.tsx).
-import { Img, Section, Text } from 'react-email'
+import { Img, Link, Section, Text } from 'react-email'
 import { Fragment } from 'react'
 import { EMAIL_COLOURS } from './sign-in-code'
-import { BeforeYouArrive, between, Block, EmailButton, EmailFrame, FindUs, HelpLine, MORE_COLOURS, MUTED, px, TEXT, Title, TRIM } from './parts'
+import { BeforeYouArrive, between, Block, EmailButton, EmailFrame, FindUs, HelpLine, MORE_COLOURS, MUTED, px, SectionTitle, TEXT, Title, TRIM, type ArrivalPoint } from './parts'
+
+/** What the order books in, for "Before you arrive" and "Make a day of it": a session (with or without an event) or an event alone. */
+export type Visit = 'session' | 'event'
+
+/** The blog and the Contact page, where "Make a day of it" sends a reader (docs/url-map.md). */
+export const DAY_OF_IT_PATHS = { website: '/blog', contact: '/contact' } as const
+
+/**
+ * W141 (WQ521): the client's "Before you arrive", word for word, each label in bold. For an event, Arrival says
+ * "event" where it says "session" ("before your event starts"); every other point is the same.
+ */
+function arrivalPoints(visit: Visit): ArrivalPoint[] {
+  return [
+    {
+      label: 'Arrival:',
+      text: `Please aim to arrive 10 minutes before ${visit === 'session' ? 'your session' : 'your event starts'} to allow time to check in, but no earlier. Please note that arriving late will reduce your ${visit} time.`,
+    },
+    { label: 'What to bring:', text: 'Swimwear, indoor footwear and two towels – one to sit on in the sauna and one to dry yourself with afterwards. Towels and robes are available to hire on site.' },
+    { label: 'Parking:', text: 'Limited parking is available on site. If our car park is full, additional on-street parking is available on Parrock Lane. Please park considerately and keep access clear.' },
+    { label: 'Changing facilities:', text: 'Changing facilities and showers are available on site.' },
+    { label: 'Make the most of your visit:', text: 'You can add smoothies, hot chocolates, towel hire and robe hire to your booking in advance by logging into your account.' },
+    { label: 'Guest waivers:', text: 'Please ensure that everyone attending has completed their waiver before arriving.' },
+  ]
+}
 
 /** Figma's words, and the lead's drafts where Figma has none (WQ139: Wayne approves them on the preview). */
 export const ORDER_CONFIRMATION_WORDS = {
@@ -27,10 +53,25 @@ export const ORDER_CONFIRMATION_WORDS = {
   downloadReceipt: 'Download receipt',
   getHelp: 'Get help with this order',
   totalPaid: 'Total paid',
-  sessionPoints: ['Arrive 10 minutes before your session to check in.', 'Bring swimwear and a water bottle. Towels and robes can be hired.'],
-  /** Draft (WQ139): an order with an event and no session. */
-  eventPoints: ['Arrive 10 minutes before your event starts to check in.', 'Bring swimwear and a water bottle. Towels and robes can be hired.'],
-  guestsPoint: 'Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.',
+  /** W141 (WQ521): the client's points for a session, each label in bold. Guest waivers is for everyone, guests or not. */
+  sessionPoints: arrivalPoints('session'),
+  /** An order with an event and no session: the same points, Arrival's words about the event. */
+  eventPoints: arrivalPoints('event'),
+  /** W141 (WQ521): the client's "Make a day of it", after the points, with a session or an event. */
+  dayOfIt: {
+    heading: 'Make a day of it',
+    intro: 'Nestled in the Yorkshire countryside, just above Hebden Bridge, The Paddock is the perfect place to slow down, unwind and reconnect.',
+    /** The paragraph with the two links: the words before, between and after "Visit our website" and "get in touch". */
+    local: (visit: Visit) => ({
+      before: `If you’re visiting from further afield or fancy exploring the local area before or after your ${visit}, we’d love to share our favourite walks, places to eat and hidden gems. `,
+      website: 'Visit our website',
+      between: ' or simply ',
+      contact: 'get in touch',
+      after: ' for a few local recommendations.',
+    }),
+    welcome: 'We look forward to welcoming you to The Paddock soon.',
+    signOff: 'The Paddock Wellness Club Team',
+  },
 } as const
 
 /** A line of a card: a name, a muted note after it, a figure at the right. */
@@ -70,8 +111,8 @@ export interface OrderConfirmationProps {
   cards: PurchaseCard[]
   priceLines: CardRow[]
   total: { note: string | null; value: string }
-  /** The points of "Before you arrive", with "Find us": only with a session or an event. */
-  beforeYouArrive: string[] | null
+  /** What the order books in: "Before you arrive", "Make a day of it" and "Find us" for it; null with no session or event. */
+  visit: Visit | null
 }
 
 const rowGap = Math.max(0, between('copy12', 'copy12', 8))
@@ -174,6 +215,37 @@ export function PurchaseCards({ cards }: { cards: PurchaseCard[] }) {
   )
 }
 
+/**
+ * W141 (WQ521): "Make a day of it", as the emails draw a section: its heading in Label 12 (as "Before you arrive:"),
+ * its paragraphs in Copy 14 16 under it and 8 apart (as `Lines`). "Visit our website" goes to the blog and "get in
+ * touch" to the Contact page, underlined in the paragraph's own style, as the signed waiver copy's link is.
+ */
+function DayOfIt({ site, visit, top }: { site: string; visit: Visit; top: number }) {
+  const words = ORDER_CONFIRMATION_WORDS.dayOfIt
+  const local = words.local(visit)
+  const link = { ...TEXT.copy14, textDecoration: 'underline' } as const
+  const paragraph = (index: number) => ({ ...TEXT.copy14, paddingTop: px(index === 0 ? between('label12', 'copy14', 16) : 8) })
+  return (
+    <Block top={top}>
+      <SectionTitle>{words.heading}</SectionTitle>
+      <Text style={paragraph(0)}>{words.intro}</Text>
+      <Text style={paragraph(1)}>
+        {local.before}
+        <Link href={`${site}${DAY_OF_IT_PATHS.website}`} style={link}>
+          {local.website}
+        </Link>
+        {local.between}
+        <Link href={`${site}${DAY_OF_IT_PATHS.contact}`} style={link}>
+          {local.contact}
+        </Link>
+        {local.after}
+      </Text>
+      <Text style={paragraph(2)}>{words.welcome}</Text>
+      <Text style={paragraph(3)}>{words.signOff}</Text>
+    </Block>
+  )
+}
+
 export function OrderConfirmationEmail(props: OrderConfirmationProps) {
   const words = ORDER_CONFIRMATION_WORDS
   return (
@@ -211,9 +283,10 @@ export function OrderConfirmationEmail(props: OrderConfirmationProps) {
           </EmailButton>
         ) : null}
       </Block>
-      {props.beforeYouArrive ? (
+      {props.visit ? (
         <>
-          <BeforeYouArrive points={props.beforeYouArrive} top={32 - 8 - TRIM.label12.top} />
+          <BeforeYouArrive points={props.visit === 'session' ? words.sessionPoints : words.eventPoints} top={32 - 8 - TRIM.label12.top} />
+          <DayOfIt site={props.site} visit={props.visit} top={between('copy14', 'label12')} />
           <FindUs site={props.site} top={between('copy14', 'label12')} />
           <HelpLine top={between('copy12', 'copy12')} />
         </>

@@ -620,7 +620,7 @@ describe('W89f: what the emails hold', () => {
     expect(`${confirmation.email.html}${confirmation.email.text}`).not.toContain('PWC-W89F7731')
   })
 
-  it("the order confirmation, as Figma draws it: the words, the order number, View your order and Download receipt by the order's link, Get help by email, each card, the totals and the card; Before you arrive and Find us with a session; the guests' line with guests; the tracking line only when something is posted; an .ics for the session", async () => {
+  it("the order confirmation, as Figma draws it: the words, the order number, View your order and Download receipt by the order's link, Get help by email, each card, the totals and the card; Before you arrive, Make a day of it and Find us with a session (W141: Guest waivers with or without guests); the tracking line only when something is posted; an .ics for the session", async () => {
     const [first] = await db.query<{ order_id: string; number: string }>("SELECT r.order_id, 'PAD-' || o.order_number AS number FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id JOIN orders o ON o.id = r.order_id WHERE gc.code = 'PWC-W89F7731'")
     const made = await composed(await claimed(`order_confirmation:${first?.order_id}`))
     if (made.kind !== 'email') throw new Error('no email')
@@ -640,7 +640,9 @@ describe('W89f: what the emails hold', () => {
       'Total paid',
       '(Visa •••• 4242)',
       'Before you arrive:',
-      'Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.',
+      // W141 (WQ521): the client's points (each label in bold), then Make a day of it, before Find us.
+      '<strong style="font-weight:700">Guest waivers:</strong> Please ensure that everyone attending has completed their waiver before arriving.',
+      'Make a day of it',
       'Find us at:',
       'The Paddock, Old Town, Hebden Bridge, HX7 8SW',
       'If you have any questions, you can contact us by replying to this email.',
@@ -668,13 +670,15 @@ describe('W89f: what the emails hold', () => {
     const again = await composed(await claimed(`order_confirmation:${first?.order_id}`))
     expect(again.kind === 'email' && again.email.html).toBe(made.email.html)
 
-    // A session only, nothing posted, no guests: no tracking line, no guests' line; Find us still there.
+    // A session only, nothing posted, no guests: no tracking line; Find us still there. W141 (WQ521): Guest waivers too
+    // (the client's words are for everyone), and the old guests-only line nowhere.
     const plain = await placed({ bookings: [booking(day(13), [you('Uma Plain')])], contact: { email: emailFor('uma') } }, null)
     await paid(plain)
     const plainMade = await composed(await claimed(`order_confirmation:${plain.orderId}`))
     if (plainMade.kind !== 'email') throw new Error('no email')
     expect(plainMade.email.html).not.toContain('tracking details')
     expect(plainMade.email.html).not.toContain('Your guests need to sign')
+    expect(plainMade.email.html).toContain('Guest waivers:</strong> Please ensure that everyone attending')
     expect(plainMade.email.html).toContain('Find us at:')
   })
 
@@ -1197,9 +1201,16 @@ describe("W90d3 (W90d2 noticed 1): every email's plain-text version", () => {
       'Standard UK Delivery £4.95',
       'Gift card •••• 7731 −£5',
       'Total paid (Visa •••• 4242) £144.95',
-      '• Arrive 10 minutes before your session to check in.',
-      '• Bring swimwear and a water bottle. Towels and robes can be hired.',
-      '• Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.',
+      // W141 (WQ521): the client's points, a point a line, each label first.
+      '• Arrival: Please aim to arrive 10 minutes before your session to allow time to check in, but no earlier. Please note that arriving late will reduce your session time.',
+      '• What to bring: Swimwear, indoor footwear and two towels – one to sit on in the sauna and one to dry yourself with afterwards. Towels and robes are available to hire on site.',
+      '• Parking: Limited parking is available on site. If our car park is full, additional on-street parking is available on Parrock Lane. Please park considerately and keep access clear.',
+      '• Changing facilities: Changing facilities and showers are available on site.',
+      '• Make the most of your visit: You can add smoothies, hot chocolates, towel hire and robe hire to your booking in advance by logging into your account.',
+      '• Guest waivers: Please ensure that everyone attending has completed their waiver before arriving.',
+      'Make a day of it',
+      'If you’re visiting from further afield or fancy exploring the local area before or after your session, we’d love to share our favourite walks, places to eat and hidden gems. Visit our website https://paddock.test/blog or simply get in touch https://paddock.test/contact for a few local recommendations.',
+      'The Paddock Wellness Club Team',
     ]) {
       expect(lines, line).toContain(line)
     }
