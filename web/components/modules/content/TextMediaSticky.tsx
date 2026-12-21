@@ -27,9 +27,9 @@ const PLACE = {
 
 /**
  * The room between a run-in heading and the first word after it: Figma's Homepage mobile (1678:6640) leaves it with
- * spaces typed before the words, which come to about 24px there. From 768px only (W145).
+ * spaces typed before the words, which come to about 24px there. From 1280px only (W145b).
  */
-const RUN_IN_GAP = 'md:mr-24'
+const RUN_IN_GAP = 'xl:mr-24'
 
 /** How wide the picture is drawn from 768px: 8 of the grid's 24 columns (small), or 9 (big). */
 const MEDIA_SIZES = { small: '33vw', big: '38vw' } as const
@@ -43,9 +43,10 @@ type TextMediaStickyProps = TextMediaStickyContent & {
  * TextMediaSticky (W80; Figma "TextMediaSticky", 1340:41787): words that stay in place while a taller picture or
  * video (4 by 5; Figma "Media") scrolls past beside them, with 120px above and below (80px below 768px).
  * - Size=small: a heading in Label 12, text in H2 and a button (Button, Type=secondary), 40px apart.
- * - Size=big, below 768px (W145; WQ540, Wayne, 21 Dec; Figma's CopyWrapper, 1340:41785 and 1627:12126): the same
- *   three, 40px apart, with the text in H1.
- * - Size=big, from 768px: the text in H1 and, 80px under it, the button. The heading (Label 12) runs in at the start of
+ * - Size=big, below 1280px: the same three, 40px apart, with the text in H1. On phones it is Figma's own drawing (W145;
+ *   WQ540, Wayne, 21 Dec; CopyWrapper, 1340:41785 and 1627:12126); from 768px (W145b; WQ541) it is there because a long
+ *   heading left no room beside it for the text's first word, which dropped under it and touched it.
+ * - Size=big, from 1280px (`xl`, where the booking row turns too): the text in H1 and, 80px under it, the button. The heading (Label 12) runs in at the start of
  *   the text's first line and the text goes on after it, then wraps under it at the text's whole width (WQ89, Wayne,
  *   27 Nov). It is a real run-in: the heading stands before the text and is floated to the left, its capitals level
  *   with the text's, with no spaces typed into the words. It is one h2 at every width, read before the text.
@@ -62,11 +63,11 @@ export function TextMediaSticky({ heading, text, button, media, size, flip, them
   const headingId = useId()
   const place = PLACE[size][flip ? 'yes' : 'no']
   const big = size === 'big'
-  // Size=big: from 768px the heading runs in at the start of the text's first line (WQ89); below, it is above the text
-  // (W145). With no text it stands alone.
+  // Size=big: from 1280px the heading runs in at the start of the text's first line (WQ89); below, it is above the text
+  // (W145, W145b). With no text it stands alone.
   const runIn = big && text.length > 0
   const headingElement = heading ? (
-    <h2 id={headingId} data-text-media="heading" className={`text-label-12 text-text-primary ${runIn ? `md:float-left ${RUN_IN_GAP}` : ''}`}>
+    <h2 id={headingId} data-text-media="heading" className={`text-label-12 text-text-primary ${runIn ? `xl:float-left ${RUN_IN_GAP}` : ''}`}>
       {heading}
     </h2>
   ) : null
@@ -82,9 +83,9 @@ export function TextMediaSticky({ heading, text, button, media, size, flip, them
     >
       <Grid className="gap-y-80">
         <div className={`md:row-start-1 ${place.copy}`}>
-          <div data-text-media="copy" className={`flex flex-col items-start md:motion-safe:sticky md:top-[max(80px,var(--header-room))] gap-40 ${big ? 'md:gap-80' : ''}`}>
+          <div data-text-media="copy" className={`flex flex-col items-start md:motion-safe:sticky md:top-[max(80px,var(--header-room))] gap-40 ${big ? 'xl:gap-80' : ''}`}>
             {runIn ? (
-              <div className="flex flex-col gap-40 md:block">
+              <div className="flex flex-col gap-40 xl:block">
                 {headingElement}
                 <LeadText paragraphs={text} size="h1" />
               </div>

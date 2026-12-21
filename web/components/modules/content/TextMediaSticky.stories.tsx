@@ -10,6 +10,11 @@ import { TextMediaSticky } from './TextMediaSticky'
 // Figma "TextMediaSticky" (05 Modules > Content, 1340:41787): a story for each of Figma's eight variants, under
 // Figma's name for it, in Light and in Dark.
 
+/** Not drawn in Figma: a small laptop or a tablet on its side, and the two sides of the 1280px turn (W145b). */
+const TABLET = { viewport: { value: 'w1024', isRotated: false } }
+const AT_1279 = { viewport: { value: 'w1279', isRotated: false } }
+const AT_1280 = { viewport: { value: 'w1280', isRotated: false } }
+
 const MEDIA = { picture: samplePicture(400, 500), video: null }
 
 const meta = {
@@ -36,7 +41,7 @@ const parts = (canvasElement: HTMLElement) => {
 
 type Place = { left: number; width: number }
 
-/** From 768px, the room between the heading and the first word (Figma left it with spaces: about 24px after its last letter). */
+/** From 1280px, the room between the heading and the first word (Figma left it with spaces: about 24px after its last letter). */
 const RUN_IN_GAP_PX = 24
 
 /** Where each line of a text starts: the box of its first letter, line by line, top to bottom. */
@@ -62,8 +67,8 @@ const linesOf = (text: HTMLElement): DOMRect[] => {
  * - From 768px they share a row, each starting at the section's padding.
  * - Below, the words come first and the picture 80px under them; with Size=big and Flip=yes the picture comes first.
  * - Size=small: the heading in Label 12, 40px under it the text in H2, 40px under that the button.
- * - Size=big, below 768px: the same, 40px apart, with the text in H1 (W145).
- * - Size=big, from 768px: the text in H1 and, 80px under it, the button; the heading runs in at the start of its first
+ * - Size=big, below 1280px: the same, 40px apart, with the text in H1 (W145, W145b).
+ * - Size=big, from 1280px: the text in H1 and, 80px under it, the button; the heading runs in at the start of its first
  *   line (WQ89).
  */
 const variant = (globals: typeof DESKTOP, size: 'small' | 'big', flip: boolean, copyAt: Place, mediaAt: Place): Story => ({
@@ -72,7 +77,9 @@ const variant = (globals: typeof DESKTOP, size: 'small' | 'big', flip: boolean, 
   play: async ({ canvas, canvasElement }) => {
     const { section, copy, heading, text, button, media } = parts(canvasElement)
     await fontsIn(heading, text)
-    const desktop = globals === DESKTOP
+    // From 768px the two share a row; from 1280px Size=big's heading runs in.
+    const desktop = globals !== MOBILE
+    const runsIn = size === 'big' && globals === DESKTOP
     const padding = desktop ? 120 : 80
     await expect([section.dataset.size, section.dataset.flip]).toEqual([size, flip ? 'yes' : 'no'])
     await expect(canvas.getByRole('region', { name: 'Header' })).toBe(section)
@@ -91,19 +98,19 @@ const variant = (globals: typeof DESKTOP, size: 'small' | 'big', flip: boolean, 
       await expect(canvas.getAllByRole('heading')).toEqual([heading])
       const lines = linesOf(text)
       await expect(near(lines[1]!.left)).toBe(near(box(text).left))
-      if (desktop) {
+      if (runsIn) {
         // WQ89: the heading (Label 12) runs in at the start of the first line, its capitals level with the text's; the
         // first word comes 24px after it, and the next line starts at the text's own left edge.
         await expect(near(box(button).top - box(text).bottom)).toBe(80)
         await expect([near(box(heading).left), near(box(heading).top)]).toEqual([near(box(text).left), near(box(text).top)])
         await expect(near(lines[0]!.left - box(heading).right)).toBe(RUN_IN_GAP_PX)
       } else {
-        // W145 (Figma's CopyWrapper): the heading on its own line above the text, then the button, 40px apart.
+        // W145, W145b (Figma's CopyWrapper): the heading on its own line above the text, then the button, 40px apart.
         await expect([near(box(text).top - box(heading).bottom), near(box(button).top - box(text).bottom)]).toEqual([40, 40])
         await expect([near(box(heading).left), near(lines[0]!.left)]).toEqual([near(box(text).left), near(box(text).left)])
       }
     }
-    const first = size === 'big' && desktop ? text : heading
+    const first = runsIn ? text : heading
     if (desktop) {
       // One row: the words and the picture both start at the section's padding.
       await expect([near(box(first).top - box(section).top), near(box(media).top - box(section).top), near(box(section).bottom - box(media).bottom)]).toEqual([padding, padding, padding])
@@ -147,6 +154,52 @@ export const DesktopBigFlipDark: Story = { ...inDark(DesktopBigFlip), name: 'Dev
 /** Device=mobile, Flip=yes, Size=big (1627:12126): the picture first, then the words. */
 export const MobileBigFlip: Story = { ...variant(MOBILE, 'big', true, { left: 16, width: 358 }, { left: 16, width: 358 }), name: 'Device=mobile, Flip=yes, Size=big' }
 export const MobileBigFlipDark: Story = { ...inDark(MobileBigFlip), name: 'Device=mobile, Flip=yes, Size=big (Dark)' }
+
+/**
+ * W145b (WQ541): Size=big between a phone and 1280px. The columns, the picture and the sticking are the desktop's; the
+ * heading and the two 40px gaps are the phone's.
+ */
+const onATablet = (story: Story): Story => ({
+  ...story,
+  play: async (context) => {
+    await story.play!(context)
+    const copy = getComputedStyle(parts(context.canvasElement).copy)
+    await expect([copy.position, copy.top]).toEqual(['sticky', '80px'])
+  },
+})
+export const TabletBig: Story = { ...onATablet(variant(TABLET, 'big', false, { left: 16, width: 408.66 }, { left: 641, width: 367 })), name: 'Size=big at 1024, Flip=no' }
+export const TabletBigFlip: Story = { ...onATablet(variant(TABLET, 'big', true, { left: 599.33, width: 408.67 }, { left: 16, width: 367 })), name: 'Size=big at 1024, Flip=yes' }
+
+/**
+ * W145b (WQ541): Exclusive Hire's longest heading, which touched the text between 768 and about 1048px: there the
+ * heading is above the text. It runs in from 1280px, where the text's first word has room beside it.
+ */
+const longHeading = (globals: typeof DESKTOP): Story => ({
+  globals,
+  args: {
+    size: 'big',
+    flip: true,
+    heading: 'Bespoke Gatherings & Brand Experiences',
+    text: [{ key: 'p1', text: 'Wellness workshops, sports clubs, creators, brand collaborations and intimate events, tailored around what the group needs.' }],
+    button: { text: 'Contact us', href: '/contact' },
+  },
+  play: async ({ canvasElement }) => {
+    const { heading, text, button } = parts(canvasElement)
+    await fontsIn(heading, text)
+    const first = linesOf(text)[0]!
+    if (globals === AT_1280) {
+      await expect(near(box(heading).top)).toBe(near(box(text).top))
+      await expect(near(first.left - box(heading).right)).toBe(RUN_IN_GAP_PX)
+      await expect(near(box(button).top - box(text).bottom)).toBe(80)
+    } else {
+      await expect([near(box(text).top - box(heading).bottom), near(box(button).top - box(text).bottom)]).toEqual([40, 40])
+      await expect(near(first.left)).toBe(near(box(heading).left))
+    }
+  },
+})
+export const LongHeadingAt1024: Story = { ...longHeading(TABLET), name: 'Size=big, a long heading at 1024' }
+export const LongHeadingAt1279: Story = { ...longHeading(AT_1279), name: 'Size=big, a long heading at 1279' }
+export const LongHeadingAt1280: Story = { ...longHeading(AT_1280), name: 'Size=big, a long heading at 1280' }
 
 /**
  * The words stick (Figma's StickyColumn): they start level with the picture's top and, once the page has scrolled
