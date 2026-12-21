@@ -92,6 +92,17 @@ export function Confirmation({ orderId, helpEmail, askPictures, ...seams }: Conf
   const { state, retry } = useOrderRead(orderId, seams)
   const bagHolds = useStore(bagStore, (bag) => bag.items.length > 0)
 
+  // W141 (the W140 report's noticed 1): a paid order can give a signed-in customer an account section they hadn't when
+  // they signed in (Bookings and Orders, after a first purchase), and the frame learns "who am I" only once a visit and
+  // at each sign-in. So who is signed in is asked again once the paid order is drawn: "Go to your account" then opens a
+  // menu with them in it. The answer is the frame's own (SignInHost); nothing here waits for it.
+  const { check } = account
+  const signedIn = account.state.status === 'signed_in'
+  const confirmed = state.status === 'confirmed'
+  useEffect(() => {
+    if (confirmed && signedIn) void check()
+  }, [confirmed, signedIn, check])
+
   // Not paid, and the bag is as it was: back to the checkout, where the customer can pay again (W90b report, point 4).
   const backToCheckout = state.status === 'not_paid' && bagHolds
   useEffect(() => {

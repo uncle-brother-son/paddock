@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { AccountShell } from '@/components/account/AccountShell'
 import { heardByMeta, heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import type { OrderView, OrderViewOutput } from '@/contracts/order-view'
+import type { AccountSection } from '@/contracts/sign-in'
 import { PURCHASES_KEY } from '@/lib/analytics/purchase'
 import { ORDER_VIEW_ADDRESS, type OrderAsk, type OrderRead } from '@/lib/confirmation/api'
 import { orderTokenKey } from '@/lib/confirmation/link'
@@ -603,5 +605,81 @@ export const TheTokenNeverLeavesInAnAddress: Story = {
       window.fetch = realFetch
       window.sessionStorage.removeItem(orderTokenKey(SAMPLE_ORDER_ID))
     }
+  },
+}
+
+/** W141: "who am I" as learned when the customer signed in at the checkout, before their first order was paid. */
+const SIGNED_IN_AT_CHECKOUT: AccountSection[] = ['dashboard', 'details', 'preferences']
+/** What asking again answers once it is paid (W140's account-dashboard-links test: Bookings once the order is paid). */
+const SINCE_PAID: AccountSection[] = ['dashboard', 'bookings', 'orders', 'details', 'preferences']
+/** How many times the story now on show was asked "who am I" again. */
+let askedAgain = 0
+
+/**
+ * The frame as SignInHost keeps it: asking again puts the answer in it. The confirmation, then the account's Dashboard
+ * (AccountShell at /account) once the story's own button is pressed, standing in for "Go to your account" (Storybook
+ * can't follow a SiteLink to another page).
+ */
+function FirstPurchaseThenAccount() {
+  const me = (sections: AccountSection[]): AccountState => ({ status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections } })
+  const [state, setState] = useState<AccountState>(() => {
+    askedAgain = 0
+    return me(SIGNED_IN_AT_CHECKOUT)
+  })
+  const check = useCallback(async () => {
+    askedAgain += 1
+    setState(me(SINCE_PAID))
+    return me(SINCE_PAID)
+  }, [])
+  const [logOut] = useState(() => fn(async () => {}))
+  const [atAccount, setAtAccount] = useState(false)
+  const [seams] = useState(() => ({
+    ask: async (): Promise<OrderRead> => ({ kind: 'answer', answer: GUEST_ORDER }),
+    token: async () => 'login-token',
+    linkToken: () => null,
+    askPictures: async () => SAMPLE_PICTURES,
+  }))
+  return (
+    <AccountContext value={{ state, check, logOut }}>
+      <main className="flex min-h-dvh flex-col">
+        {atAccount ? (
+          <AccountShell>
+            <h1>Dashboard</h1>
+          </AccountShell>
+        ) : (
+          <>
+            <Confirmation orderId={SAMPLE_ORDER_ID} helpEmail={null} {...seams} />
+            <button type="button" onClick={() => setAtAccount(true)}>
+              Open the account
+            </button>
+          </>
+        )}
+      </main>
+    </AccountContext>
+  )
+}
+
+/**
+ * W141 (the W140 report's noticed 1): a customer who signed in at the checkout pays for their first booking. Their
+ * "who am I" from then has no Bookings or Orders, and the Dashboard ("Go to your account") drew its menu without them
+ * until another page or a reload. Now the paid order's page asks who is signed in again, once, and the Dashboard's menu
+ * has Bookings and Orders straight away.
+ */
+export const FirstPurchaseMenu: Story = {
+  name: 'After a first purchase, the account’s menu has Bookings and Orders',
+  args: { answers: [] },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/account' } } },
+  render: () => <FirstPurchaseThenAccount />,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
+    await expect(canvas.getByRole('link', { name: 'Go to your account' })).toHaveAttribute('href', '/account')
+    await waitFor(() => expect(askedAgain).toBe(1))
+    await userEvent.click(canvas.getByRole('button', { name: 'Open the account' }))
+    await canvas.findByRole('heading', { level: 1, name: 'Dashboard' })
+    const nav = canvasElement.querySelector('[data-account="nav"]') as HTMLElement
+    await expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Dashboard', 'Bookings', 'Orders', 'Personal info', 'Preferences'])
+    // Asked once for the order, and the Dashboard (a section the customer had) asked nothing more, nor went anywhere.
+    await expect([askedAgain, getRouter().replace.mock.calls.length]).toEqual([1, 0])
   },
 }
